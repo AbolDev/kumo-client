@@ -300,6 +300,35 @@ void main() {
       expect(servers.last.countryCode, mozillaRecommendedCode);
     });
 
+    test('the list as the vendor publishes it today: a port of its own, no protocols, no recommended place', () {
+      const real = '{"data":[{"code":"IT","name":"Italy","cities":[{"code":"LIME","name":"Italy","servers":'
+          '[{"port":2499,"hostname":"lime121.m1.fastly-masque.net"}]}],"locked":true}]}';
+      final servers = mozillaServersOf(real);
+      expect(servers.single.host, 'lime121.m1.fastly-masque.net');
+      expect(servers.single.port, 2499);
+      expect(servers.single.countryCode, 'IT');
+    });
+
+    test('a relay address is https only and has no slash at the end; the calls to Mozilla go through it, others do not', () async {
+      expect(mozillaRelayAddress('https://r.example.net/'), 'https://r.example.net');
+      expect(mozillaRelayAddress(' https://r.example.net:8443/a/b// '), 'https://r.example.net:8443/a/b');
+      expect(mozillaRelayAddress('http://r.example.net'), isNull);
+      expect(mozillaRelayAddress('https://user:pw@r.example.net'), isNull);
+      expect(mozillaRelayAddress('https://r.example.net/?x=1'), isNull);
+      expect(mozillaRelayAddress(''), isNull);
+      final seen = <String>[];
+      final send = mozillaRelayed((m, u, h, b) async {
+        seen.add('$m $u ${h['Authorization']}');
+        return const MozillaResponse(200, '{}');
+      }, 'https://r.example.net/p');
+      await send('GET', Uri.parse('https://api.accounts.firefox.com/v1/x?a=1'), {'Authorization': 'Hawk id="q"'}, null);
+      await send('GET', Uri.parse('https://example.org/y'), const {}, null);
+      expect(seen, [
+        'GET https://r.example.net/p/api.accounts.firefox.com/v1/x?a=1 Hawk id="q"',
+        'GET https://example.org/y null',
+      ]);
+    });
+
     test('a list that is not one gives none', () {
       expect(mozillaServersOf('not json'), isEmpty);
       expect(mozillaServersOf('{"data":3}'), isEmpty);

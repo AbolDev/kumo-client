@@ -28,19 +28,31 @@ const _servers = '''
 class _Mozilla {
   var passes = 0;
   var failPass = false;
+  var viaRelay = 0;
+
+  /// What each account (by its access token) has left; 40 GB for the ones not named.
+  final remaining = <String, int>{};
   final asked = <String>[];
 
-  Future<MozillaResponse> send(String method, Uri url, Map<String, String> headers, String? body) async {
+  Future<MozillaResponse> send(String method, Uri given, Map<String, String> headers, String? body) async {
+    var url = given;
+    if (url.host == 'relay.example.net') {
+      // The relay puts the host of Mozilla in the first part of the path.
+      viaRelay++;
+      url = Uri.parse('https://${url.pathSegments.first}/${url.pathSegments.skip(1).join('/')}');
+    }
     asked.add('$method ${url.host}${url.path}');
     if (url.path == '/v1/oauth/token') {
-      return MozillaResponse(200, jsonEncode({'access_token': 'acc', 'refresh_token': 'refresh-token-0123456789', 'expires_in': 3600}));
+      final refresh = (jsonDecode(body!) as Map<String, dynamic>)['refresh_token'] ?? 'refresh-token-0123456789';
+      return MozillaResponse(200, jsonEncode({'access_token': 'acc-$refresh', 'refresh_token': refresh, 'expires_in': 3600}));
     }
     if (url.path == '/api/v1/fpn/token') {
       if (failPass) return const MozillaResponse(401, '{"error":"no"}');
       passes++;
-      return MozillaResponse(200, jsonEncode({'token': _pass(60, '$passes')}), const {
+      final access = (headers['Authorization'] ?? '').replaceFirst('Bearer ', '');
+      return MozillaResponse(200, jsonEncode({'token': _pass(60, '$passes')}), {
         'x-quota-limit': '50000000000',
-        'x-quota-remaining': '40000000000',
+        'x-quota-remaining': '${remaining[access] ?? 40000000000}',
         'x-quota-reset': '2030-01-01T00:00:00Z',
       });
     }
@@ -178,6 +190,92 @@ void main() {
       expect(c.hasAccount, isFalse);
       expect(state.mozillaGroup.configs, isEmpty);
       expect(File('${dir.path}${Platform.pathSeparator}mozilla_account.json').existsSync(), isFalse);
+    });
+
+    const tokenA = 'refresh-token-aaaaaaaaaaaa';
+    const tokenB = 'refresh-token-bbbbbbbbbbbb';
+
+    test('a second account is added, becomes the one in use, and the same one twice is only one', () async {
+      await c.useToken(tokenA);
+      await c.useToken(tokenB);
+      expect(c.accounts.map((a) => a.refreshToken), [tokenA, tokenB]);
+      expect(c.active!.refreshToken, tokenB);
+      await c.useToken(tokenA);
+      expect(c.accounts.length, 2);
+      expect(c.active!.refreshToken, tokenA);
+      expect(state.mozillaGroup.configs.length, 3);
+    });
+
+    test('the account in use is picked by the user, and its pass is in the servers', () async {
+      await c.useToken(tokenA);
+      await c.useToken(tokenB);
+      final idOfA = c.accounts.first.id;
+      await c.setActive(idOfA);
+      expect(c.active!.refreshToken, tokenA);
+      final pass = Uri.parse(state.mozillaGroup.configs.first.link).queryParameters['pass'];
+      expect(pass, c.active!.pass!.token);
+    });
+
+    test('an account that is used up gives way to another one before a connection', () async {
+      await c.useToken(tokenA);
+      await c.useToken(tokenB);
+      expect(c.active!.refreshToken, tokenB);
+      c.pass = MozillaPass(
+          token: c.pass!.token,
+          expiresAt: DateTime.now().add(const Duration(minutes: 30)),
+          quota: const MozillaQuota(limit: 50000000000, remaining: 1000));
+      await c.ensureFresh();
+      expect(c.active!.refreshToken, tokenA);
+      expect(Uri.parse(state.mozillaGroup.configs.first.link).queryParameters['pass'], c.active!.pass!.token);
+    });
+
+    test('with the switch off the account in use stays, used up or not', () async {
+      await c.useToken(tokenA);
+      await c.useToken(tokenB);
+      await c.setAutoSwitch(false);
+      c.pass = MozillaPass(
+          token: c.pass!.token,
+          expiresAt: DateTime.now().add(const Duration(minutes: 30)),
+          quota: const MozillaQuota(limit: 50000000000, remaining: 1000));
+      await c.ensureFresh();
+      expect(c.active!.refreshToken, tokenB);
+    });
+
+    test('one account is signed out and the other takes its place; the last one signs out of everything', () async {
+      await c.useToken(tokenA);
+      await c.useToken(tokenB);
+      await c.removeAccount(c.accounts.last.id);
+      expect(c.accounts.map((a) => a.refreshToken), [tokenA]);
+      expect(c.active!.refreshToken, tokenA);
+      expect(state.mozillaGroup.configs.length, 3);
+      await c.removeAccount(c.accounts.single.id);
+      expect(c.hasAccount, isFalse);
+      expect(state.mozillaGroup.configs, isEmpty);
+    });
+
+    test('what an earlier version kept, one account at the top of the file, is still read', () async {
+      await DesktopVpn.instance.writeFile(
+        'mozilla_account.json',
+        jsonEncode({'refresh': tokenA, 'email': 'me@example.com', 'enabled': false, 'country': 'DE'}),
+      );
+      await c.load();
+      expect(c.accounts.single.refreshToken, tokenA);
+      expect(c.email, 'me@example.com');
+      expect(c.country, 'DE');
+      expect(c.autoSwitch, isTrue);
+    });
+
+    test('with a relay the calls to Mozilla go through it, and it is kept', () async {
+      expect(await c.setRelay('http://relay.example.net'), isFalse);
+      expect(await c.setRelay('https://relay.example.net/'), isTrue);
+      expect(c.relay, 'https://relay.example.net');
+      await c.useToken(tokenA);
+      expect(moz.viaRelay, 3);
+      expect(c.errorKey, isNull);
+      final saved = File('${dir.path}${Platform.pathSeparator}mozilla_account.json').readAsStringSync();
+      expect(jsonDecode(saved)['relay'], 'https://relay.example.net');
+      expect(await c.setRelay(''), isTrue);
+      expect(c.relay, '');
     });
 
     test('what was kept comes back at the next start, with the servers in their group and no call made', () async {

@@ -6,7 +6,7 @@ import 'mozilla_crypto.dart';
 
 // The calls Kumo needs to use the proxy that Mozilla runs for Firefox: sign in to the account (or renew a saved token), ask
 // the VPN service for a pass, and read the list of servers. Nothing here keeps a password; what the caller saves is the
-// refresh token only. EXPERIMENTAL: not reachable from the app yet.
+// refresh token only.
 
 const mozillaAccountApi = 'https://api.accounts.firefox.com/v1';
 const mozillaVpnApi = 'https://vpn.mozilla.org';
@@ -51,6 +51,29 @@ MozillaSend mozillaHttpSend({String? proxy, Duration timeout = const Duration(se
     } finally {
       client.close(force: true);
     }
+  };
+}
+
+const _relayedHosts = {'api.accounts.firefox.com', 'vpn.mozilla.org', 'firefox.settings.services.mozilla.com'};
+
+/// The address of a relay, written the one way: https only, nothing but the host, the port and a path, no slash at the end.
+/// Null when [text] is not an address of that kind.
+String? mozillaRelayAddress(String text) {
+  final t = text.trim();
+  if (t.isEmpty) return null;
+  final u = Uri.tryParse(t);
+  if (u == null || u.scheme != 'https' || u.host.isEmpty || u.userInfo.isNotEmpty || u.hasQuery || u.hasFragment) return null;
+  final path = u.path.replaceAll(RegExp(r'/+$'), '');
+  return 'https://${u.authority}$path';
+}
+
+/// Sends the calls to Mozilla's own hosts through a relay of the user's: `<relay>/<host><path>` (see worker/mozilla-relay). The
+/// signature of an account call is made over the address Mozilla sees, so the relay passes the headers on as they are. A call
+/// to any other host is not touched.
+MozillaSend mozillaRelayed(MozillaSend inner, String relay) {
+  return (method, url, headers, body) {
+    if (!_relayedHosts.contains(url.host)) return inner(method, url, headers, body);
+    return inner(method, Uri.parse('$relay/${url.host}${url.path}${url.hasQuery ? '?${url.query}' : ''}'), headers, body);
   };
 }
 

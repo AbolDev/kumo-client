@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../core/mozilla/mozilla_client.dart' show MozillaQuota, mozillaRecommendedCode;
+import '../core/mozilla/mozilla_client.dart' show MozillaQuota, mozillaRecommendedCode, mozillaRelayAddress;
 import '../core/usage_stats.dart' show formatBytes;
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
@@ -60,7 +60,10 @@ class _MozillaPageState extends State<MozillaPage> {
       if (next == null && (moz.errorKey == 'mozBadCode' || moz.errorKey == 'mozBadUnblock')) continue;
       step = next;
     }
-    if (step == MozillaStep.signedIn) _password.clear();
+    if (step == MozillaStep.signedIn) {
+      _email.clear();
+      _password.clear();
+    }
   }
 
   /// Asks for the code that was e-mailed (null when the user gives up).
@@ -137,6 +140,82 @@ class _MozillaPageState extends State<MozillaPage> {
     if (ok == true) await moz.remove();
   }
 
+  Future<void> _removeAccount(MozillaAccount a) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        content: Text(tr(c, 'mozRemoveAccountAsk', {'who': a.email.isEmpty ? tr(c, 'mozSignedInToken') : a.email})),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(tr(c, 'mozRemoveAccount'))),
+        ],
+      ),
+    );
+    if (ok == true) await moz.removeAccount(a.id);
+  }
+
+  /// The relay (see worker/mozilla-relay): an address that the calls to Mozilla go through, for a network that blocks them.
+  Future<void> _askRelay() async {
+    final input = TextEditingController(text: moz.relay);
+    String? problem;
+    final address = await showDialog<String>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setState) => AlertDialog(
+          title: Text(tr(c, 'mozRelay')),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(tr(c, 'mozRelayHelp'), style: Theme.of(c).textTheme.bodySmall),
+            const SizedBox(height: 12),
+            TextField(
+              controller: input,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              textDirection: TextDirection.ltr,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                labelText: tr(c, 'mozRelayLabel'),
+                hintText: 'https://kumo-mozilla-relay.example.workers.dev',
+                errorText: problem == null ? null : tr(c, problem!),
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
+            TextButton(
+              onPressed: () {
+                final text = input.text.trim();
+                if (text.isNotEmpty && mozillaRelayAddress(text) == null) {
+                  setState(() => problem = 'mozRelayBad');
+                } else {
+                  Navigator.pop(c, text);
+                }
+              },
+              child: Text(tr(c, 'mozConfirm')),
+            ),
+          ],
+        ),
+      ),
+    );
+    input.dispose();
+    if (address != null) await moz.setRelay(address);
+  }
+
+  Widget _relaySection(BuildContext context) {
+    return _section(context, tr(context, 'mozSecNetwork'), [
+      ListTile(
+        leading: const Icon(Icons.alt_route),
+        title: Text(tr(context, 'mozRelay')),
+        subtitle: Text(moz.relay.isEmpty ? tr(context, 'mozRelayDesc') : moz.relay, textDirection: moz.relay.isEmpty ? null : TextDirection.ltr),
+        trailing: moz.relay.isEmpty
+            ? null
+            : IconButton(icon: const Icon(Icons.close), onPressed: () => moz.setRelay('')),
+        onTap: moz.busy ? null : _askRelay,
+      ),
+    ]);
+  }
+
   Widget _section(BuildContext context, String title, List<Widget> rows) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
@@ -171,7 +250,7 @@ class _MozillaPageState extends State<MozillaPage> {
 
   Widget _signInForm(BuildContext context) {
     final busy = moz.busy;
-    return _section(context, tr(context, 'mozSecAccount'), [
+    return _section(context, tr(context, moz.hasAccount ? 'mozSecAdd' : 'mozSecAccount'), [
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
         child: TextField(
@@ -225,22 +304,41 @@ class _MozillaPageState extends State<MozillaPage> {
 
   Widget _account(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final quota = moz.pass?.quota;
     final places = moz.locations;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _section(context, tr(context, 'mozSecAccount'), [
+      _section(context, tr(context, moz.accounts.length > 1 ? 'mozSecAccounts' : 'mozSecAccount'), [
+        for (final a in moz.accounts)
+          ListTile(
+            leading: Icon(a.id == moz.active?.id ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                color: a.id == moz.active?.id ? scheme.primary : null),
+            title: Text(a.email.isEmpty ? tr(context, 'mozSignedInToken') : a.email, textDirection: TextDirection.ltr),
+            subtitle: a.errorKey != null
+                ? Text(tr(context, a.errorKey!), style: TextStyle(color: scheme.error))
+                : (a.pass?.quota == null ? null : Text(_quotaText(context, a.pass!.quota!))),
+            trailing: moz.accounts.length > 1
+                ? IconButton(
+                    tooltip: tr(context, 'mozRemoveAccount'),
+                    icon: const Icon(Icons.close),
+                    onPressed: moz.busy ? null : () => _removeAccount(a),
+                  )
+                : null,
+            onTap: moz.busy ? null : () => moz.setActive(a.id),
+          ),
         ListTile(
-          leading: const Icon(Icons.check_circle_outline),
-          title: Text(moz.email.isEmpty ? tr(context, 'mozSignedInToken') : tr(context, 'mozSignedIn', {'email': moz.email})),
-          subtitle: quota == null ? null : Text(_quotaText(context, quota)),
-          trailing: moz.busy
-              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-              : IconButton(
-                  tooltip: tr(context, 'mozRefreshAccount'),
-                  icon: const Icon(Icons.refresh),
-                  onPressed: moz.refreshNow,
-                ),
+          leading: moz.busy
+              ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.refresh),
+          title: Text(tr(context, 'mozRefreshAccount')),
+          onTap: moz.busy ? null : moz.refreshNow,
         ),
+        if (moz.accounts.length > 1)
+          SwitchOption(
+            secondary: const Icon(Icons.swap_horiz),
+            title: Text(tr(context, 'mozAutoSwitch')),
+            subtitle: Text(tr(context, 'mozAutoSwitchDesc')),
+            value: moz.autoSwitch,
+            onChanged: moz.busy ? null : moz.setAutoSwitch,
+          ),
         SwitchOption(
           secondary: const Icon(Icons.local_fire_department_outlined),
           title: Text(tr(context, 'mozTitle')),
@@ -291,7 +389,7 @@ class _MozillaPageState extends State<MozillaPage> {
       _section(context, tr(context, 'mozSecMore'), [
         ListTile(
           leading: Icon(Icons.logout, color: scheme.error),
-          title: Text(tr(context, 'mozSignOut'), style: TextStyle(color: scheme.error)),
+          title: Text(tr(context, moz.accounts.length > 1 ? 'mozSignOutAll' : 'mozSignOut'), style: TextStyle(color: scheme.error)),
           onTap: moz.busy ? null : _signOut,
         ),
       ]),
@@ -322,7 +420,9 @@ class _MozillaPageState extends State<MozillaPage> {
                   padding: const EdgeInsets.only(top: 12),
                   child: Text(error, style: TextStyle(color: scheme.error)),
                 ),
-              if (moz.hasAccount) _account(context) else _signInForm(context),
+              if (moz.hasAccount) _account(context),
+              _signInForm(context),
+              _relaySection(context),
               Padding(
                 padding: const EdgeInsets.only(top: 16),
                 child: Text('${tr(context, 'mozLimits')}\n\n${tr(context, 'mozUnofficial')}',

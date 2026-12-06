@@ -30,10 +30,31 @@ class MozillaLocation {
   final int cities;
 }
 
+/// A Firefox account that is signed in: what is kept of it is its refresh token (never the password) and the last pass.
+class MozillaAccount {
+  MozillaAccount({required this.id, required this.refreshToken, this.email = '', this.pass});
+
+  final String id;
+  String refreshToken;
+
+  /// The e-mail the account was signed in with, empty when a token was brought instead.
+  String email;
+
+  /// The last pass of the account and the quota it came with.
+  MozillaPass? pass;
+
+  /// What went wrong the last time this account was asked for a pass (a key of the texts), null for nothing.
+  String? errorKey;
+
+  String? access;
+  DateTime accessUntil = DateTime.fromMillisecondsSinceEpoch(0);
+}
+
 /// The proxy of Mozilla's that the Firefox browser's VPN uses, as a group of servers in the list (one per place), made from the
-/// Firefox account the user signs in with. What is kept on the device is the account's refresh token (never the password) and
-/// the last pass, which is short-lived: the controller asks for a new one before it runs out, makes the servers again with it
-/// and, when one of them is the connection in use, connects again so that the core has the new pass.
+/// Firefox accounts the user signs in with. What is kept on the device is each account's refresh token (never a password) and
+/// its last pass, which is short-lived: the controller asks for a new one before it runs out, makes the servers again with it
+/// and, when one of them is the connection in use, connects again so that the core has the new pass. With more than one account
+/// the one in use can change by itself when its quota is used up.
 class MozillaController extends ChangeNotifier {
   MozillaController(this._state, {MozillaSend? send}) : _sendOverride = send;
 
@@ -49,20 +70,25 @@ class MozillaController extends ChangeNotifier {
   /// A pass is renewed before a connection is made when it has less than this left.
   static const _needAtLeast = Duration(minutes: 2);
 
-  /// The refresh token of the account: what lets the app ask for passes. Empty when no account is signed in.
-  String refreshToken = '';
+  /// An account with less than this left of its quota is taken for used up.
+  static const _emptyBelow = 50 * 1024 * 1024;
 
-  /// The e-mail the account was signed in with, empty when a token was brought instead.
-  String email = '';
+  /// The accounts that are signed in. Empty when none.
+  final accounts = <MozillaAccount>[];
+  String _activeId = '';
+
+  /// Whether the account in use changes by itself to another one when its quota is used up.
+  bool autoSwitch = true;
+
+  /// The address of a relay of the user's (see worker/mozilla-relay) that carries the calls to the account and the VPN service,
+  /// for a network that blocks them. Empty: the calls go straight to Mozilla.
+  String relay = '';
 
   /// Whether the servers are in the list. Off by default.
   bool enabled = false;
 
-  /// The place whose server is the one in use ([mozillaRecommendedCode] for the one Mozilla picks).
+  /// The place whose server is the one in use ([mozillaRecommendedCode] for the one Mozilla picks, when it picks one).
   String country = mozillaRecommendedCode;
-
-  /// The pass in the servers' links, and the quota it came with.
-  MozillaPass? pass;
 
   /// The servers Mozilla lists, as of the last time they were fetched.
   List<MozillaServer> servers = const [];
@@ -79,9 +105,6 @@ class MozillaController extends ChangeNotifier {
   var _failures = 0;
   var _hawk = HawkEncoding.base64;
 
-  String? _access;
-  DateTime _accessUntil = DateTime.fromMillisecondsSinceEpoch(0);
-
   // What a sign-in that is waiting for a code needs. Kept in memory only, until it is done.
   MozillaSession? _pending;
   String _pendingEmail = '';
@@ -93,13 +116,35 @@ class MozillaController extends ChangeNotifier {
   /// The server of the place in use.
   ProxyConfig? _active;
 
-  bool get hasAccount => refreshToken.isNotEmpty;
+  bool get hasAccount => accounts.isNotEmpty;
+
+  /// The account in use.
+  MozillaAccount? get active {
+    for (final a in accounts) {
+      if (a.id == _activeId) return a;
+    }
+    return accounts.firstOrNull;
+  }
+
+  /// The refresh token of the account in use. Empty when no account is signed in.
+  String get refreshToken => active?.refreshToken ?? '';
+
+  /// The e-mail of the account in use, empty when it was signed in with a token.
+  String get email => active?.email ?? '';
+
+  /// The pass in the servers' links, and the quota it came with: those of the account in use.
+  MozillaPass? get pass => active?.pass;
+  set pass(MozillaPass? value) => active?.pass = value;
 
   /// The way account calls go: through the app's own proxy while it is the connection (where Mozilla's account servers are
   /// filtered that is the way that works), straight otherwise (a whole-device tunnel carries them by itself).
   String? get _proxy => _state.connected && !_state.net.tun ? '127.0.0.1:${_state.net.proxyPort}' : null;
 
-  MozillaClient _client() => MozillaClient(_sendOverride ?? mozillaHttpSend(proxy: _proxy), hawk: _hawk);
+  MozillaClient _client() {
+    final base = _sendOverride ?? mozillaHttpSend(proxy: _proxy);
+    final through = mozillaRelayAddress(relay);
+    return MozillaClient(through == null ? base : mozillaRelayed(base, through), hawk: _hawk);
+  }
 
   void _noteClient(MozillaClient c) => _hawk = c.hawkEncoding;
 
@@ -113,33 +158,66 @@ class MozillaController extends ChangeNotifier {
     errorDetail = '';
   }
 
-  /// Puts what went wrong in [errorKey] and [errorDetail].
-  void _explain(Object e) {
-    if (e is MozillaBlockedException) return _fail('mozBlocked');
+  /// The key of the texts that tells what [e] means (and the detail to show after it, when there is one).
+  (String, String) _reason(Object e) {
+    if (e is MozillaBlockedException) return ('mozBlocked', '');
     if (e is MozillaException) {
       switch (e.errno) {
         case 102:
         case 103:
-          return _fail('mozWrongLogin');
+          return ('mozWrongLogin', '');
         case 114:
-          return _fail('mozTooMany');
+          return ('mozTooMany', '');
         case 105:
-          return _fail('mozBadCode');
+          return ('mozBadCode', '');
         case 127:
-          return _fail('mozBadUnblock');
+          return ('mozBadUnblock', '');
         case 108:
-          return _fail('mozSignInAgain');
+          return ('mozSignInAgain', '');
       }
-      if (e.status == 401 || e.status == 403) return _fail('mozSignInAgain', e.message);
-      return _fail('mozFailed', e.message);
+      if (e.status == 401 || e.status == 403) return ('mozSignInAgain', e.message);
+      return ('mozFailed', e.message);
     }
     if (e is SocketException || e is TimeoutException || e is HttpException || e is TlsException || e is HandshakeException) {
-      return _fail('mozNetwork');
+      return ('mozNetwork', '');
     }
-    _fail('mozFailed', '$e');
+    return ('mozFailed', '$e');
+  }
+
+  /// Puts what went wrong in [errorKey] and [errorDetail].
+  void _explain(Object e) {
+    final (key, detail) = _reason(e);
+    _fail(key, detail);
   }
 
   // ---- storage
+
+  static String _newId() => DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+
+  static final _tokenShape = RegExp(r'^[A-Za-z0-9._~+/=-]{16,512}$');
+
+  MozillaPass? _passFromJson(Object? p) {
+    if (p is! Map || p['token'] is! String || (p['token'] as String).isEmpty) return null;
+    final exp = p['exp'];
+    return MozillaPass(
+      token: p['token'] as String,
+      expiresAt: exp is int && exp > 0 ? DateTime.fromMillisecondsSinceEpoch(exp, isUtc: true) : null,
+      quota: _quotaFromJson(p['quota']),
+    );
+  }
+
+  Map<String, dynamic>? _passToJson(MozillaPass? p) {
+    if (p == null) return null;
+    final q = p.quota;
+    return {
+      'token': p.token,
+      if (p.expiresAt != null) 'exp': p.expiresAt!.millisecondsSinceEpoch,
+      if (q != null)
+        'quota': q.unlimited
+            ? {'unlimited': true}
+            : {'limit': q.limit, 'left': q.remaining, if (q.reset != null) 'reset': q.reset!.millisecondsSinceEpoch},
+    };
+  }
 
   Future<void> load() async {
     if (loaded) return;
@@ -147,25 +225,42 @@ class MozillaController extends ChangeNotifier {
       final text = await VpnChannel.readFile(_file);
       final j = text == null ? null : jsonDecode(text);
       if (j is Map) {
-        final r = j['refresh'];
-        refreshToken = r is String && RegExp(r'^[A-Za-z0-9._~+/=-]{16,512}$').hasMatch(r) ? r : '';
-        email = refreshToken.isNotEmpty && j['email'] is String ? j['email'] as String : '';
-        enabled = refreshToken.isNotEmpty && j['enabled'] == true;
+        accounts.clear();
+        final list = j['accounts'];
+        if (list is List) {
+          for (final a in list) {
+            if (a is! Map) continue;
+            final r = a['refresh'];
+            if (r is! String || !_tokenShape.hasMatch(r)) continue;
+            final id = a['id'] is String && (a['id'] as String).isNotEmpty ? a['id'] as String : _newId();
+            if (accounts.any((x) => x.id == id || x.refreshToken == r)) continue;
+            accounts.add(MozillaAccount(
+              id: id,
+              refreshToken: r,
+              email: a['email'] is String ? a['email'] as String : '',
+              pass: _passFromJson(a['pass']),
+            ));
+          }
+        } else if (j['refresh'] is String && _tokenShape.hasMatch(j['refresh'] as String)) {
+          // What an earlier version kept: one account, at the top.
+          accounts.add(MozillaAccount(
+            id: _newId(),
+            refreshToken: j['refresh'] as String,
+            email: j['email'] is String ? j['email'] as String : '',
+            pass: _passFromJson(j['pass']),
+          ));
+        }
+        _activeId = j['active'] is String ? j['active'] as String : '';
+        if (!accounts.any((a) => a.id == _activeId)) _activeId = accounts.firstOrNull?.id ?? '';
+        enabled = accounts.isNotEmpty && j['enabled'] == true;
+        autoSwitch = j['auto'] != false;
+        relay = j['relay'] is String ? (mozillaRelayAddress(j['relay'] as String) ?? '') : '';
         final c = j['country'];
         country = c is String && RegExp(r'^[A-Z]{2,3}$').hasMatch(c) ? c : mozillaRecommendedCode;
-        final p = j['pass'];
-        if (p is Map && p['token'] is String && (p['token'] as String).isNotEmpty) {
-          final exp = p['exp'];
-          pass = MozillaPass(
-            token: p['token'] as String,
-            expiresAt: exp is int && exp > 0 ? DateTime.fromMillisecondsSinceEpoch(exp, isUtc: true) : null,
-            quota: _quotaFromJson(p['quota']),
-          );
-        }
-        final list = j['servers'];
-        if (list is List) {
+        final sv = j['servers'];
+        if (sv is List) {
           servers = [
-            for (final s in list)
+            for (final s in sv)
               if (s is Map && s['host'] is String && s['port'] is int && s['code'] is String && (s['host'] as String).isNotEmpty)
                 MozillaServer(
                   country: '${s['country'] ?? s['code']}',
@@ -197,32 +292,31 @@ class MozillaController extends ChangeNotifier {
     );
   }
 
-  /// Writes what is kept. A failed write is not a failed sign-in: the account works until the app ends and is asked again then.
+  /// Writes what is kept. A failed write is not a failed sign-in: the accounts work until the app ends and are asked again then.
   Future<void> _save() async {
-    final p = pass;
-    final q = p?.quota;
     try {
       await VpnChannel.writeFile(
         _file,
         jsonEncode({
-        'refresh': refreshToken,
-        'email': email,
-        'enabled': enabled,
-        'country': country,
-        if (p != null)
-          'pass': {
-            'token': p.token,
-            if (p.expiresAt != null) 'exp': p.expiresAt!.millisecondsSinceEpoch,
-            if (q != null)
-              'quota': q.unlimited
-                  ? {'unlimited': true}
-                  : {'limit': q.limit, 'left': q.remaining, if (q.reset != null) 'reset': q.reset!.millisecondsSinceEpoch},
-          },
-        'servers': [
-          for (final s in servers) {'code': s.countryCode, 'country': s.country, 'city': s.city, 'host': s.host, 'port': s.port},
-        ],
-        'serversAt': _serversAt,
-      }),
+          'accounts': [
+            for (final a in accounts)
+              {
+                'id': a.id,
+                'refresh': a.refreshToken,
+                'email': a.email,
+                if (a.pass != null) 'pass': _passToJson(a.pass),
+              },
+          ],
+          'active': _activeId,
+          'enabled': enabled,
+          'auto': autoSwitch,
+          'relay': relay,
+          'country': country,
+          'servers': [
+            for (final s in servers) {'code': s.countryCode, 'country': s.country, 'city': s.city, 'host': s.host, 'port': s.port},
+          ],
+          'serversAt': _serversAt,
+        }),
       );
     } catch (_) {
       // see above
@@ -231,7 +325,7 @@ class MozillaController extends ChangeNotifier {
 
   // ---- the places
 
-  /// The places the proxy has servers in, the one Mozilla picks first and the rest by name.
+  /// The places the proxy has servers in, the one Mozilla picks first (when it picks one) and the rest by name.
   List<MozillaLocation> get locations {
     final byCode = <String, List<MozillaServer>>{};
     for (final s in servers) {
@@ -248,14 +342,18 @@ class MozillaController extends ChangeNotifier {
     return out;
   }
 
-  /// The servers for the group: one for each place, with the pass in the link.
+  /// The servers for the group: one for each place, with the pass in the link, in the order of [locations].
   List<ProxyConfig> _build() {
     final p = pass;
     if (p == null) return const [];
-    final seen = <String>{};
-    final out = <ProxyConfig>[];
+    final byCode = <String, MozillaServer>{};
     for (final s in servers) {
-      if (!seen.add(s.countryCode)) continue;
+      byCode.putIfAbsent(s.countryCode, () => s);
+    }
+    final out = <ProxyConfig>[];
+    for (final place in locations) {
+      final s = byCode[place.code];
+      if (s == null) continue;
       final name = s.countryCode == mozillaRecommendedCode ? 'Firefox VPN' : 'Firefox VPN · ${s.country}';
       final link = 'mozilla://${s.host}:${s.port}?pass=${Uri.encodeQueryComponent(p.token)}&cc=${s.countryCode}#${Uri.encodeComponent(name)}';
       final config = parseLink(link);
@@ -270,9 +368,9 @@ class MozillaController extends ChangeNotifier {
   Future<void> _apply({bool choose = false}) async {
     final list = _build();
     if (list.isEmpty) throw StateError('no server can be made yet');
-    final active = list.where((c) => _codes[c] == country).firstOrNull ?? list.first;
-    _active = active;
-    _state.setMozillaServers(list, active: active, choose: choose);
+    final inUse = list.where((c) => _codes[c] == country).firstOrNull ?? list.first;
+    _active = inUse;
+    _state.setMozillaServers(list, active: inUse, choose: choose);
     await _save();
   }
 
@@ -314,7 +412,20 @@ class MozillaController extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- the account
+  // ---- the relay
+
+  /// Sets the address of the relay (empty for none). Returns false for an address that is not one.
+  Future<bool> setRelay(String address) async {
+    final text = address.trim();
+    final clean = text.isEmpty ? '' : mozillaRelayAddress(text);
+    if (clean == null) return false;
+    relay = clean;
+    await _save();
+    notifyListeners();
+    return true;
+  }
+
+  // ---- the accounts
 
   /// Signs in with the password. The password is used for this call (and, while a code is awaited, kept in memory) and never saved.
   Future<MozillaStep?> signIn(String mail, String password, {String unblockCode = ''}) async {
@@ -410,7 +521,7 @@ class MozillaController extends ChangeNotifier {
   /// Signs in with a refresh token of a Firefox account (kept on this device instead of the password).
   Future<bool> useToken(String token) async {
     final t = token.trim();
-    if (busy || !RegExp(r'^[A-Za-z0-9._~+/=-]{16,512}$').hasMatch(t)) {
+    if (busy || !_tokenShape.hasMatch(t)) {
       _fail('mozTokenBad');
       notifyListeners();
       return false;
@@ -434,59 +545,195 @@ class MozillaController extends ChangeNotifier {
   }
 
   /// Takes the tokens of a new sign-in, asks for the pass and the servers and puts the servers in the list, chosen.
+  /// An account that is signed in already (the same e-mail or token) is renewed in place, not added twice.
   Future<void> _start(MozillaClient c, MozillaTokens tokens, String mail) async {
-    final before = (refreshToken, email, enabled, pass, servers, _serversAt);
-    refreshToken = tokens.refreshToken;
-    email = mail;
-    _takeAccess(tokens);
+    final known = accounts
+        .where((a) =>
+            a.refreshToken == tokens.refreshToken || (mail.isNotEmpty && a.email.toLowerCase() == mail.toLowerCase()))
+        .firstOrNull;
+    final account = known ?? MozillaAccount(id: _newId(), refreshToken: tokens.refreshToken);
+    final backup = (account.refreshToken, account.email, account.pass, account.access, account.accessUntil);
+    final before = (enabled, servers, _serversAt, _activeId);
+    account.refreshToken = tokens.refreshToken;
+    if (mail.isNotEmpty) account.email = mail;
+    _takeAccess(account, tokens);
     try {
-      pass = await c.proxyPass(tokens.accessToken);
-      servers = await c.servers();
-      _serversAt = DateTime.now().millisecondsSinceEpoch;
+      account.pass = await c.proxyPass(tokens.accessToken);
+      try {
+        final fresh = await c.servers();
+        if (fresh.isNotEmpty) {
+          servers = fresh;
+          _serversAt = DateTime.now().millisecondsSinceEpoch;
+        }
+      } catch (_) {
+        if (servers.isEmpty) rethrow;
+      }
       if (servers.isEmpty) throw const MozillaException('The list of servers is empty');
+      if (known == null) accounts.add(account);
+      account.errorKey = null;
+      _activeId = account.id;
       enabled = true;
       await _apply(choose: true);
       _failures = 0;
       _schedule();
       await _state.reconnectIfConnected();
     } catch (_) {
-      refreshToken = before.$1;
-      email = before.$2;
-      enabled = before.$3;
-      pass = before.$4;
-      servers = before.$5;
-      _serversAt = before.$6;
-      _access = null;
+      account.refreshToken = backup.$1;
+      account.email = backup.$2;
+      account.pass = backup.$3;
+      account.access = backup.$4;
+      account.accessUntil = backup.$5;
+      enabled = before.$1;
+      servers = before.$2;
+      _serversAt = before.$3;
+      _activeId = before.$4;
       rethrow;
     }
   }
 
-  void _takeAccess(MozillaTokens tokens) {
-    _access = tokens.accessToken;
+  void _takeAccess(MozillaAccount a, MozillaTokens tokens) {
+    a.access = tokens.accessToken;
     final life = tokens.expiresIn > 0 ? tokens.expiresIn : 300;
-    _accessUntil = DateTime.now().add(Duration(seconds: life > 120 ? life - 60 : life ~/ 2));
+    a.accessUntil = DateTime.now().add(Duration(seconds: life > 120 ? life - 60 : life ~/ 2));
   }
 
-  /// The access token of the account, renewed with the refresh token when it ran out.
-  Future<String> _accessToken(MozillaClient c) async {
-    final a = _access;
-    if (a != null && DateTime.now().isBefore(_accessUntil)) return a;
-    final tokens = await c.refresh(refreshToken);
-    if (tokens.refreshToken != refreshToken) refreshToken = tokens.refreshToken;
-    _takeAccess(tokens);
+  /// The access token of [a], renewed with its refresh token when it ran out.
+  Future<String> _accessToken(MozillaClient c, MozillaAccount a) async {
+    final token = a.access;
+    if (token != null && DateTime.now().isBefore(a.accessUntil)) return token;
+    final tokens = await c.refresh(a.refreshToken);
+    if (tokens.refreshToken != a.refreshToken) {
+      a.refreshToken = tokens.refreshToken;
+      unawaited(_save());
+    }
+    _takeAccess(a, tokens);
     return tokens.accessToken;
   }
 
-  /// Asks for a new pass (and takes its quota).
-  Future<void> _newPass(MozillaClient c) async {
+  /// Asks for a new pass of [a] (and takes its quota).
+  Future<void> _newPass(MozillaClient c, MozillaAccount a) async {
     try {
-      pass = await c.proxyPass(await _accessToken(c));
+      a.pass = await c.proxyPass(await _accessToken(c, a));
+      a.errorKey = null;
     } on MozillaException catch (e) {
       // The access token may have been refused although it should still be good: one more try with a new one.
-      if (e.status != 401 && e.status != 403) rethrow;
-      _access = null;
-      pass = await c.proxyPass(await _accessToken(c));
+      if (e.status != 401 && e.status != 403) {
+        a.errorKey = _reason(e).$1;
+        rethrow;
+      }
+      try {
+        a.access = null;
+        a.pass = await c.proxyPass(await _accessToken(c, a));
+        a.errorKey = null;
+      } catch (again) {
+        a.errorKey = _reason(again).$1;
+        rethrow;
+      }
+    } catch (e) {
+      a.errorKey = _reason(e).$1;
+      rethrow;
     }
+  }
+
+  // ---- which account is in use
+
+  /// What an account has left (a very large number when it is not known or has no limit).
+  static int _remaining(MozillaAccount a) {
+    final q = a.pass?.quota;
+    if (q == null || q.unlimited) return 1 << 60;
+    return q.remaining;
+  }
+
+  static bool _usedUp(MozillaAccount a) => _remaining(a) < _emptyBelow;
+
+  /// When more than one account is signed in, the one in use is used up and another is not: the other becomes the one in use.
+  /// Returns whether it changed.
+  Future<bool> _maybeSwitch(MozillaClient c) async {
+    final current = active;
+    if (!autoSwitch || current == null || accounts.length < 2 || !_usedUp(current)) return false;
+    final others = accounts.where((a) => a != current && !_usedUp(a)).toList()
+      ..sort((x, y) => _remaining(y).compareTo(_remaining(x)));
+    for (final other in others) {
+      try {
+        await _newPass(c, other);
+      } catch (_) {
+        continue;
+      }
+      if (_usedUp(other)) continue;
+      _activeId = other.id;
+      return true;
+    }
+    return false;
+  }
+
+  /// Makes [id] the account in use. Its servers replace the others in the list (its pass is asked for when it has none that lasts).
+  Future<void> setActive(String id) async {
+    if (busy || id == _activeId || !accounts.any((a) => a.id == id)) return;
+    busy = true;
+    _clearError();
+    notifyListeners();
+    final previous = _activeId;
+    final c = _client();
+    try {
+      _activeId = id;
+      final left = _left;
+      if (enabled && (pass == null || left == null || left < _needAtLeast)) await _newPass(c, active!);
+      if (enabled) {
+        final inUse = isChosen;
+        await _apply();
+        _schedule();
+        if (inUse) await _state.reconnectIfConnected();
+      } else {
+        await _save();
+      }
+    } catch (e) {
+      _activeId = previous;
+      _explain(e);
+    } finally {
+      _noteClient(c);
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setAutoSwitch(bool value) async {
+    autoSwitch = value;
+    await _save();
+    notifyListeners();
+  }
+
+  /// Signs one account out: it is forgotten; when it was the one in use another takes its place, and when it was the last the
+  /// servers leave the list.
+  Future<void> removeAccount(String id) async {
+    final gone = accounts.where((a) => a.id == id).firstOrNull;
+    if (gone == null) return;
+    if (accounts.length == 1) return remove();
+    final wasActive = active == gone;
+    accounts.remove(gone);
+    if (wasActive) {
+      _activeId = accounts.first.id;
+      _clearError();
+      if (enabled) {
+        busy = true;
+        notifyListeners();
+        final c = _client();
+        try {
+          final left = _left;
+          if (pass == null || left == null || left < _needAtLeast) await _newPass(c, active!);
+          final inUse = isChosen;
+          await _apply();
+          _schedule();
+          if (inUse) await _state.reconnectIfConnected();
+        } catch (e) {
+          _explain(e);
+        } finally {
+          _noteClient(c);
+          busy = false;
+        }
+      }
+    }
+    await _save();
+    notifyListeners();
   }
 
   // ---- renewal
@@ -522,7 +769,8 @@ class MozillaController extends ChangeNotifier {
     }
     final c = _client();
     try {
-      await _newPass(c);
+      await _newPass(c, active!);
+      await _maybeSwitch(c);
       _failures = 0;
       final inUse = isChosen;
       await _apply();
@@ -537,18 +785,24 @@ class MozillaController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Before a connection to one of the servers: a pass that is about to run out is renewed now (it would be refused otherwise).
-  /// Whatever goes wrong is left to the connection, which then fails the way it would have.
+  /// Before a connection to one of the servers: a pass that is about to run out is renewed now (it would be refused otherwise),
+  /// and an account that is used up gives way to another one. Whatever goes wrong is left to the connection, which then fails
+  /// the way it would have.
   Future<void> ensureFresh({Duration wait = const Duration(seconds: 15)}) async {
     if (!enabled || !hasAccount || busy) return;
     final left = _left;
-    if (pass != null && left != null && left > _needAtLeast) return;
+    final current = active!;
+    final switchNow = autoSwitch && accounts.length > 1 && _usedUp(current);
+    if (!switchNow && pass != null && left != null && left > _needAtLeast) return;
     final c = _client();
     try {
-      await _newPass(c).timeout(wait);
-      _failures = 0;
-      await _apply();
-      _schedule();
+      await Future<void>(() async {
+        if (pass == null || left == null || left <= _needAtLeast) await _newPass(c, current);
+        await _maybeSwitch(c);
+        _failures = 0;
+        await _apply();
+        _schedule();
+      }).timeout(wait);
     } catch (e) {
       _explain(e);
     } finally {
@@ -557,7 +811,7 @@ class MozillaController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Asks for the pass and the servers now (to see the quota again), without touching the connection.
+  /// Asks for the passes (to see the quotas again) and the servers now, without touching the connection.
   Future<void> refreshNow() async {
     if (busy || !hasAccount) return;
     busy = true;
@@ -565,13 +819,23 @@ class MozillaController extends ChangeNotifier {
     notifyListeners();
     final c = _client();
     try {
-      await _newPass(c);
+      Object? failed;
+      for (final a in accounts) {
+        try {
+          await _newPass(c, a);
+        } catch (e) {
+          // The account in use must work; another one that does not is only marked.
+          if (a == active) failed = e;
+        }
+      }
+      if (failed != null) throw failed;
       try {
         servers = await c.servers();
         _serversAt = DateTime.now().millisecondsSinceEpoch;
       } catch (_) {
         // the list there is stays
       }
+      await _maybeSwitch(c);
       _failures = 0;
       if (enabled) await _apply();
       await _save();
@@ -589,16 +853,16 @@ class MozillaController extends ChangeNotifier {
 
   /// Turns the servers on (the pass is renewed first when it is old).
   Future<void> enable() async {
+    await load();
     if (!hasAccount || busy) return;
     enabled = true;
     _clearError();
     try {
-      await load();
       final left = _left;
       if (pass == null || left == null || left < _needAtLeast || servers.isEmpty) {
         final c = _client();
         try {
-          await _newPass(c);
+          await _newPass(c, active!);
           if (servers.isEmpty) servers = await c.servers();
         } finally {
           _noteClient(c);
@@ -616,7 +880,7 @@ class MozillaController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Turns the servers off: they leave the list; the account stays.
+  /// Turns the servers off: they leave the list; the accounts stay.
   Future<void> disable() async {
     enabled = false;
     _timer?.cancel();
@@ -628,17 +892,15 @@ class MozillaController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Signs out: the servers leave the list and everything kept about the account is deleted.
+  /// Signs out of every account: the servers leave the list and everything kept about the accounts is deleted.
   Future<void> remove() async {
     _timer?.cancel();
     _timer = null;
-    refreshToken = '';
-    email = '';
+    accounts.clear();
+    _activeId = '';
     enabled = false;
-    pass = null;
     servers = const [];
     _serversAt = 0;
-    _access = null;
     country = mozillaRecommendedCode;
     _active = null;
     _failures = 0;
@@ -646,7 +908,12 @@ class MozillaController extends ChangeNotifier {
     _state.setMozillaServers(const []);
     _clearError();
     try {
-      await VpnChannel.deleteFile(_file);
+      // What the user set for the relay stays; the rest of the file goes.
+      if (relay.isEmpty) {
+        await VpnChannel.deleteFile(_file);
+      } else {
+        await _save();
+      }
     } catch (_) {}
     notifyListeners();
   }
@@ -675,7 +942,10 @@ class MozillaController extends ChangeNotifier {
     if (!stale && left != null && left > _margin) return;
     final c = _client();
     try {
-      if (left == null || left <= _margin) await _newPass(c);
+      if (left == null || left <= _margin) {
+        await _newPass(c, active!);
+        await _maybeSwitch(c);
+      }
       if (stale) {
         final fresh = await c.servers();
         if (fresh.isNotEmpty) {
