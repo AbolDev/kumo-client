@@ -96,8 +96,12 @@ void main() {
       expect(state.disguiseName, 'Calculator');
       expect(state.panicCode, isTrue);
       state.setPanicCode(false);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      final saved = jsonDecode((await DesktopVpn.instance.readFile('settings.json'))!) as Map;
+      // The save runs after the call returns: it is waited for (a slow machine takes longer than a fixed pause).
+      var saved = <dynamic, dynamic>{};
+      for (var i = 0; i < 50 && saved['panicCode'] != false; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        saved = jsonDecode((await DesktopVpn.instance.readFile('settings.json'))!) as Map;
+      }
       expect(saved['panicCode'], false);
       expect(saved['disguiseName'], 'Calculator');
     });
