@@ -38,6 +38,7 @@ const _links = [
   'hysteria2://pass@h.example.com:443?sni=h.example.com&obfs=salamander&obfs-password=x&mport=20000-30000#hy2',
   'tuic://11111111-1111-1111-1111-111111111111:pw@u.example.com:443?sni=u.example.com&congestion_control=bbr&alpn=h3#tuic',
   'wireguard://yAnz5TF%2BlXXJte14tji3zlMNq%2Bhd2rYUIgJBgB3fBmk%3D@g.example.com:51820?publickey=xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg%3D&address=10.0.0.2%2F32&mtu=1280#wg',
+  'mozilla://edge.example.net:443?pass=eyJhbGciOiJub25lIn0.eyJleHAiOjE5MzU2OTkyMDB9.c2ln&cc=DE#mozilla',
 ];
 
 String _write(Directory dir, String name, String json) {

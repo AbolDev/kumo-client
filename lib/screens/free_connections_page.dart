@@ -10,6 +10,7 @@ import '../l10n/strings.dart';
 import '../state/app_state.dart';
 import 'collector_info_page.dart';
 import 'share_sheet.dart' show ToastKind, toast;
+import 'mozilla_page.dart' show MozillaPage, mozillaErrorText;
 import 'warp_page.dart';
 
 /// The free ways to connect, each one on or off, with a page to manage it. The public servers are on
@@ -68,9 +69,10 @@ class FreeConnectionsPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(tr(context, 'freeConnections'))),
       body: ListenableBuilder(
-        listenable: Listenable.merge([state, state.warp]),
+        listenable: Listenable.merge([state, state.warp, state.mozilla]),
         builder: (context, _) {
           final warp = state.warp;
+          final moz = state.mozilla;
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
@@ -113,6 +115,33 @@ class FreeConnectionsPage extends StatelessWidget {
                 onManage: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(settings: const RouteSettings(name: '/WarpPage'), builder: (_) => WarpPage(state: state)),
+                ),
+              ),
+              _card(
+                context: context,
+                icon: Icons.local_fire_department_outlined,
+                title: tr(context, 'mozTitle'),
+                description: tr(context, 'freeMozDesc'),
+                status: mozillaErrorText(context, moz) ??
+                    (!moz.hasAccount ? tr(context, 'mozOnWillSetUp') : null),
+                value: moz.enabled,
+                busy: moz.busy,
+                // Turning it on without an account opens its page, where the sign-in is.
+                onChanged: (v) {
+                  if (!v) {
+                    moz.disable();
+                  } else if (moz.hasAccount) {
+                    moz.enable();
+                  } else {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(settings: const RouteSettings(name: '/MozillaPage'), builder: (_) => MozillaPage(state: state)),
+                    );
+                  }
+                },
+                onManage: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(settings: const RouteSettings(name: '/MozillaPage'), builder: (_) => MozillaPage(state: state)),
                 ),
               ),
               // OpenVPN runs on Windows and Android for now.

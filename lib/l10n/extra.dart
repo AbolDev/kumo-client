@@ -6,6 +6,7 @@ import 'extra_donate.dart';
 import 'extra_langs.dart';
 import 'extra_sync.dart';
 import 'extra_more.dart';
+import 'extra_mozilla.dart';
 import 'extra_port.dart';
 import 'extra_privacy.dart';
 import 'extra_speedpath.dart';
@@ -32,13 +33,14 @@ String trFor(String lang, String key, [Map<String, Object>? args]) {
 }
 
 const _extra = <String, Map<String, String>>{
-  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu},
-  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi},
-  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh},
-  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr},
+  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraMozillaRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu},
+  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraMozillaVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi},
+  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraMozillaZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh},
+  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraMozillaAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr},
   'en': {
     ...extraAwgEn,
     ...extraWarpOwnEn,
+    ...extraMozillaEn,
     ...extraSpeedPathEn,
     ...extraPortEn,
     ...extraDonateEn,
@@ -163,6 +165,7 @@ const _extra = <String, Map<String, String>>{
   'fa': {
     ...extraAwgFa,
     ...extraWarpOwnFa,
+    ...extraMozillaFa,
     ...extraSpeedPathFa,
     ...extraPortFa,
     ...extraDonateFa,

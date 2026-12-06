@@ -1,0 +1,389 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'mozilla_crypto.dart';
+
+// The calls Kumo needs to use the proxy that Mozilla runs for Firefox: sign in to the account (or renew a saved token), ask
+// the VPN service for a pass, and read the list of servers. Nothing here keeps a password; what the caller saves is the
+// refresh token only. EXPERIMENTAL: not reachable from the app yet.
+
+const mozillaAccountApi = 'https://api.accounts.firefox.com/v1';
+const mozillaVpnApi = 'https://vpn.mozilla.org';
+const mozillaServerListUrl = 'https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/vpn-serverlist/records';
+const mozillaClientId = '5882386c6d801776';
+const mozillaScope = 'profile https://identity.mozilla.com/apps/vpn';
+
+/// The name the program gives itself to the servers.
+const mozillaUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
+
+class MozillaResponse {
+  const MozillaResponse(this.status, this.body, [this.headers = const {}]);
+  final int status;
+  final String body;
+
+  /// The headers, with their names in lower case.
+  final Map<String, String> headers;
+}
+
+/// One request; the real one is [mozillaHttpSend], the tests give their own.
+typedef MozillaSend = Future<MozillaResponse> Function(String method, Uri url, Map<String, String> headers, String? body);
+
+MozillaSend mozillaHttpSend({String? proxy, Duration timeout = const Duration(seconds: 25)}) {
+  return (method, url, headers, body) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12)
+      ..userAgent = null;
+    if (proxy != null) client.findProxy = (_) => 'PROXY $proxy';
+    try {
+      final request = await client.openUrl(method, url).timeout(timeout);
+      headers.forEach((k, v) => request.headers.set(k, v, preserveHeaderCase: true));
+      if (body != null) {
+        final bytes = utf8.encode(body);
+        request.contentLength = bytes.length;
+        request.add(bytes);
+      }
+      final response = await request.close().timeout(timeout);
+      final text = await utf8.decodeStream(response.transform(_Limit(1 << 20))).timeout(timeout);
+      final out = <String, String>{};
+      response.headers.forEach((name, values) => out[name.toLowerCase()] = values.join(', '));
+      return MozillaResponse(response.statusCode, text, out);
+    } finally {
+      client.close(force: true);
+    }
+  };
+}
+
+class _Limit extends StreamTransformerBase<List<int>, List<int>> {
+  const _Limit(this.max);
+  final int max;
+  @override
+  Stream<List<int>> bind(Stream<List<int>> stream) async* {
+    var seen = 0;
+    await for (final chunk in stream) {
+      seen += chunk.length;
+      if (seen > max) throw const FormatException('the answer is too long');
+      yield chunk;
+    }
+  }
+}
+
+class MozillaException implements Exception {
+  const MozillaException(this.message, {this.status = 0, this.errno = 0});
+  final String message;
+  final int status;
+
+  /// The number the account server gives to the reason (0 for none).
+  final int errno;
+
+  @override
+  String toString() => message;
+}
+
+/// The edge answered 406: it takes the client for a program and wants the proof of a browser, which this client does not give.
+class MozillaBlockedException extends MozillaException {
+  const MozillaBlockedException() : super('The account server refused the request as coming from a program (HTTP 406)', status: 406);
+}
+
+const mozillaErrnoWrongEmailCase = 120;
+const mozillaErrnoBlocked = 125;
+
+class MozillaSession {
+  const MozillaSession({required this.sessionToken, required this.verified, required this.email});
+  final String sessionToken;
+
+  /// False while the account waits for the code that was e-mailed (or the one of an authenticator).
+  final bool verified;
+  final String email;
+}
+
+class MozillaTokens {
+  const MozillaTokens({required this.accessToken, required this.refreshToken, required this.expiresIn});
+  final String accessToken;
+  final String refreshToken;
+  final int expiresIn;
+}
+
+class MozillaQuota {
+  const MozillaQuota({this.unlimited = false, this.limit = 0, this.remaining = 0, this.reset});
+  final bool unlimited;
+  final int limit;
+  final int remaining;
+  final DateTime? reset;
+}
+
+/// The token that the proxy takes as the proof of an account; it lives for a short time.
+class MozillaPass {
+  const MozillaPass({required this.token, required this.expiresAt, this.quota});
+  final String token;
+  final DateTime? expiresAt;
+  final MozillaQuota? quota;
+}
+
+Map<String, dynamic> _json(String text) {
+  try {
+    final v = jsonDecode(text);
+    if (v is Map<String, dynamic>) return v;
+  } catch (_) {}
+  return const {};
+}
+
+MozillaException _error(MozillaResponse r) {
+  final j = _json(r.body);
+  final errno = j['errno'] is int ? j['errno'] as int : 0;
+  final said = (j['message'] ?? j['error'] ?? '').toString();
+  return MozillaException('HTTP ${r.status}${errno == 0 ? '' : ' (errno $errno)'}${said.isEmpty ? '' : ': $said'}',
+      status: r.status, errno: errno);
+}
+
+/// The expiry of a pass, from its (unchecked) payload; null when it cannot be read.
+DateTime? mozillaJwtExpiry(String token) {
+  final parts = token.split('.');
+  if (parts.length != 3) return null;
+  try {
+    final payload = _json(utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))));
+    final exp = payload['exp'];
+    if (exp is int && exp > 0) return DateTime.fromMillisecondsSinceEpoch(exp * 1000, isUtc: true);
+  } catch (_) {}
+  return null;
+}
+
+MozillaQuota? mozillaQuotaOf(Map<String, String> headers) {
+  if ((headers['x-quota-unlimited'] ?? '').trim().toLowerCase() == 'true') return const MozillaQuota(unlimited: true);
+  final limit = int.tryParse((headers['x-quota-limit'] ?? '').trim());
+  final left = int.tryParse((headers['x-quota-remaining'] ?? '').trim());
+  final rawReset = (headers['x-quota-reset'] ?? '').trim();
+  if (limit == null || left == null || limit < 0 || left < 0 || left > limit) return null;
+  // Seconds are tried first: the date parser would read a long number as a date of its own.
+  final secs = int.tryParse(rawReset);
+  final DateTime? reset = secs != null
+      ? (secs > 0 ? DateTime.fromMillisecondsSinceEpoch(secs * 1000, isUtc: true) : null)
+      : DateTime.tryParse(rawReset);
+  return MozillaQuota(limit: limit, remaining: left, reset: reset);
+}
+
+class MozillaClient {
+  MozillaClient(this._send, {HawkEncoding hawk = HawkEncoding.base64}) : _hawk = hawk;
+
+  final MozillaSend _send;
+  HawkEncoding _hawk;
+  bool _hawkSettled = false;
+
+  /// How the signatures are written, once one has been accepted.
+  HawkEncoding get hawkEncoding => _hawk;
+
+  static const _jsonHeaders = {'Content-Type': 'application/json', 'Accept': 'application/json'};
+
+  Map<String, String> _headers([Map<String, String> extra = const {}]) =>
+      {'User-Agent': mozillaUserAgent, 'Accept-Language': 'en-US, en', ...extra};
+
+  Future<MozillaResponse> _plain(String method, String url, {Object? body, Map<String, String> headers = const {}}) async {
+    final r = await _send(method, Uri.parse(url), _headers({if (body != null) ..._jsonHeaders, ...headers}),
+        body == null ? null : jsonEncode(body));
+    if (r.status == 406) throw const MozillaBlockedException();
+    return r;
+  }
+
+  /// A call signed with the session token. A server that does not take the first way of writing the signature (401) is asked
+  /// once more the other way; the way that works is kept.
+  Future<MozillaResponse> _signed(String method, String url, String sessionToken, {Object? body}) async {
+    final cred = mozillaHawkCredentials(sessionToken, 'sessionToken');
+    final text = body == null ? '' : jsonEncode(body);
+    Future<MozillaResponse> go(HawkEncoding e) {
+      final auth = mozillaHawkHeader(method, Uri.parse(url), cred.id, cred.key, text, encoding: e);
+      return _send(method, Uri.parse(url), _headers({if (body != null) ..._jsonHeaders, 'Authorization': auth}),
+          body == null ? null : text);
+    }
+
+    var r = await go(_hawk);
+    if (r.status == 401 && !_hawkSettled) {
+      final other = _hawk == HawkEncoding.base64 ? HawkEncoding.hex : HawkEncoding.base64;
+      final again = await go(other);
+      if (again.status != 401) {
+        _hawk = other;
+        r = again;
+      }
+    }
+    if (r.status != 401) _hawkSettled = true;
+    if (r.status == 406) throw const MozillaBlockedException();
+    return r;
+  }
+
+  /// Signs in with the password. A wrong letter case of the e-mail is put right once (the server names the account's own);
+  /// [mozillaErrnoBlocked] in the error means a code must be asked for ([sendUnblockCode]) and given as [unblockCode].
+  Future<MozillaSession> signIn(String email, String password, {String? unblockCode, String? originalEmail}) async {
+    final body = {
+      'email': email,
+      'authPW': hexOf(mozillaAuthPw(email, password)),
+      'verificationMethod': 'email-2fa',
+      if (originalEmail != null) 'originalLoginEmail': originalEmail,
+      if (unblockCode != null && unblockCode.isNotEmpty) 'unblockCode': unblockCode.toUpperCase(),
+    };
+    final r = await _plain('POST', '$mozillaAccountApi/account/login', body: body);
+    if (r.status == 200) {
+      final j = _json(r.body);
+      final token = (j['sessionToken'] ?? '').toString();
+      if (token.isEmpty) throw const MozillaException('The sign-in answer has no session');
+      return MozillaSession(sessionToken: token, verified: j['verified'] == true, email: email);
+    }
+    final e = _error(r);
+    final own = _json(r.body)['email'];
+    if (e.errno == mozillaErrnoWrongEmailCase && own is String && own.isNotEmpty && own != email && originalEmail == null) {
+      return signIn(own, password, unblockCode: unblockCode, originalEmail: email);
+    }
+    throw e;
+  }
+
+  Future<void> sendUnblockCode(String email) async {
+    final r = await _plain('POST', '$mozillaAccountApi/account/login/send_unblock_code', body: {'email': email});
+    if (r.status != 200) throw _error(r);
+  }
+
+  /// Gives the code that was e-mailed at the sign-in.
+  Future<void> verifyCode(String sessionToken, String code) async {
+    final r = await _signed('POST', '$mozillaAccountApi/session/verify_code', sessionToken,
+        body: {'code': code.replaceAll(RegExp(r'\s'), '')});
+    if (r.status != 200) throw _error(r);
+  }
+
+  Future<bool> sessionVerified(String sessionToken) async {
+    final r = await _signed('GET', '$mozillaAccountApi/recovery_email/status', sessionToken);
+    if (r.status != 200) throw _error(r);
+    return _json(r.body)['verified'] == true;
+  }
+
+  /// Turns a signed-in session into the tokens of the VPN service.
+  Future<MozillaTokens> tokensOfSession(String sessionToken) async {
+    final r = await _signed('POST', '$mozillaAccountApi/oauth/token', sessionToken, body: {
+      'client_id': mozillaClientId,
+      'grant_type': 'fxa-credentials',
+      'scope': mozillaScope,
+      'access_type': 'offline',
+    });
+    if (r.status != 200) throw _error(r);
+    return _tokens(r.body, null);
+  }
+
+  /// Ends the session once its tokens are taken, so that it does not stay in the account's list of devices.
+  Future<void> endSession(String sessionToken) async {
+    final r = await _signed('POST', '$mozillaAccountApi/session/destroy', sessionToken, body: const <String, dynamic>{});
+    if (r.status != 200) throw _error(r);
+  }
+
+  Future<MozillaTokens> refresh(String refreshToken) async {
+    final r = await _plain('POST', '$mozillaAccountApi/oauth/token', body: {
+      'client_id': mozillaClientId,
+      'grant_type': 'refresh_token',
+      'refresh_token': refreshToken,
+      'scope': mozillaScope,
+    });
+    if (r.status != 200) throw _error(r);
+    return _tokens(r.body, refreshToken);
+  }
+
+  MozillaTokens _tokens(String text, String? keepRefresh) {
+    final j = _json(text);
+    final access = (j['access_token'] ?? '').toString();
+    final refresh = (j['refresh_token'] ?? keepRefresh ?? '').toString();
+    if (access.isEmpty || refresh.isEmpty) throw const MozillaException('The token answer is incomplete');
+    return MozillaTokens(accessToken: access, refreshToken: refresh, expiresIn: j['expires_in'] is int ? j['expires_in'] as int : 0);
+  }
+
+  /// The pass that the proxy takes. Asked for again before [MozillaPass.expiresAt].
+  Future<MozillaPass> proxyPass(String accessToken) async {
+    final r = await _send(
+        'GET',
+        Uri.parse('$mozillaVpnApi/api/v1/fpn/token'),
+        _headers({
+          'Authorization': 'Bearer $accessToken',
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Cache-Control': 'max-age=0',
+        }),
+        null);
+    if (r.status != 200) throw _error(r);
+    final token = (_json(r.body)['token'] ?? '').toString();
+    if (token.isEmpty) throw const MozillaException('The pass answer has no token');
+    return MozillaPass(token: token, expiresAt: mozillaJwtExpiry(token), quota: mozillaQuotaOf(r.headers));
+  }
+
+  /// The servers, one entry for each (country, city, server).
+  Future<List<MozillaServer>> servers() async {
+    final r = await _send('GET', Uri.parse(mozillaServerListUrl), _headers(), null);
+    if (r.status != 200) throw _error(r);
+    return mozillaServersOf(r.body);
+  }
+}
+
+class MozillaServer {
+  const MozillaServer({required this.country, required this.countryCode, required this.city, required this.host, required this.port});
+  final String country;
+  final String countryCode;
+  final String city;
+  final String host;
+  final int port;
+
+  @override
+  String toString() => '$countryCode $city $host:$port';
+}
+
+/// The reserved code of the location that the service picks (it is not a country).
+const mozillaRecommendedCode = 'REC';
+
+List<MozillaServer> mozillaServersOf(String body) {
+  final out = <MozillaServer>[];
+  final data = _json(body)['data'];
+  if (data is! List) return out;
+  for (final c in data) {
+    if (c is! Map) continue;
+    final code = (c['code'] ?? '').toString();
+    final cities = c['cities'];
+    if (code.isEmpty || cities is! List) continue;
+    for (final city in cities) {
+      if (city is! Map || city['servers'] is! List) continue;
+      for (final s in city['servers'] as List) {
+        if (s is! Map || s['quarantined'] == true) continue;
+        final name = (s['hostname'] ?? '').toString();
+        var host = name;
+        var port = s['port'] is int && (s['port'] as int) > 0 ? s['port'] as int : 443;
+        final protocols = s['protocols'];
+        if (protocols is List) {
+          for (final p in protocols) {
+            if (p is Map && p['name'] == 'connect' && (p['host'] ?? '').toString().isNotEmpty) {
+              host = p['host'].toString();
+              if (p['port'] is int && (p['port'] as int) > 0) port = p['port'] as int;
+              break;
+            }
+          }
+        }
+        if (host.isEmpty) continue;
+        out.add(MozillaServer(
+            country: (c['name'] ?? code).toString(),
+            countryCode: code,
+            city: (city['name'] ?? '').toString(),
+            host: host,
+            port: port));
+      }
+    }
+  }
+  return out;
+}
+
+/// The outbound of sing-box for one server: an HTTPS proxy that takes the pass as its Bearer proof, with the hello of Firefox.
+/// The pass is short-lived: the outbound is made again (and the core restarted) when it runs out.
+Map<String, dynamic> mozillaSingBoxOutbound(MozillaServer server, String passToken, {String tag = 'mozilla'}) => {
+      'type': 'http',
+      'tag': tag,
+      'server': server.host,
+      'server_port': server.port,
+      'headers': {
+        'Proxy-Authorization': 'Bearer $passToken',
+        'User-Agent': mozillaUserAgent,
+      },
+      'tls': {
+        'enabled': true,
+        'server_name': server.host,
+        'alpn': ['http/1.1'],
+        'utls': {'enabled': true, 'fingerprint': 'firefox'},
+      },
+    };

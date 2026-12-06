@@ -35,6 +35,7 @@ import '../widgets/core_crash_notice.dart';
 import '../widgets/ovpn_login.dart';
 import '../widgets/prompt_dialog.dart';
 import 'warp_page.dart';
+import 'mozilla_page.dart';
 import 'edit_config_page.dart';
 import '../core/platform.dart';
 import 'scan_page.dart';
@@ -1792,6 +1793,7 @@ enum _GroupAction {
   delete,
   deleteAll,
   warpOff,
+  mozillaOff,
 }
 
 /// Asks before every config added by hand is removed. Always asked, whatever the setting for single
@@ -1843,6 +1845,7 @@ class _GroupHeader extends StatelessWidget {
         GroupKind.collector => t.collectorGroup,
         GroupKind.manual => t.manualGroup,
         GroupKind.warp => 'WARP',
+        GroupKind.mozilla => tr(context, 'mozTitle'),
         GroupKind.cleanIp => tr(context, 'cleanGroup'),
         GroupKind.subscription => group.name,
       };
@@ -1852,6 +1855,7 @@ class _GroupHeader extends StatelessWidget {
         GroupKind.collector => Icons.public,
         GroupKind.manual => Icons.edit_note,
         GroupKind.warp => null,
+        GroupKind.mozilla => Icons.local_fire_department_outlined,
         GroupKind.cleanIp => Icons.travel_explore,
         GroupKind.subscription => Icons.rss_feed,
       };
@@ -1862,8 +1866,8 @@ class _GroupHeader extends StatelessWidget {
         state.ping(group, real: false);
       case _GroupAction.cancelTest:
         if (!(state.tests[group.id]?.running ?? false)) return; // it ended while the menu was open
-        // The WARP servers are the ways of connecting: none is ever taken out of their list.
-        if (group.kind == GroupKind.warp) {
+        // The WARP and Firefox VPN servers are made by the app: none is ever taken out of their list.
+        if (group.kind == GroupKind.warp || group.kind == GroupKind.mozilla) {
           state.cancelPing(group, removeUntested: false);
           return;
         }
@@ -1876,7 +1880,7 @@ class _GroupHeader extends StatelessWidget {
           toast(context, S.of(context).realDelayNeedsDisconnect);
           return;
         }
-        if (group.kind == GroupKind.warp) {
+        if (group.kind == GroupKind.warp || group.kind == GroupKind.mozilla) {
           state.ping(group, real: true);
           return;
         }
@@ -1899,6 +1903,7 @@ class _GroupHeader extends StatelessWidget {
             builder: (_) => switch (group.kind) {
                   GroupKind.collector => CollectorInfoPage(state: state),
                   GroupKind.warp => WarpPage(state: state),
+                  GroupKind.mozilla => MozillaPage(state: state),
                   _ => SubscriptionInfoPage(state: state, group: group),
                 }));
       case _GroupAction.edit:
@@ -1928,6 +1933,8 @@ class _GroupHeader extends StatelessWidget {
         });
       case _GroupAction.warpOff:
         state.warp.disable();
+      case _GroupAction.mozillaOff:
+        state.mozilla.disable();
     }
   }
 
@@ -1936,10 +1943,15 @@ class _GroupHeader extends StatelessWidget {
   /// shows the counts under the name, and once it is over the servers show their own delays.
   Widget? _freeSubtitle(BuildContext context, S t, ColorScheme scheme) {
     final isWarp = group.kind == GroupKind.warp;
+    final isMozilla = group.kind == GroupKind.mozilla;
     return ListenableBuilder(
       listenable: Listenable.merge([state, state.traffic]),
       builder: (context, _) {
-        final usage = isWarp ? state.warpUsage : state.publicUsage;
+        final usage = isWarp
+            ? state.warpUsage
+            : isMozilla
+                ? state.mozillaUsage
+                : state.publicUsage;
         final used = usage[0] + usage[1];
         if (used == 0) return const SizedBox.shrink();
         return Column(
@@ -1951,7 +1963,8 @@ class _GroupHeader extends StatelessWidget {
                 child: Semantics(
                   container: true,
                   excludeSemantics: true,
-                  label: tr(context, isWarp ? 'a11yWarpUsage' : 'a11yPubUsage', {'used': _bytes(used)}),
+                  label: tr(context, isWarp ? 'a11yWarpUsage' : (isMozilla ? 'a11yMozUsage' : 'a11yPubUsage'),
+                      {'used': _bytes(used)}),
                   child: _UsageBar(
                     fraction: 1,
                     fill: Colors.purple.shade400,
@@ -1982,7 +1995,7 @@ class _GroupHeader extends StatelessWidget {
                 padding: const EdgeInsetsDirectional.only(top: 4, end: 8),
                 child: _SubscriptionInfo(info: group.info!),
               ))
-        : (group.kind == GroupKind.collector || group.kind == GroupKind.warp
+        : (group.kind == GroupKind.collector || group.kind == GroupKind.warp || group.kind == GroupKind.mozilla
             ? _freeSubtitle(context, t, scheme)
             : null);
     final testing = state.tests[group.id]?.running ?? false;
@@ -2028,9 +2041,9 @@ class _GroupHeader extends StatelessWidget {
             tooltip: t.more,
             icon: const Icon(Icons.more_vert),
             onSelected: (a) => _onAction(context, a),
-            itemBuilder: (menu) => group.kind == GroupKind.warp
+            itemBuilder: (menu) => group.kind == GroupKind.warp || group.kind == GroupKind.mozilla
                 ? [
-                    // One server per way of connecting: they are tested like any list.
+                    // One server per way of connecting (or per place): they are tested like any list.
                     if (state.tests[group.id]?.running ?? false)
                       PopupMenuItem(
                           value: _GroupAction.cancelTest,
@@ -2044,9 +2057,14 @@ class _GroupHeader extends StatelessWidget {
                     PopupMenuItem(
                         value: _GroupAction.info,
                         child: _MenuRow(Icons.info_outline, tr(context, 'subInfo'))),
-                    PopupMenuItem(
-                        value: _GroupAction.warpOff,
-                        child: _MenuRow(Icons.power_settings_new, tr(context, 'warpTurnOff'))),
+                    if (group.kind == GroupKind.warp)
+                      PopupMenuItem(
+                          value: _GroupAction.warpOff,
+                          child: _MenuRow(Icons.power_settings_new, tr(context, 'warpTurnOff')))
+                    else
+                      PopupMenuItem(
+                          value: _GroupAction.mozillaOff,
+                          child: _MenuRow(Icons.power_settings_new, tr(context, 'mozTurnOff'))),
                   ]
                 : [
               if (state.tests[group.id]?.running ?? false)

@@ -3,6 +3,7 @@ import 'dart:io' show File, InternetAddress, Platform;
 import 'dart:isolate';
 
 import 'awg.dart';
+import 'mozilla/mozilla_client.dart' show mozillaUserAgent;
 import 'ovpn/ovpn_profile.dart';
 import 'warp/warp_profile.dart' show WarpNoise, parseWarpNoise;
 import 'xray_learned.dart';
@@ -376,6 +377,7 @@ ProxyConfig? parseLink(String link) {
       return _wireguard(link);
     }
     if (link.startsWith('warp-masque://')) return _masque(link);
+    if (link.startsWith('mozilla://')) return _mozillaServer(link);
     if (link.startsWith('masque://')) return _masqueServer(link);
     if (link.startsWith('naive+')) return _naive(link);
     if (link.startsWith('openvpn://')) return _openvpn(link);

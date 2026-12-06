@@ -115,6 +115,33 @@ ProxyConfig? _httpProxy(String link) {
   return _make(link, u.scheme, _name(u, '${u.scheme} ${u.host}:$port'), u.host, port, outbound: out, xray: xray);
 }
 
+/// `mozilla://host:443?pass=JWT&cc=DE#name`: a proxy of Mozilla's (the one the Firefox browser's VPN uses), an HTTPS proxy
+/// that takes the pass of a Firefox account as the Bearer proof of its CONNECT, with the TLS hello of Firefox. Kumo makes
+/// these links itself (see mozilla_controller.dart) and renews the pass, which is short-lived; the link of a server without
+/// a pass is not a server. Only sing-box carries it (Xray's HTTP proxy cannot send the header).
+ProxyConfig? _mozillaServer(String link) {
+  final u = Uri.parse(link);
+  final pass = (u.queryParameters['pass'] ?? '').trim();
+  if (u.host.isEmpty || !RegExp(r'^[A-Za-z0-9._~+/=-]{20,4096}$').hasMatch(pass)) return null;
+  final port = u.hasPort ? u.port : 443;
+  final out = <String, dynamic>{
+    'type': 'http',
+    'server': u.host,
+    'server_port': port,
+    'headers': {
+      'Proxy-Authorization': 'Bearer $pass',
+      'User-Agent': mozillaUserAgent,
+    },
+    'tls': {
+      'enabled': true,
+      'server_name': u.host,
+      'alpn': ['http/1.1'],
+      'utls': {'enabled': true, 'fingerprint': 'firefox'},
+    },
+  };
+  return _make(link, 'mozilla', _name(u, 'Mozilla ${u.host}'), u.host, port, outbound: out);
+}
+
 ProxyConfig? _anytls(String link) {
   final u = Uri.parse(link);
   final q = u.queryParameters;
