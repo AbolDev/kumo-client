@@ -60,7 +60,7 @@ const extraMozillaEn = <String, String>{
   'mozRelay': 'Relay address',
   'mozRelayDesc': 'For a network that blocks Mozilla: the calls to the account go through a relay of yours',
   'mozRelayHelp':
-      'The address of a relay you run (see worker/mozilla-relay in the project) on a Cloudflare account. Only the sign-in and the calls for the pass and the list go through it. Leave it empty to go straight to Mozilla.',
+      'The address of a relay you run (see tools/mozilla-relay in the project) on a Cloudflare account. Only the sign-in and the calls for the pass and the list go through it. Leave it empty to go straight to Mozilla.',
   'mozRelayLabel': 'Address (https)',
   'mozRelayBad': 'This is not an https address.',
   'a11yMozUsage': 'Used through Firefox VPN so far: {used}',
@@ -126,7 +126,7 @@ const extraMozillaFa = <String, String>{
   'mozRelay': 'نشانی رله',
   'mozRelayDesc': 'برای شبکه‌ای که موزیلا را می‌بندد: تماس‌های حساب از یک رلهٔ خودتان رد می‌شوند',
   'mozRelayHelp':
-      'نشانی رله‌ای که خودتان روی یک حساب کلودفلر راه انداخته‌اید (worker/mozilla-relay در پروژه). فقط ورود و درخواست پاس و فهرست از آن رد می‌شوند. خالی بگذارید تا مستقیم به موزیلا برود.',
+      'نشانی رله‌ای که خودتان روی یک حساب کلودفلر راه انداخته‌اید (tools/mozilla-relay در پروژه). فقط ورود و درخواست پاس و فهرست از آن رد می‌شوند. خالی بگذارید تا مستقیم به موزیلا برود.',
   'mozRelayLabel': 'نشانی (https)',
   'mozRelayBad': 'این نشانی https نیست.',
   'a11yMozUsage': 'تا حالا از فایرفاکس وی‌پی‌ان {used} مصرف کرده‌اید',
@@ -192,7 +192,7 @@ const extraMozillaRu = <String, String>{
   'mozRelay': 'Адрес ретранслятора',
   'mozRelayDesc': 'Для сети, где Mozilla заблокирована: запросы к аккаунту идут через ваш ретранслятор',
   'mozRelayHelp':
-      'Адрес ретранслятора, который вы запустили (см. worker/mozilla-relay в проекте) в аккаунте Cloudflare. Через него идут только вход и запросы пропуска и списка. Оставьте пустым, чтобы обращаться к Mozilla напрямую.',
+      'Адрес ретранслятора, который вы запустили (см. tools/mozilla-relay в проекте) в аккаунте Cloudflare. Через него идут только вход и запросы пропуска и списка. Оставьте пустым, чтобы обращаться к Mozilla напрямую.',
   'mozRelayLabel': 'Адрес (https)',
   'mozRelayBad': 'Это не адрес https.',
   'a11yMozUsage': 'Через Firefox VPN уже использовано: {used}',
@@ -258,7 +258,7 @@ const extraMozillaVi = <String, String>{
   'mozRelay': 'Địa chỉ relay',
   'mozRelayDesc': 'Cho mạng chặn Mozilla: các cuộc gọi tới tài khoản đi qua relay của bạn',
   'mozRelayHelp':
-      'Địa chỉ relay do bạn chạy (xem worker/mozilla-relay trong dự án) trên tài khoản Cloudflare. Chỉ đăng nhập và các cuộc gọi lấy pass và danh sách đi qua nó. Để trống để đi thẳng tới Mozilla.',
+      'Địa chỉ relay do bạn chạy (xem tools/mozilla-relay trong dự án) trên tài khoản Cloudflare. Chỉ đăng nhập và các cuộc gọi lấy pass và danh sách đi qua nó. Để trống để đi thẳng tới Mozilla.',
   'mozRelayLabel': 'Địa chỉ (https)',
   'mozRelayBad': 'Đây không phải địa chỉ https.',
   'a11yMozUsage': 'Đã dùng qua Firefox VPN: {used}',
@@ -320,7 +320,7 @@ const extraMozillaZh = <String, String>{
   'mozAutoSwitchDesc': '当正在使用的账号额度用完时，由还有额度的另一个账号接替。',
   'mozRelay': '中继地址',
   'mozRelayDesc': '用于屏蔽 Mozilla 的网络：账号相关请求通过你自己的中继',
-  'mozRelayHelp': '你在 Cloudflare 账号上运行的中继地址（见项目中的 worker/mozilla-relay）。只有登录以及获取通行证和列表的请求会经过它。留空则直接连接 Mozilla。',
+  'mozRelayHelp': '你在 Cloudflare 账号上运行的中继地址（见项目中的 tools/mozilla-relay）。只有登录以及获取通行证和列表的请求会经过它。留空则直接连接 Mozilla。',
   'mozRelayLabel': '地址 (https)',
   'mozRelayBad': '这不是 https 地址。',
   'a11yMozUsage': '通过 Firefox VPN 已使用：{used}',
@@ -385,7 +385,7 @@ const extraMozillaAr = <String, String>{
   'mozRelay': 'عنوان المرحّل',
   'mozRelayDesc': 'لشبكة تحجب موزيلا: تمر طلبات الحساب عبر مرحّل خاص بك',
   'mozRelayHelp':
-      'عنوان مرحّل تشغّله أنت (انظر worker/mozilla-relay في المشروع) على حساب كلاودفلير. يمر عبره تسجيل الدخول وطلبات التصريح والقائمة فقط. اتركه فارغًا للاتصال بموزيلا مباشرة.',
+      'عنوان مرحّل تشغّله أنت (انظر tools/mozilla-relay في المشروع) على حساب كلاودفلير. يمر عبره تسجيل الدخول وطلبات التصريح والقائمة فقط. اتركه فارغًا للاتصال بموزيلا مباشرة.',
   'mozRelayLabel': 'العنوان (https)',
   'mozRelayBad': 'هذا ليس عنوان https.',
   'a11yMozUsage': 'المستهلك عبر Firefox VPN حتى الآن: {used}',

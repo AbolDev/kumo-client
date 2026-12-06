@@ -67,7 +67,7 @@ String? mozillaRelayAddress(String text) {
   return 'https://${u.authority}$path';
 }
 
-/// Sends the calls to Mozilla's own hosts through a relay of the user's: `<relay>/<host><path>` (see worker/mozilla-relay). The
+/// Sends the calls to Mozilla's own hosts through a relay of the user's: `<relay>/<host><path>` (see tools/mozilla-relay). The
 /// signature of an account call is made over the address Mozilla sees, so the relay passes the headers on as they are. A call
 /// to any other host is not touched.
 MozillaSend mozillaRelayed(MozillaSend inner, String relay) {

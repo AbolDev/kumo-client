@@ -80,7 +80,7 @@ class MozillaController extends ChangeNotifier {
   /// Whether the account in use changes by itself to another one when its quota is used up.
   bool autoSwitch = true;
 
-  /// The address of a relay of the user's (see worker/mozilla-relay) that carries the calls to the account and the VPN service,
+  /// The address of a relay of the user's (see tools/mozilla-relay) that carries the calls to the account and the VPN service,
   /// for a network that blocks them. Empty: the calls go straight to Mozilla.
   String relay = '';
 

@@ -154,7 +154,7 @@ class _MozillaPageState extends State<MozillaPage> {
     if (ok == true) await moz.removeAccount(a.id);
   }
 
-  /// The relay (see worker/mozilla-relay): an address that the calls to Mozilla go through, for a network that blocks them.
+  /// The relay (see tools/mozilla-relay): an address that the calls to Mozilla go through, for a network that blocks them.
   Future<void> _askRelay() async {
     final input = TextEditingController(text: moz.relay);
     String? problem;
