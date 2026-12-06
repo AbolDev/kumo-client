@@ -31,6 +31,7 @@ if [ -z "$src" ]; then
 fi
 # On Windows (Git Bash) the folder is a POSIX path (/tmp/...) that Go, a Windows program, cannot read in `replace`: the Windows form
 # (C:/...) is the one that goes into go.mod. `pwd -W` does not exist elsewhere, where the path stays as it is.
+mkdir -p "$src"
 src="$(cd "$src" && (pwd -W 2>/dev/null || pwd))"
 fetch() { # name url commit
   if [ ! -d "$src/$1/.git" ]; then

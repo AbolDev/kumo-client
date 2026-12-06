@@ -12,7 +12,7 @@ import 'package:kumo/core/sub_formats.dart';
 
 // Made-up keys with the characters a real one has.
 const _priv = 'aB3+cD4/eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4yZ5a6=';
-const _pub = 'Zz9+Yy8/Xx7WwVvUuTtSsRrQqPpOoNnMmLlKkJjIiHh0=';
+const _pub = 'Zz9+Yy8/Xx7WwVvUuTtSsRrQqPpOoNnMmLlKkJjIiH0=';
 
 String _link({String scheme = 'wireguard', String extra = ''}) =>
     '$scheme://${Uri.encodeComponent(_priv)}@203.0.113.7:43618?address=10.8.1.2%2F32&mtu=1280&keepalive=25'
