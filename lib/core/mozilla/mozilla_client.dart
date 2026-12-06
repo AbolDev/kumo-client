@@ -385,6 +385,29 @@ class MozillaClient {
     return _tokens(r.body, refreshToken);
   }
 
+  /// Gives the code that a sign-in on Mozilla's page ended in, with the verifier of that sign-in, for the tokens
+  /// (see mozilla_browser.dart). The account server takes no scope here: it is the one the code was asked for with.
+  Future<MozillaTokens> exchangeCode(String code, String verifier, String redirectUri) async {
+    final r = await _plain('POST', '$mozillaAccountApi/oauth/token', body: {
+      'client_id': mozillaClientId,
+      'grant_type': 'authorization_code',
+      'code': code,
+      'code_verifier': verifier,
+      'redirect_uri': redirectUri,
+    });
+    if (r.status != 200) throw _error(r);
+    return _tokens(r.body, null);
+  }
+
+  /// The tokens in the answer of a token call that was made elsewhere (by the browser engine of the sign-in page).
+  MozillaTokens tokensOfAnswer(String body) => _tokens(body, null);
+
+  /// The failure that an answer of the account server with [status] and [body] stands for.
+  MozillaException errorOfAnswer(int status, String body) {
+    if (status == 406) return const MozillaBlockedException();
+    return _error(MozillaResponse(status, body));
+  }
+
   MozillaTokens _tokens(String text, String? keepRefresh) {
     final j = _json(text);
     final access = (j['access_token'] ?? '').toString();

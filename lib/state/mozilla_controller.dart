@@ -4,9 +4,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/mozilla/mozilla_browser.dart';
 import '../core/mozilla/mozilla_client.dart';
 import '../core/mozilla/mozilla_crypto.dart' show HawkEncoding;
 import '../core/mozilla/mozilla_route.dart';
+import '../core/mozilla/mozilla_tunnel.dart';
 import '../core/proxy_config.dart';
 import '../core/vpn_channel.dart';
 import 'app_state.dart';
@@ -22,6 +24,19 @@ enum MozillaStep {
   /// The account's server found the sign-in unusual and e-mailed an unblock code: [MozillaController.submitUnblock] takes it.
   needsUnblock,
 }
+
+/// Shows Mozilla's sign-in page in a browser engine and gives back what it ended with (see VpnChannel.mozillaSignIn).
+typedef MozillaBrowserRun = Future<Map<String, dynamic>?> Function({
+  required String url,
+  required String redirect,
+  required String mode,
+  required String state,
+  required int proxyPort,
+  required String title,
+  required String close,
+  String exchangeUrl,
+  String exchangeBody,
+});
 
 /// A place the proxy has servers in.
 class MozillaLocation {
@@ -57,10 +72,13 @@ class MozillaAccount {
 /// and, when one of them is the connection in use, connects again so that the core has the new pass. With more than one account
 /// the one in use can change by itself when its quota is used up.
 class MozillaController extends ChangeNotifier {
-  MozillaController(this._state, {MozillaSend? send}) : _sendOverride = send;
+  MozillaController(this._state, {MozillaSend? send, MozillaBrowserRun? browser})
+      : _sendOverride = send,
+        _browser = browser;
 
   final AppState _state;
   final MozillaSend? _sendOverride;
+  final MozillaBrowserRun? _browser;
 
   static const _file = 'mozilla_account.json';
   static const _serversEvery = Duration(days: 1);
@@ -181,6 +199,9 @@ class MozillaController extends ChangeNotifier {
       return (key, cause is MozillaNoRouteException ? '' : cause.runtimeType.toString());
     }
     if (e is MozillaBlockedException) return ('mozBlocked', '');
+    if (e is MozillaBrowserException) {
+      return (e.failure == MozillaBrowserFailure.refused ? 'mozBrowserRefused' : 'mozBrowserFailed', '');
+    }
     if (e is MozillaException) {
       switch (e.errno) {
         case 102:
@@ -559,6 +580,85 @@ class MozillaController extends ChangeNotifier {
       _explain(e);
       return false;
     } finally {
+      _noteClient(c);
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Whether this device can show Mozilla's own sign-in page inside the app (Android, in the system's WebView).
+  bool get canSignInInBrowser => _browser != null || Platform.isAndroid;
+
+  /// Signs in on Mozilla's own page in a browser engine of the app: the page shows the check of the client, the CAPTCHA and the
+  /// e-mailed code to the user itself, and ends in an authorization code (PKCE, see mozilla_browser.dart), which is given for the
+  /// tokens. The password never reaches the app. Returns whether an account was added; a user who closes the page is no error.
+  /// [other] picks the other way the page hands the code over (the web channel), for when the first one is refused.
+  Future<bool> signInWithBrowser({required String title, required String close, bool other = false}) async {
+    if (busy) return false;
+    busy = true;
+    _clearError();
+    notifyListeners();
+    final c = _client();
+    MozillaTunnelProxy? tunnel;
+    try {
+      final flow = MozillaBrowserFlow.start(mode: other ? MozillaBrowserMode.webChannel : MozillaBrowserMode.redirect);
+      // The page reaches Mozilla the way the calls do: through the app's own proxy while it is the connection, by itself when a
+      // tunnel of the whole device carries it, and otherwise through a local proxy that cuts the hello (not where the calls are faked).
+      var port = 0;
+      if (_sendOverride == null) {
+        if (_proxy != null) {
+          port = _state.net.proxyPort;
+        } else if (!_state.connected) {
+          tunnel = MozillaTunnelProxy(_router);
+          await tunnel.start();
+          port = tunnel.port;
+        }
+      }
+      final run = _browser ?? VpnChannel.mozillaSignIn;
+      final r = await run(
+        url: flow.authorizeUri.toString(),
+        redirect: flow.mode == MozillaBrowserMode.redirect ? mozillaSuccessRedirect : '',
+        mode: flow.mode.name,
+        state: flow.state,
+        proxyPort: port,
+        title: title,
+        close: close,
+        exchangeUrl: '$mozillaAccountApi/oauth/token',
+        exchangeBody: jsonEncode({
+          'client_id': mozillaClientId,
+          'grant_type': 'authorization_code',
+          'code_verifier': flow.verifier,
+          'redirect_uri': flow.redirectUri,
+        }),
+      );
+      final status = r?['status'];
+      if (r == null) {
+        _fail('mozBrowserNone');
+        return false;
+      }
+      if (status == 'cancel') return false;
+      if (status != 'ok') {
+        _fail('mozBrowserFailed');
+        return false;
+      }
+      final code = flow.codeOf((r['url'] ?? '').toString());
+      final inPage = r['exchangeStatus'] is int ? r['exchangeStatus'] as int : -1;
+      final MozillaTokens tokens;
+      if (inPage == 200) {
+        tokens = c.tokensOfAnswer((r['exchangeBody'] ?? '').toString());
+      } else if (inPage > 0) {
+        // The server answered the page's own call: the code is spent, so another call would only fail the same way.
+        throw c.errorOfAnswer(inPage, (r['exchangeBody'] ?? '').toString());
+      } else {
+        tokens = await c.exchangeCode(code, flow.verifier, flow.redirectUri);
+      }
+      await _start(c, tokens, '');
+      return true;
+    } catch (e) {
+      _explain(e);
+      return false;
+    } finally {
+      await tunnel?.close();
       _noteClient(c);
       busy = false;
       notifyListeners();

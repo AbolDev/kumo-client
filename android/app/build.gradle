@@ -79,4 +79,6 @@ dependencies {
     implementation files("libs/libbox.aar")
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
     implementation "androidx.core:core-ktx:1.13.1"
+    // The proxy and the start-of-document script of the WebView that shows Mozilla's sign-in page.
+    implementation "androidx.webkit:webkit:1.12.1"
 }

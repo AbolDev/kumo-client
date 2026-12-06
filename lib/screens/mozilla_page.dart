@@ -128,6 +128,17 @@ class _MozillaPageState extends State<MozillaPage> {
     if (token != null && token.isNotEmpty) await moz.useToken(token);
   }
 
+  /// Mozilla's own sign-in page in the app: it shows its checks itself, and the app gets the tokens without ever seeing the password.
+  Future<void> _browserSignIn({bool other = false}) async {
+    final title = tr(context, 'mozBrowserTitle');
+    final close = tr(context, 'mozBrowserClose');
+    final added = await moz.signInWithBrowser(title: title, close: close, other: other);
+    if (added && mounted) {
+      _email.clear();
+      _password.clear();
+    }
+  }
+
   Future<void> _signOut() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -252,7 +263,29 @@ class _MozillaPageState extends State<MozillaPage> {
 
   Widget _signInForm(BuildContext context) {
     final busy = moz.busy;
+    // After a browser sign-in that ended badly, the other way the page can hand the code over is offered.
+    final retry = moz.errorKey == 'mozBrowserRefused' || moz.errorKey == 'mozBrowserFailed';
     return _section(context, tr(context, moz.hasAccount ? 'mozSecAdd' : 'mozSecAccount'), [
+      if (moz.canSignInInBrowser) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: Text(tr(context, 'mozBrowserDesc'), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13)),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: FilledButton.icon(
+            onPressed: busy ? null : _browserSignIn,
+            icon: const Icon(Icons.open_in_browser),
+            label: Text(tr(context, 'mozBrowserSignIn')),
+          ),
+        ),
+        if (retry)
+          ListTile(
+            leading: const Icon(Icons.autorenew),
+            title: Text(tr(context, 'mozBrowserOther')),
+            onTap: busy ? null : () => _browserSignIn(other: true),
+          ),
+      ],
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
         child: TextField(

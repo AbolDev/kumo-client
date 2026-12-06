@@ -61,6 +61,18 @@ class MozillaRouter {
   /// The way kept for [host], if there is one.
   MozillaWay? wayOf(String host) => _ways[host];
 
+  /// The way to [host], found when there is none yet: a local port whose connections go to the host's port 443 with the
+  /// hello cut as the way says (for what connects by itself, such as a browser engine's tunnel).
+  Future<MozillaWay> wayFor(String host) async => _ways[host] ?? await _find(host);
+
+  /// Forgets [way] (it broke), so that the next call finds another.
+  void drop(MozillaWay way) {
+    if (identical(_ways[way.host], way)) {
+      _ways.remove(way.host);
+      unawaited(way.close());
+    }
+  }
+
   Future<MozillaResponse> send(String method, Uri url, Map<String, String> headers, String? body) async {
     final host = url.host;
     for (var attempt = 0;; attempt++) {

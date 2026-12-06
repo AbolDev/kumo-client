@@ -454,6 +454,39 @@ class VpnChannel {
     }
   }
 
+  /// Android: Mozilla's sign-in page in the system's WebView (see MozillaSignInActivity.kt). Answers a map with `status` (`ok`,
+  /// `cancel` or `error`), `url` (what the page ended with) and, when [exchangeUrl] was given, `exchangeStatus` and
+  /// `exchangeBody` (the answer of the token call the page made: 0 when it did not finish, -1 when none was made). Null where there is no such screen.
+  static Future<Map<String, dynamic>?> mozillaSignIn({
+    required String url,
+    required String redirect,
+    required String mode,
+    required String state,
+    required int proxyPort,
+    required String title,
+    required String close,
+    String exchangeUrl = '',
+    String exchangeBody = '',
+  }) async {
+    if (_win) return null;
+    try {
+      final r = await _control.invokeMethod<Map<Object?, Object?>>('mozillaSignIn', {
+        'url': url,
+        'redirect': redirect,
+        'mode': mode,
+        'state': state,
+        'proxyPort': proxyPort,
+        'title': title,
+        'close': close,
+        'exchangeUrl': exchangeUrl,
+        'exchangeBody': exchangeBody,
+      });
+      return r?.map((k, v) => MapEntry(k.toString(), v));
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Android: the name and icon of the app's card in the list of recent apps (an empty [name] puts Kumo's back).
   static Future<void> taskLook(String name, Uint8List? icon) async {
     if (_win) return;

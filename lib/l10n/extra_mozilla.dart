@@ -22,10 +22,10 @@ const extraMozillaEn = <String, String>{
   'mozConfirm': 'Confirm',
   'mozTokenOption': 'Use a token instead',
   'mozTokenHelp':
-      'If signing in with the password is refused, paste a refresh token of a Firefox account that you got elsewhere. It is kept on this device only.',
+      'A refresh token is what Kumo keeps after a sign-in: it stands for the account, so the password is not needed again. You do not have to find one: signing in with the browser (above) gets one by itself. Paste one here only if you already have a refresh token of your Firefox account from elsewhere. It is kept on this device only.',
   'mozTokenLabel': 'Refresh token',
   'mozTokenUse': 'Use',
-  'mozBlocked': 'Mozilla\'s servers refused this sign-in from the app (they answer only browsers). Use a token instead.',
+  'mozBlocked': 'Mozilla\'s servers refused this sign-in from the app (they answer only browsers). Sign in with the browser instead (the button above), or use a refresh token.',
   'mozWrongLogin': 'The e-mail or the password is wrong.',
   'mozTooMany': 'Too many attempts. Try again in a while.',
   'mozBadCode': 'The code is wrong or has expired.',
@@ -68,6 +68,17 @@ const extraMozillaEn = <String, String>{
   'mozNetPass': 'Could not reach the VPN service of Mozilla (the step that gets the pass).',
   'mozNetServers': 'Could not reach the list of servers of Mozilla.',
   'mozNetTried': 'Kumo also tried to get through with the TLS hello cut in pieces, and no way worked. Check the network, or use a relay address or a token.',
+  'mozBrowserSignIn': 'Sign in with the browser',
+  'mozBrowserDesc':
+      'Opens Mozilla\'s own sign-in page inside the app, so Mozilla shows its checks (a CAPTCHA, the code e-mailed to you) itself. The password goes to Mozilla\'s page only, never to Kumo. Nothing of the page is kept afterwards.',
+  'mozBrowserTitle': 'Firefox account',
+  'mozBrowserClose': 'Close',
+  'mozBrowserOther': 'Try the other way of the browser sign-in',
+  'mozBrowserNone': 'The sign-in page cannot be shown in the app on this device. Use a refresh token instead.',
+  'mozBrowserRefused':
+      'Mozilla\'s page ended the sign-in with an error (it may not accept this app\'s request). Try the other way of the browser sign-in, or use a refresh token.',
+  'mozBrowserFailed':
+      'The sign-in page did not give back an answer the app can use. Try again, try the other way of the browser sign-in, or use a refresh token.',
   'a11yMozUsage': 'Used through Firefox VPN so far: {used}',
 };
 
@@ -93,10 +104,10 @@ const extraMozillaFa = <String, String>{
   'mozConfirm': 'تأیید',
   'mozTokenOption': 'به جای آن از توکن استفاده کنید',
   'mozTokenHelp':
-      'اگر ورود با گذرواژه رد شد، یک refresh token از حساب فایرفاکس را که جای دیگری گرفته‌اید اینجا بچسبانید. فقط روی همین دستگاه نگه‌داری می‌شود.',
+      'refresh token چیزی است که کومو بعد از هر ورود نگه می‌دارد؛ نمایندهٔ حساب است و دیگر به گذرواژه نیازی نیست. لازم نیست آن را جایی پیدا کنید: ورود با مرورگر (بالا) خودش یکی می‌گیرد. فقط اگر از جای دیگر یک refresh token برای حساب فایرفاکس خود دارید اینجا بچسبانید. فقط روی همین دستگاه نگه‌داری می‌شود.',
   'mozTokenLabel': 'Refresh token',
   'mozTokenUse': 'استفاده',
-  'mozBlocked': 'سرورهای موزیلا این ورود را از برنامه نپذیرفتند (فقط به مرورگرها جواب می‌دهند). به جایش از توکن استفاده کنید.',
+  'mozBlocked': 'سرورهای موزیلا این ورود را از برنامه نپذیرفتند (فقط به مرورگرها جواب می‌دهند). به جایش با مرورگر وارد شوید (دکمهٔ بالا) یا از refresh token استفاده کنید.',
   'mozWrongLogin': 'ایمیل یا گذرواژه درست نیست.',
   'mozTooMany': 'تلاش بیش از حد. کمی بعد دوباره امتحان کنید.',
   'mozBadCode': 'کد درست نیست یا منقضی شده است.',
@@ -139,6 +150,17 @@ const extraMozillaFa = <String, String>{
   'mozNetPass': 'به سرویس وی‌پی‌ان موزیلا نرسید (مرحلهٔ گرفتن پاس).',
   'mozNetServers': 'به فهرست سرورهای موزیلا نرسید.',
   'mozNetTried': 'کومو راه تکه‌تکه کردن hello در TLS را هم امتحان کرد و هیچ راهی جواب نداد. شبکه را بررسی کنید، یا نشانی رله یا توکن را به کار ببرید.',
+  'mozBrowserSignIn': 'ورود با مرورگر',
+  'mozBrowserDesc':
+      'صفحهٔ ورود خود موزیلا را داخل برنامه باز می‌کند؛ پس بررسی‌های موزیلا (کپچا، کدی که به ایمیلتان می‌آید) را خودش نشان می‌دهد. گذرواژه فقط به صفحهٔ موزیلا می‌رسد، نه به کومو. بعد از ورود چیزی از صفحه نگه داشته نمی‌شود.',
+  'mozBrowserTitle': 'حساب فایرفاکس',
+  'mozBrowserClose': 'بستن',
+  'mozBrowserOther': 'راه دیگرِ ورود با مرورگر را امتحان کنید',
+  'mozBrowserNone': 'این دستگاه نمی‌تواند صفحهٔ ورود را داخل برنامه نشان دهد. به جایش از refresh token استفاده کنید.',
+  'mozBrowserRefused':
+      'صفحهٔ موزیلا ورود را با خطا تمام کرد (شاید درخواست این برنامه را نپذیرد). راه دیگرِ ورود با مرورگر را امتحان کنید یا از refresh token استفاده کنید.',
+  'mozBrowserFailed':
+      'صفحهٔ ورود پاسخی که برنامه بتواند به کار ببرد برنگرداند. دوباره امتحان کنید، راه دیگرِ ورود با مرورگر را امتحان کنید، یا از refresh token استفاده کنید.',
   'a11yMozUsage': 'تا حالا از فایرفاکس وی‌پی‌ان {used} مصرف کرده‌اید',
 };
 
@@ -164,10 +186,10 @@ const extraMozillaRu = <String, String>{
   'mozConfirm': 'Подтвердить',
   'mozTokenOption': 'Использовать токен',
   'mozTokenHelp':
-      'Если вход по паролю отклонён, вставьте refresh-токен аккаунта Firefox, полученный в другом месте. Он хранится только на этом устройстве.',
+      'Refresh-токен — это то, что Kumo хранит после входа: он заменяет аккаунт, и пароль больше не нужен. Искать его не обязательно: вход через браузер (выше) получает токен сам. Вставьте токен сюда, только если он у вас уже есть для аккаунта Firefox из другого места. Он хранится только на этом устройстве.',
   'mozTokenLabel': 'Refresh-токен',
   'mozTokenUse': 'Использовать',
-  'mozBlocked': 'Серверы Mozilla отклонили этот вход из приложения (они отвечают только браузерам). Используйте токен.',
+  'mozBlocked': 'Серверы Mozilla отклонили этот вход из приложения (они отвечают только браузерам). Войдите через браузер (кнопка выше) или используйте refresh-токен.',
   'mozWrongLogin': 'Неверная почта или пароль.',
   'mozTooMany': 'Слишком много попыток. Повторите позже.',
   'mozBadCode': 'Код неверен или устарел.',
@@ -210,6 +232,17 @@ const extraMozillaRu = <String, String>{
   'mozNetPass': 'Не удалось связаться со службой VPN Mozilla (шаг получения пропуска).',
   'mozNetServers': 'Не удалось связаться со списком серверов Mozilla.',
   'mozNetTried': 'Kumo также попробовал пройти с TLS hello, разбитым на части, и ни один путь не сработал. Проверьте сеть или используйте адрес ретранслятора или токен.',
+  'mozBrowserSignIn': 'Войти через браузер',
+  'mozBrowserDesc':
+      'Открывает страницу входа Mozilla прямо в приложении, поэтому Mozilla сама показывает свои проверки (CAPTCHA, код, присланный на почту). Пароль попадает только на страницу Mozilla, а не в Kumo. После входа от страницы ничего не сохраняется.',
+  'mozBrowserTitle': 'Аккаунт Firefox',
+  'mozBrowserClose': 'Закрыть',
+  'mozBrowserOther': 'Попробовать другой способ входа через браузер',
+  'mozBrowserNone': 'На этом устройстве нельзя показать страницу входа в приложении. Используйте refresh-токен.',
+  'mozBrowserRefused':
+      'Страница Mozilla завершила вход с ошибкой (возможно, она не принимает запрос этого приложения). Попробуйте другой способ входа через браузер или используйте refresh-токен.',
+  'mozBrowserFailed':
+      'Страница входа не вернула ответ, который приложение может использовать. Повторите, попробуйте другой способ входа через браузер или используйте refresh-токен.',
   'a11yMozUsage': 'Через Firefox VPN уже использовано: {used}',
 };
 
@@ -235,10 +268,10 @@ const extraMozillaVi = <String, String>{
   'mozConfirm': 'Xác nhận',
   'mozTokenOption': 'Dùng token',
   'mozTokenHelp':
-      'Nếu đăng nhập bằng mật khẩu bị từ chối, hãy dán refresh token của một tài khoản Firefox lấy từ nơi khác. Token chỉ được lưu trên thiết bị này.',
+      'Refresh token là thứ Kumo giữ lại sau khi đăng nhập: nó đại diện cho tài khoản nên không cần mật khẩu nữa. Bạn không cần đi tìm: đăng nhập bằng trình duyệt (ở trên) tự lấy một token. Chỉ dán token ở đây nếu bạn đã có refresh token của tài khoản Firefox từ nơi khác. Token chỉ được lưu trên thiết bị này.',
   'mozTokenLabel': 'Refresh token',
   'mozTokenUse': 'Dùng',
-  'mozBlocked': 'Máy chủ Mozilla từ chối lần đăng nhập này từ ứng dụng (chỉ trả lời trình duyệt). Hãy dùng token.',
+  'mozBlocked': 'Máy chủ Mozilla từ chối lần đăng nhập này từ ứng dụng (chỉ trả lời trình duyệt). Hãy đăng nhập bằng trình duyệt (nút ở trên) hoặc dùng refresh token.',
   'mozWrongLogin': 'E-mail hoặc mật khẩu không đúng.',
   'mozTooMany': 'Quá nhiều lần thử. Hãy thử lại sau.',
   'mozBadCode': 'Mã sai hoặc đã hết hạn.',
@@ -281,6 +314,17 @@ const extraMozillaVi = <String, String>{
   'mozNetPass': 'Không kết nối được dịch vụ VPN của Mozilla (bước lấy pass).',
   'mozNetServers': 'Không kết nối được danh sách máy chủ của Mozilla.',
   'mozNetTried': 'Kumo cũng đã thử vượt qua bằng cách chia nhỏ TLS hello nhưng không đường nào được. Kiểm tra mạng, hoặc dùng địa chỉ relay hay token.',
+  'mozBrowserSignIn': 'Đăng nhập bằng trình duyệt',
+  'mozBrowserDesc':
+      'Mở trang đăng nhập của chính Mozilla ngay trong ứng dụng, nên Mozilla tự hiển thị các bước kiểm tra (CAPTCHA, mã gửi qua e-mail). Mật khẩu chỉ đến trang của Mozilla, không đến Kumo. Sau đó không có gì của trang được lưu lại.',
+  'mozBrowserTitle': 'Tài khoản Firefox',
+  'mozBrowserClose': 'Đóng',
+  'mozBrowserOther': 'Thử cách đăng nhập bằng trình duyệt còn lại',
+  'mozBrowserNone': 'Thiết bị này không thể hiển thị trang đăng nhập trong ứng dụng. Hãy dùng refresh token.',
+  'mozBrowserRefused':
+      'Trang của Mozilla kết thúc đăng nhập bằng lỗi (có thể nó không chấp nhận yêu cầu của ứng dụng này). Hãy thử cách còn lại hoặc dùng refresh token.',
+  'mozBrowserFailed':
+      'Trang đăng nhập không trả về kết quả mà ứng dụng dùng được. Hãy thử lại, thử cách còn lại hoặc dùng refresh token.',
   'a11yMozUsage': 'Đã dùng qua Firefox VPN: {used}',
 };
 
@@ -304,10 +348,11 @@ const extraMozillaZh = <String, String>{
   'mozCodeLabel': '验证码',
   'mozConfirm': '确认',
   'mozTokenOption': '改用令牌',
-  'mozTokenHelp': '如果用密码登录被拒绝，请粘贴从别处获得的 Firefox 账号 refresh token。它只保存在此设备上。',
+  'mozTokenHelp':
+      'refresh token 是 Kumo 在登录后保存的内容：它代表账号，因此不再需要密码。你不必去别处寻找：用浏览器登录（上方）会自动获得一个。只有当你已从别处拿到 Firefox 账号的 refresh token 时才需要在此粘贴。它只保存在此设备上。',
   'mozTokenLabel': 'Refresh token',
   'mozTokenUse': '使用',
-  'mozBlocked': 'Mozilla 服务器拒绝了应用发起的这次登录（它们只回应浏览器）。请改用令牌。',
+  'mozBlocked': 'Mozilla 服务器拒绝了应用发起的这次登录（它们只回应浏览器）。请改用浏览器登录（上方按钮），或使用 refresh token。',
   'mozWrongLogin': '邮箱或密码错误。',
   'mozTooMany': '尝试次数过多，请稍后再试。',
   'mozBadCode': '验证码错误或已过期。',
@@ -348,6 +393,17 @@ const extraMozillaZh = <String, String>{
   'mozNetPass': '无法连接 Mozilla 的 VPN 服务（获取通行证的步骤）。',
   'mozNetServers': '无法连接 Mozilla 的服务器列表。',
   'mozNetTried': 'Kumo 也尝试了把 TLS hello 拆成小片的方式，但所有路径都不通。请检查网络，或使用中继地址或令牌。',
+  'mozBrowserSignIn': '用浏览器登录',
+  'mozBrowserDesc':
+      '在应用内打开 Mozilla 自己的登录页，由 Mozilla 自行显示它的检查（验证码、发到邮箱的代码）。密码只会交给 Mozilla 的页面，不会到 Kumo。登录后不会保留页面的任何内容。',
+  'mozBrowserTitle': 'Firefox 账号',
+  'mozBrowserClose': '关闭',
+  'mozBrowserOther': '试试浏览器登录的另一种方式',
+  'mozBrowserNone': '此设备无法在应用内显示登录页。请改用 refresh token。',
+  'mozBrowserRefused':
+      'Mozilla 的页面以错误结束了登录（它可能不接受此应用的请求）。请试试另一种方式，或使用 refresh token。',
+  'mozBrowserFailed':
+      '登录页没有返回应用可用的结果。请重试、试试另一种方式，或使用 refresh token。',
   'a11yMozUsage': '通过 Firefox VPN 已使用：{used}',
 };
 
@@ -372,10 +428,11 @@ const extraMozillaAr = <String, String>{
   'mozCodeLabel': 'الرمز',
   'mozConfirm': 'تأكيد',
   'mozTokenOption': 'استخدم رمزًا بدلًا من ذلك',
-  'mozTokenHelp': 'إذا رُفض الدخول بكلمة المرور، فالصق refresh token لحساب فايرفوكس حصلت عليه من مكان آخر. يُحفظ على هذا الجهاز فقط.',
+  'mozTokenHelp':
+      'الـ refresh token هو ما يحتفظ به Kumo بعد تسجيل الدخول: يمثّل الحساب فلا تحتاج إلى كلمة المرور مجددًا. لا حاجة للبحث عنه: تسجيل الدخول بالمتصفح (أعلاه) يحصل على واحد بنفسه. الصق واحدًا هنا فقط إن كان لديك بالفعل refresh token لحساب فايرفوكس من مكان آخر. يُحفظ على هذا الجهاز فقط.',
   'mozTokenLabel': 'Refresh token',
   'mozTokenUse': 'استخدام',
-  'mozBlocked': 'رفضت خوادم موزيلا هذا الدخول من التطبيق (فهي تردّ على المتصفحات فقط). استخدم رمزًا بدلًا منه.',
+  'mozBlocked': 'رفضت خوادم موزيلا هذا الدخول من التطبيق (فهي تردّ على المتصفحات فقط). سجّل الدخول بالمتصفح (الزر أعلاه) أو استخدم refresh token.',
   'mozWrongLogin': 'البريد أو كلمة المرور غير صحيحة.',
   'mozTooMany': 'محاولات كثيرة. أعد المحاولة بعد قليل.',
   'mozBadCode': 'الرمز خاطئ أو انتهت صلاحيته.',
@@ -418,5 +475,16 @@ const extraMozillaAr = <String, String>{
   'mozNetPass': 'تعذّر الوصول إلى خدمة VPN من موزيلا (خطوة الحصول على التصريح).',
   'mozNetServers': 'تعذّر الوصول إلى قائمة خوادم موزيلا.',
   'mozNetTried': 'جرّب Kumo أيضًا تقطيع TLS hello إلى أجزاء ولم ينجح أي طريق. تحقق من الشبكة أو استخدم عنوان مرحّل أو رمزًا.',
+  'mozBrowserSignIn': 'تسجيل الدخول بالمتصفح',
+  'mozBrowserDesc':
+      'يفتح صفحة تسجيل الدخول الخاصة بموزيلا داخل التطبيق، فتعرض موزيلا فحوصاتها بنفسها (كابتشا، الرمز المرسل إلى بريدك). كلمة المرور تصل إلى صفحة موزيلا فقط وليس إلى Kumo. لا يُحفظ شيء من الصفحة بعد ذلك.',
+  'mozBrowserTitle': 'حساب فايرفوكس',
+  'mozBrowserClose': 'إغلاق',
+  'mozBrowserOther': 'جرّب الطريقة الأخرى لتسجيل الدخول بالمتصفح',
+  'mozBrowserNone': 'لا يستطيع هذا الجهاز عرض صفحة تسجيل الدخول داخل التطبيق. استخدم refresh token بدلًا من ذلك.',
+  'mozBrowserRefused':
+      'أنهت صفحة موزيلا تسجيل الدخول بخطأ (ربما لا تقبل طلب هذا التطبيق). جرّب الطريقة الأخرى أو استخدم refresh token.',
+  'mozBrowserFailed':
+      'لم تُرجع صفحة تسجيل الدخول ردًا يستطيع التطبيق استخدامه. أعد المحاولة أو جرّب الطريقة الأخرى أو استخدم refresh token.',
   'a11yMozUsage': 'المستهلك عبر Firefox VPN حتى الآن: {used}',
 };
