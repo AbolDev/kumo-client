@@ -42,6 +42,8 @@ cp "$SB/libbox.aar" "$APP/android/app/libs/libbox.aar"
 
 # ---- Xray, one executable per CPU, named libxray.so so that Android lets the app run it
 BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+# WireGuard servers crash the process on a 32-bit ARM phone without this patch (see the script).
+bash "$(dirname "$0")/patch_xray.sh" "$XRAY"
 build_xray() { # abi goarch compiler [goarm]
   mkdir -p "$APP/android/app/src/main/jniLibs/$1"
   (cd "$XRAY" && GOOS=android CGO_ENABLED=1 GOARCH=$2 GOARM=${4:-} CC="$BIN/$3" \

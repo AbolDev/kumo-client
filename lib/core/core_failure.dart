@@ -81,11 +81,12 @@ final _rules = <_Rule>[
     message: 'The address of this WireGuard server could not be looked up (the DNS may be blocked). Try again, or use the server with its IP address.',
     userSide: true,
   ),
-  // The Go runtime of Xray fails on a 32-bit ARM phone.
+  // The Go runtime of Xray lost its stack. Older builds of the app did it on every 32-bit ARM phone for a WireGuard server (Xray
+  // wrote past a buffer, see tools/xray_patch); a build with the patch that still does it is a bug to report.
   (
-    match: (String t) => _any(t, ['traceback did not unwind completely', 'fatal error: unknown caller pc', 'on 32-bit arm phones']),
-    message: 'This phone has a 32-bit processor, and the helper program that carries this kind of server (WireGuard with noise, or MASQUE) fails on it. Choose another kind of server.',
-    userSide: true,
+    match: (String t) => _any(t, ['traceback did not unwind completely', 'fatal error: unknown caller pc']),
+    message: 'The helper program that carries this kind of server crashed. Choose another kind of server, and update Kumo if it is an old version (old versions crashed on every WireGuard server of a phone with a 32-bit processor).',
+    userSide: false,
   ),
   // WireGuard asks for an IPv6 port on a computer where IPv6 is off or broken.
   (

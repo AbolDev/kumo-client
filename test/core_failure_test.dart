@@ -49,10 +49,10 @@ void main() {
       expect(isUserSideCoreFailure('kumo: 7: /opt/kumo/kumo-core: not found'), isTrue);
     });
 
-    test('Android: a revoked VPN permission and a 32-bit phone', () {
+    test('Android: a revoked VPN permission, and a lost stack of the helper program is a bug to report', () {
       expect(isUserSideCoreFailure('start inbound/tun[tun-in]: configure tun interface: android: the application is not prepared or is revoked'), isTrue);
-      expect(isUserSideCoreFailure('fatal error: unknown caller pc'), isTrue);
-      expect(isUserSideCoreFailure('xray cannot run masque on 32-bit ARM phones'), isTrue);
+      expect(isUserSideCoreFailure('fatal error: unknown caller pc'), isFalse);
+      expect(explainCoreFailure('fatal error: traceback did not unwind completely'), contains('crashed'));
     });
 
     test('a server the core refuses is explained but still reported', () {

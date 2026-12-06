@@ -827,13 +827,8 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val exe = File(applicationInfo.nativeLibraryDir, if (dnsTunnel) "libkumodns.so" else "libxray.so")
         require(exe.exists()) { (if (dnsTunnel) "kumo-dns" else "xray") + " binary is missing" }
         if (!dnsTunnel) {
-            // The Go runtime of Xray fails on a phone with a 32-bit processor only ("traceback did not unwind
-            // completely", "unknown caller pc") for the servers that carry a WireGuard or MASQUE session: say so
-            // in words instead of letting the helper crash.
-            val protocol = config.optJSONArray("outbounds")?.optJSONObject(0)?.optString("protocol")
-            if ((protocol == "wireguard" || protocol == "masque") && Build.SUPPORTED_64_BIT_ABIS.isEmpty()) {
-                throw IllegalStateException("xray cannot run $protocol on 32-bit ARM phones")
-            }
+            // (A WireGuard server crashed Xray on a phone with a 32-bit processor until the Xray of the app was
+            // built with tools/xray_patch/capget.patch: the check for a kernel TUN wrote past its buffer.)
             resolveXrayConfig(config)
         }
         File(configFile).writeText(config.toString())
