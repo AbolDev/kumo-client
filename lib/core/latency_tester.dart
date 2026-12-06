@@ -15,6 +15,7 @@ import 'server_resolver.dart' show resolveOutbound, systemLookup;
 import 'singbox_config.dart' show XrayAuth, buildXrayConfig, tweakLayers;
 import 'socks_get.dart' show socksPing;
 import 'vpn_channel.dart';
+import 'xray_learned.dart';
 
 /// Page fetched through the proxy to measure the real delay. Plain HTTP on purpose: HTTPS adds a
 /// TLS handshake with the site (two more round trips through the proxy) to every number.
@@ -187,7 +188,17 @@ Future<int> realDelay(ProxyConfig c, {Duration? timeout, NetOptions? options, St
     final address = InternetAddress.tryParse(host) == null ? await systemLookup(host) : null;
     if (address != null) hosts = {host: address};
   }
-  return VpnChannel.delay(_delayConfig(layers, hosts: hosts, dns: _linkDns(c)), page, timeoutMs: timeout.inMilliseconds);
+  final ms = await VpnChannel.delay(_delayConfig(layers, hosts: hosts, dns: _linkDns(c)), page, timeoutMs: timeout.inMilliseconds);
+  // A Reality server may answer Xray and refuse what sing-box sends ("reality verification failed"): the same server
+  // is tried on Xray, and when that one gets through it is kept for Xray from then on (see [XrayLearned]).
+  if (ms == -1 && options == null && c.canXray && c.usesReality && !c.isAmnezia && !c.isDnsTunnel) {
+    final viaXray = await VpnChannel.xrayDelay((port) => buildXrayConfig(c, port), page, timeoutMs: timeout.inMilliseconds);
+    if (viaXray >= 0) {
+      XrayLearned.learn(c.link);
+      return viaXray;
+    }
+  }
+  return ms;
 }
 
 /// [realDelay], and when the usual page cannot be fetched, the domestic one ([domesticDelayUrl]): a server that

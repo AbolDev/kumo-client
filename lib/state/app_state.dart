@@ -14,6 +14,8 @@ import '../core/awg.dart' show awgProblem;
 import '../core/app_icon.dart';
 import '../core/backup.dart';
 import '../core/core_api.dart';
+import '../core/core_failure.dart' show isCoreLogNoise;
+import '../core/xray_learned.dart';
 import '../core/connect_race.dart';
 import '../core/config_inspector.dart';
 import '../core/device_sync.dart';
@@ -701,7 +703,26 @@ class AppState extends ChangeNotifier {
   bool get transitioning =>
       vpn.status == VpnStatus.starting || vpn.status == VpnStatus.stopping;
 
+  /// When a report of each kind of core failure was last sent from this run.
+  final _coreReportedAt = <String, DateTime>{};
+
+  /// Whether a report of [kind] may go now: at most one an hour.
+  bool _coreReportDue(String kind) {
+    final now = DateTime.now();
+    final last = _coreReportedAt[kind];
+    if (last != null && now.difference(last) < const Duration(hours: 1)) return false;
+    _coreReportedAt[kind] = now;
+    return true;
+  }
+
+  /// The servers a real delay test found to need Xray (see [XrayLearned]).
+  static const _xrayLearnedFile = 'xray_learned.json';
+
   Future<void> init() async {
+    XrayLearned.onChange = (text) => VpnChannel.writeFile(_xrayLearnedFile, text).catchError((_) {});
+    try {
+      XrayLearned.restore(await VpnChannel.readFile(_xrayLearnedFile));
+    } catch (_) {}
     _sub = VpnChannel.states.listen((s) {
       final changed = s.status != vpn.status;
       final before = vpn.status;
@@ -718,9 +739,15 @@ class AppState extends ChangeNotifier {
           final reason = (s.error ?? '').trim().isEmpty ? 'no reason given' : s.error!;
           // A server name that cannot be looked up, or an unreachable network, is not a fault of the app.
           // Nor is a failure the user was told about in words (OpenVPN's login refused, a blocked handshake).
-          if (!isNetworkFailureText(reason) && !isExpectedCoreFailure(reason)) {
-            CrashHub.report(StateError(reason), null,
-                kind: before == VpnStatus.starting ? 'core_start_failed' : 'core_exit', message: reason);
+          // A core that stopped after it had been running, with only connection errors in its last words, was cut
+          // by the network, not broken. And one report of the same kind an hour is enough from one run: the same
+          // server or the same machine fails again and again with the same words.
+          final started = before == VpnStatus.starting;
+          if (!isNetworkFailureText(reason) &&
+              !isExpectedCoreFailure(reason) &&
+              !isCoreLogNoise(reason, starting: started) &&
+              _coreReportDue(started ? 'core_start_failed' : 'core_exit')) {
+            CrashHub.report(StateError(reason), null, kind: started ? 'core_start_failed' : 'core_exit', message: reason);
           }
         }
       }
@@ -2760,7 +2787,7 @@ class AppState extends ChangeNotifier {
     // A server with a pinned certificate is left out as well: only Xray checks the pin, and this group runs
     // on sing-box, which would take any certificate for it. Such a server is used when it is picked by hand.
     final plain =
-        all.where((c) => (c.canSingBox || c.viaAwgHelper) && !c.badRealityKey && !isDangerous(c) && !c.pinned).toList();
+        all.where((c) => (c.canSingBox || c.viaAwgHelper) && !c.badRealityKey && !isDangerous(c) && !c.pinned && !XrayLearned.has(c.link)).toList();
     // A server that reaches domestic sites only is not one to pick for the user.
     final alive = plain.where((c) => c.isAlive && !c.domesticOnly).toList()
       ..sort((a, b) => _rank(a).compareTo(_rank(b)));

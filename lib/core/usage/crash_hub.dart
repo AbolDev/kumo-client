@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 import 'package:flutter/widgets.dart';
 
+import '../core_failure.dart' show isUserSideCoreFailure;
 import 'crash_report.dart';
 
 /// True for an error of the network itself: a connection that was reset, timed out, could not be made or
@@ -61,7 +62,7 @@ bool isNetworkErrorText(String text) {
 bool isExpectedCoreFailure(String reason) {
   final r = reason.trim();
   const kinds = ['ovpn:auth', 'ovpn:handshake', 'ovpn:timeout', 'ovpn:permission'];
-  return kinds.any((k) => r == k || r.startsWith('$k|')) || r.contains(coreNotRunnableMark);
+  return kinds.any((k) => r == k || r.startsWith('$k|')) || r.contains(coreNotRunnableMark) || isUserSideCoreFailure(r);
 }
 
 /// The words with which the desktop app says that the system refused to run the VPN core for this user

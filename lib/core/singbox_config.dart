@@ -299,10 +299,29 @@ Map<String, dynamic> _tweak(Map<String, dynamic> source, NetOptions o,
     final extra = parseExtraJson(o.extraSingbox);
     if (extra != null) {
       final protectedKeys = {'tag', 'type'};
-      return mergeJson(out, {
+      return sanitizeOutbound(mergeJson(out, {
         for (final e in extra.entries)
           if (!protectedKeys.contains(e.key)) e.key: e.value,
-      });
+      }));
+    }
+  }
+  return sanitizeOutbound(out);
+}
+
+/// [outbound] without what the core refuses to start with, which a link or the extra options of the user can bring: a
+/// `schema` / `$schema` key (the core knows no such field), `tcp_fast_open` on a type that has none (anytls), and a time
+/// given as a bare number (the core wants "300s", not 300).
+Map<String, dynamic> sanitizeOutbound(Map<String, dynamic> outbound) {
+  final out = {...outbound};
+  out.remove(r'$schema');
+  out.remove('schema');
+  if (out['type'] == 'anytls') out.remove('tcp_fast_open');
+  for (final key in const ['tcp_keep_alive', 'tcp_keep_alive_interval', 'connect_timeout']) {
+    final v = out[key];
+    if (v is num) {
+      out[key] = '${v.toInt()}s';
+    } else if (v is String && RegExp(r'^\d+(\.\d+)?$').hasMatch(v.trim())) {
+      out[key] = '${v.trim()}s';
     }
   }
   return out;

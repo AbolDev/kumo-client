@@ -12,6 +12,10 @@ if command -v setcap >/dev/null 2>&1; then
   who="${SUDO_USER:-}"
   if [ -z "$who" ] && [ -n "${PKEXEC_UID:-}" ]; then who="$(getent passwd "$PKEXEC_UID" | cut -d: -f1)"; fi
   if [ -z "$who" ]; then who="$(logname 2>/dev/null || true)"; fi
+  # installed from a software centre or a service (no terminal: logname has nobody): the first person signed in
+  if [ -z "$who" ] && command -v loginctl >/dev/null 2>&1; then
+    who="$(loginctl list-sessions --no-legend 2>/dev/null | awk '$3 != "root" && $3 != "gdm" && $3 != "sddm" && $3 != "lightdm" { print $3; exit }')"
+  fi
   if [ -n "$who" ] && [ "$who" != root ]; then
     usermod -aG kumo "$who" >/dev/null 2>&1 || true
   fi

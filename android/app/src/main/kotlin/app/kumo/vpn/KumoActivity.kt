@@ -579,7 +579,11 @@ class KumoActivity : FlutterActivity() {
                 }
                 "filesDir" -> result.success(filesDir.path)
                 "vpnSettings" -> {
-                    startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    // Some phones (TV boxes, cut-down ROMs) have no page for it: the app says nothing, and does not crash.
+                    try {
+                        startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                    }
                     result.success(null)
                 }
                 "status" -> result.success(mapOf("status" to VpnBridge.status, "error" to VpnBridge.lastError, "standby" to VpnBridge.standby))

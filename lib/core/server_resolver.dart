@@ -230,7 +230,7 @@ Future<List<ProxyConfig>> resolveServers(
       inner: inner,
       xrayNote: c.xrayNote,
       ovpn: c.ovpn,
-      preferXray: c.preferXray,
+      preferXray: c.linkAsksXray,
       pinned: c.pinned,
     )
       ..latencyMs = c.latencyMs

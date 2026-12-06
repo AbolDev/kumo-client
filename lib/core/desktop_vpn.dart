@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 
 import 'app_log.dart' show coreLogLine;
+import 'core_failure.dart' show explainCoreFailure, windowsExitHint, windowsOlderThan10;
 import 'latency_tester.dart' show socksWarmDelay;
 import 'probe_fetch.dart' show probeFetch;
 import 'proxy_holder.dart';
@@ -24,18 +25,55 @@ bool isTunAdapterFailure(String text) =>
     text.contains('open interface take too much time') ||
     (text.contains('configure tun interface') && text.contains('adapter'));
 
+/// Whether the programs of Kumo run from an AppImage (a read-only FUSE mount in /tmp that root cannot enter).
+bool runsFromAppImage(String exePath, Map<String, String> env) =>
+    (env['APPIMAGE'] ?? '').isNotEmpty || exePath.startsWith('/tmp/.mount_');
+
+/// Whether a core's start failed because the tunnel adapter would not take its IPv6 address ("configure tun interface:
+/// set ipv6 address: Element not found", Windows with IPv6 turned off or a broken stack).
+bool tunIpv6Failure(String text) => text.contains('set ipv6 address');
+
+/// Takes the IPv6 addresses out of the tunnel inbound of a sing-box configuration (the tunnel then lives on IPv4
+/// alone). The other inbounds and every other setting stay as they are.
+void dropTunIpv6(Map<String, dynamic> cfg) {
+  final inbounds = cfg['inbounds'];
+  if (inbounds is! List) return;
+  for (final i in inbounds) {
+    if (i is! Map || i['type'] != 'tun') continue;
+    final address = i['address'];
+    if (address is List) i['address'] = address.where((a) => !'$a'.contains(':')).toList();
+    final routes = i['route_address'];
+    if (routes is List) i['route_address'] = routes.where((a) => !'$a'.contains(':')).toList();
+    final excluded = i['route_exclude_address'];
+    if (excluded is List) i['route_exclude_address'] = excluded.where((a) => !'$a'.contains(':')).toList();
+  }
+}
+
 /// The text without the colour codes a core writes for a terminal (the "FATAL" of sing-box is red).
 String stripAnsi(String text) => text.replaceAll(RegExp(r'\x1B\[[0-9;]*[A-Za-z]'), '');
 
 /// What to tell when the core did not answer on its control port: what it wrote, and when it wrote nothing,
 /// whether it had stopped (with its exit code) or was still running and silent for [waited].
 String coreStartMessage(String output,
-    {int? exitCode, required bool exited, required int apiPort, required Duration waited}) {
+    {int? exitCode, required bool exited, required int apiPort, required Duration waited, String name = 'sing-box'}) {
   final text = output.trim();
   if (text.isNotEmpty) return text;
-  if (exited) return 'sing-box did not start: it stopped at once with no output (exit code ${exitCode ?? '?'})';
-  return 'sing-box did not start: it was running but its control port $apiPort did not answer in ${waited.inSeconds} s '
+  if (exited) {
+    final hint = exitCode == null ? '' : windowsExitHint(exitCode);
+    return '$name did not start: it stopped at once with no output (exit code ${exitCode ?? '?'}'
+        '${hint.isEmpty ? '' : ': $hint'})';
+  }
+  return '$name did not start: it was running but its control port $apiPort did not answer in ${waited.inSeconds} s '
       '(a firewall or security program may hold it back)';
+}
+
+/// What to tell when Xray (or another helper) did not open its port: the same words as [coreStartMessage], led by the
+/// words the reports of the app have always had ("xray failed to start") so that they can still be found.
+String helperStartMessage(String output,
+    {int? exitCode, required bool exited, required int port, required Duration waited, String name = 'xray'}) {
+  final text = output.trim();
+  if (text.isNotEmpty) return '$name failed to start: $text';
+  return '$name failed to start: ${coreStartMessage('', exitCode: exitCode, exited: exited, apiPort: port, waited: waited, name: name)}';
 }
 
 /// What to tell when the system refused to run the core program. On Linux the packages give `kumo-core` to
@@ -158,7 +196,18 @@ class DesktopVpn {
   /// Saves a file whole or not at all: the new text is written next to it and then moved over it,
   /// so a power cut or a kill in the middle cannot leave half a file. The last good copy of a
   /// JSON file stays as `<name>.bak`.
-  Future<void> writeFile(String name, String content) async {
+  Future<void> writeFile(String name, String content) {
+    // Two saves of the same file at once would share the one `.tmp` file, and the second would find it already moved
+    // ("Cannot rename file ... No such file or directory"): the saves of a file go one after the other.
+    final before = _writing[name] ?? Future<void>.value();
+    final done = before.catchError((Object _) {}).then((_) => _writeFileNow(name, content));
+    _writing[name] = done.catchError((Object _) {});
+    return done;
+  }
+
+  final _writing = <String, Future<void>>{};
+
+  Future<void> _writeFileNow(String name, String content) async {
     final f = File('$dataDir$_sep$name');
     await f.parent.create(recursive: true);
     await _lockDown(dataDir, directory: true);
@@ -215,7 +264,7 @@ class DesktopVpn {
   }
 
   void _emit(VpnStatus s, [String? error]) {
-    _state = VpnState(s, error == null ? null : stripAnsi(error));
+    _state = VpnState(s, error == null ? null : explainCoreFailure(stripAnsi(error)));
     _states.add(_state);
   }
 
@@ -364,9 +413,25 @@ class DesktopVpn {
   /// Runs the VPN core as root for the tunnel (`sh -c`, arguments: the core, its configuration
   /// text, the stop file, the app's pid, the log file, the data folder). It ends when the app asks
   /// (the stop file), when the app is gone, or when the core stops by itself.
-  static const _rootScript = r'''
+  static const _rootScript = _rootHead + _rootBody;
+
+  /// The same, for a program that root cannot read where it is (an AppImage is a FUSE mount that only its own user can
+  /// enter): the core arrives on the standard input and root runs its own copy of it, named `kumo-core` as the rules
+  /// for the programs of Kumo expect.
+  static const _rootScriptFed = _rootHead +
+      r'''
+cat > "$T/kumo-core" || { rm -rf "$T"; exit 1; }
+chmod 700 "$T/kumo-core"
+set -- "$T/kumo-core" "$2" "$3" "$4" "$5" "$6"
+''' +
+      _rootBody;
+
+  static const _rootHead = r'''
 T=$(mktemp -d) || exit 1
 chmod 700 "$T"
+''';
+
+  static const _rootBody = r'''
 printf '%s' "$2" > "$T/config.json"
 cd "$6" 2>/dev/null || cd "$T"
 rm -f "$5"
@@ -390,8 +455,9 @@ rm -rf "$T"
     // What root runs is given in the command itself (the script and the configuration), not read
     // from files in this user's folder: another program of this user could change such a file while
     // the password prompt is open. The root side keeps its own copy in a folder only root can enter.
+    final fed = Platform.isLinux && runsFromAppImage(_exePath('kumo-core'), Platform.environment);
     final args = [
-      _rootScript,
+      fed ? _rootScriptFed : _rootScript,
       'kumo',
       _exePath('kumo-core'),
       await File(cfgFile).readAsString(),
@@ -414,6 +480,10 @@ rm -rf "$T"
       return null; // no handle: the beat below watches the core
     }
     final p = await Process.start('pkexec', ['sh', '-c', ...args], workingDirectory: dataDir);
+    if (fed) {
+      // The core goes in through the standard input (the script above reads it); a refused password closes the pipe.
+      p.stdin.addStream(File(_exePath('kumo-core')).openRead()).then((_) => p.stdin.close()).catchError((Object _) {});
+    }
     p.stdout.listen((_) {}, onError: (_) {});
     p.stderr.listen((d) {
       if (output.length < 4000) output.write(utf8.decode(d, allowMalformed: true));
@@ -443,7 +513,8 @@ rm -rf "$T"
       bool keepStandby = false,
       bool holdProxy = false,
       List<String> directPrograms = const [],
-      bool tunRetry = false}) async {
+      bool tunRetry = false,
+      bool noTunIpv6 = false}) async {
     _killSwitch = killSwitch;
     _secret = apiSecret;
     final gen = ++_gen;
@@ -455,6 +526,7 @@ rm -rf "$T"
       await _settled();
       if (stale()) return;
       final cfg = jsonDecode(configJson) as Map<String, dynamic>;
+      if (noTunIpv6) dropTunIpv6(cfg);
       // The standby proxy holds the same port, so it gives way to a core that serves the proxy too.
       // A tunnel core serves no proxy: the standby stays, and its programs are not cut.
       final withStandby = keepStandby && _sbCore != null;
@@ -473,7 +545,11 @@ rm -rf "$T"
         await _writeConfig(file, xrayConfig);
         final xray = _xray = await _spawn(helperFor(xrayConfig), ['run', '-c', file], output);
         var exited = false;
-        xray.exitCode.then((_) => exited = true);
+        int? xrayExit;
+        xray.exitCode.then((c) {
+          exited = true;
+          xrayExit = c;
+        });
         if (stale()) return;
         var listening = false;
         final end = DateTime.now().add(const Duration(seconds: 8));
@@ -489,12 +565,16 @@ rm -rf "$T"
         }
         if (stale()) return;
         if (!listening) {
-          throw StateError('xray failed to start: ${output.toString().trim()}');
+          throw StateError(helperStartMessage(output.toString(),
+              exitCode: xrayExit, exited: exited, port: xrayPort, waited: const Duration(seconds: 8)));
         }
       }
 
       final api = _coreApi = apiPort;
       _coreTun = (cfg['inbounds'] as List).any((i) => i is Map && i['type'] == 'tun');
+      if (_coreTun && Platform.isWindows && windowsOlderThan10(Platform.operatingSystemVersion)) {
+        throw StateError('the whole-device mode needs windows 10 or newer (this is ${Platform.operatingSystemVersion})');
+      }
       if (xrayConfig != null) {
         // Xray talks to its server directly: its own traffic must not loop into the tunnel.
         final route = cfg['route'] as Map<String, dynamic>;
@@ -554,6 +634,7 @@ rm -rf "$T"
             // A tunnel adapter that could not be made is tried once more below (the wait for the core's API
             // sees that it ended and the catch of this method starts again): it is not reported yet.
             if (!tunRetry && Platform.isWindows && isTunAdapterFailure(text)) return;
+            if (!noTunIpv6 && Platform.isWindows && tunIpv6Failure(text)) return;
             _failed(gen, text.isEmpty ? 'sing-box stopped (exit code $code)' : text);
           }
         });
@@ -605,7 +686,26 @@ rm -rf "$T"
             keepStandby: keepStandby,
             holdProxy: holdProxy,
             directPrograms: directPrograms,
-            tunRetry: true);
+            tunRetry: true,
+            noTunIpv6: noTunIpv6);
+      }
+      // Windows without an IPv6 stack (turned off, or the adapter cannot take the address): once more with the
+      // tunnel on IPv4 alone.
+      if (!noTunIpv6 && Platform.isWindows && tunIpv6Failure('$e')) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (stale()) return;
+        return start(configJson,
+            xrayConfig: xrayConfig,
+            xrayPort: xrayPort,
+            apiPort: apiPort,
+            apiSecret: apiSecret,
+            systemProxyPort: systemProxyPort,
+            killSwitch: killSwitch,
+            keepStandby: keepStandby,
+            holdProxy: holdProxy,
+            directPrograms: directPrograms,
+            tunRetry: tunRetry,
+            noTunIpv6: true);
       }
       _emit(VpnStatus.error, '$e'.replaceFirst('Bad state: ', ''));
     }
@@ -747,7 +847,11 @@ rm -rf "$T"
         await _writeConfig(file, xrayConfig);
         final xray = _sbXray = await _spawn(helperFor(xrayConfig), ['run', '-c', file], output);
         var exited = false;
-        xray.exitCode.then((_) => exited = true);
+        int? xrayExit;
+        xray.exitCode.then((c) {
+          exited = true;
+          xrayExit = c;
+        });
         final end = DateTime.now().add(const Duration(seconds: 8));
         var listening = false;
         while (!listening && !exited && !stale() && DateTime.now().isBefore(end)) {
@@ -755,7 +859,10 @@ rm -rf "$T"
           if (!listening) await Future<void>.delayed(const Duration(milliseconds: 100));
         }
         if (stale()) return false;
-        if (!listening) throw StateError('xray failed to start: ${output.toString().trim()}');
+        if (!listening) {
+          throw StateError(helperStartMessage(output.toString(),
+              exitCode: xrayExit, exited: exited, port: xrayPort, waited: const Duration(seconds: 8)));
+        }
       }
       final file = '$dataDir${_sep}standby_config.json';
       // The port of the proxy stays with the app (see [ProxyHolder]); the core listens on one of its own.

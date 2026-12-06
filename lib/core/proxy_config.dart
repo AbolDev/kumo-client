@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'awg.dart';
 import 'ovpn/ovpn_profile.dart';
 import 'warp/warp_profile.dart' show WarpNoise, parseWarpNoise;
+import 'xray_learned.dart';
 
 part 'dns_import.dart';
 part 'dns_tunnel.dart';
@@ -31,9 +32,9 @@ class ProxyConfig {
     this.inner = const [],
     this.xrayNote = 'xhttp',
     this.ovpn,
-    this.preferXray = false,
+    bool preferXray = false,
     this.pinned = false,
-  });
+  }) : _preferXray = preferXray;
 
   /// The link pins the server's certificate. Only Xray checks a pin; sing-box has no way to, so it takes
   /// any certificate for such a server (see `_tls`). A pinned server therefore goes through Xray when it
@@ -61,7 +62,21 @@ class ProxyConfig {
 
   /// The server's link carries a final mask (fragmenting of the TLS hello, noise) that only Xray can
   /// apply: when this server is used on its own, Xray carries it even if sing-box could.
-  final bool preferXray;
+  final bool _preferXray;
+
+  /// Xray carries this server on its own: its link asks for it (see above), or a real delay test found that sing-box
+  /// cannot reach it and Xray can (see [XrayLearned]) and sing-box could carry it too.
+  bool get preferXray => _preferXray || (xrayOutbound != null && outbound.isNotEmpty && XrayLearned.has(link));
+
+  /// Only what the link itself asks for (a copy of the server is made from this, not from what a test found).
+  bool get linkAsksXray => _preferXray;
+
+  /// The server uses Reality (sing-box and Xray agree on the key, yet a server may answer only one of them).
+  bool get usesReality => [outbound, ...inner].any((o) {
+        final tls = o['tls'];
+        final r = tls is Map ? tls['reality'] : null;
+        return r is Map && r['enabled'] == true;
+      });
 
   bool get isOpenVpn => ovpn != null;
 
@@ -127,7 +142,7 @@ class ProxyConfig {
         inner: inner,
         xrayNote: xrayNote,
         ovpn: ovpn,
-        preferXray: preferXray,
+        preferXray: _preferXray,
         pinned: pinned,
       )
         ..latencyMs = latencyMs
@@ -149,7 +164,7 @@ class ProxyConfig {
       ? 'openvpn|${link.split('#').first}'
       : outbound.isEmpty
           ? 'xray|${link.split('#').first}'
-          : '$protocol|${jsonEncode([outbound, inner])}${preferXray ? '|${jsonEncode(xrayOutbound!['streamSettings']?['finalmask'])}' : ''}';
+          : '$protocol|${jsonEncode([outbound, inner])}${_preferXray ? '|${jsonEncode(xrayOutbound!['streamSettings']?['finalmask'])}' : ''}';
 }
 
 /// Hides most of an address, keeping its start and its last part:
@@ -472,12 +487,28 @@ Map<String, dynamic>? _ech(String? raw) {
     };
   }
   final b64 = v.replaceAll('-', '+').replaceAll('_', '/');
+  // Not base64 at all (a name with a typo, text cut off): the core would refuse the whole configuration with "invalid ech
+  // configs", so the server is used without ECH.
+  try {
+    base64.decode(base64.normalize(b64));
+  } on FormatException {
+    return null;
+  }
   final lines = <String>['-----BEGIN ECH CONFIGS-----'];
   for (var i = 0; i < b64.length; i += 64) {
     lines.add(b64.substring(i, i + 64 > b64.length ? b64.length : i + 64));
   }
   lines.add('-----END ECH CONFIGS-----');
   return {'enabled': true, 'config': lines};
+}
+
+/// A Reality public key the way the core wants it (32 bytes in base64 of the URL kind, no padding): spaces, the padding
+/// `=` and the plain-base64 characters (`+`, `/`) that some panels write are put right. What is not a key stays as it was
+/// (see `badRealityKey`).
+String realityKey(String? raw) {
+  final v = (raw ?? '').trim();
+  final fixed = v.replaceAll('=', '').replaceAll('+', '-').replaceAll('/', '_');
+  return RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(fixed) ? fixed : v;
 }
 
 /// "30" -> "30s"; anything with a unit is kept.
@@ -526,8 +557,8 @@ Map<String, dynamic> _tls(
   if (reality) {
     tls['reality'] = {
       'enabled': true,
-      'public_key': q['pbk'] ?? '',
-      'short_id': q['sid'] ?? '',
+      'public_key': realityKey(q['pbk']),
+      'short_id': (q['sid'] ?? '').trim(),
     };
     tls['utls'] = {
       'enabled': true,

@@ -52,7 +52,7 @@ Kumo is a free, open-source VPN client for Android, Windows, macOS and Linux, wi
   </td></tr>
 </table>
 
-Not sure which Android file? Use **ARM64**, or **Universal** which works everywhere. Portable packages keep their data next to them.
+Not sure which Android file? Use **ARM64**, or **Universal** which works everywhere. Portable packages keep their data next to them. The Mac app needs **macOS 13 (Ventura) or newer**: the cores are built with a Go version that does not run on older macOS.
 
 The apps are not code-signed or on Google Play, so Play Protect, SmartScreen or Gatekeeper may warn: tap *More details → Install anyway* (Android), *More info → Run anyway* (Windows), or right-click → *Open* (macOS). Compare a file's SHA-256 with the one GitHub shows next to it in the release.
 

@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import 'core_failure.dart' show explainCoreFailure;
 import 'desktop_vpn.dart';
 import 'xray_delay.dart';
 import 'platform.dart';
@@ -43,10 +44,11 @@ class VpnChannel {
       ? DesktopVpn.instance.states
       : _events.receiveBroadcastStream().map((e) {
         final m = Map<String, dynamic>.from(e as Map);
+        final error = m['error'] as String?;
         return VpnState(
           VpnStatus.values.firstWhere((s) => s.name == m['status'],
               orElse: () => VpnStatus.stopped),
-          m['error'] as String?,
+          error == null ? null : explainCoreFailure(error),
           m['standby'] == true,
         );
       });

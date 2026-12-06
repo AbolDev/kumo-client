@@ -96,11 +96,17 @@ Future<Uint8List> renderQrPng(String data) async {
   return bytes!.buffer.asUint8List();
 }
 
+/// Whether [data] is short enough for a QR code (the largest holds about 2900 bytes at the lowest correction level). A
+/// subscription or a long link can be longer, and drawing it would throw.
+bool qrFits(String data) =>
+    QrValidator.validate(data: data, version: QrVersions.auto, errorCorrectionLevel: QrErrorCorrectLevel.L).isValid;
+
 Future<void> showQrDialog(BuildContext context, String data) {
   return showDialog<void>(
     context: context,
     builder: (dialog) {
       final t = S.of(dialog);
+      final fits = qrFits(data);
       return AlertDialog(
         title: Text(t.qrCode),
         content: SizedBox(
@@ -108,15 +114,19 @@ Future<void> showQrDialog(BuildContext context, String data) {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              QrImageView(
-                data: data,
-                size: 260,
-                padding: const EdgeInsets.all(12),
-                backgroundColor: Colors.white,
-                errorCorrectionLevel: QrErrorCorrectLevel.L,
-                errorStateBuilder: (_, __) => Text(t.invalidConfig),
-              ),
+              if (fits)
+                QrImageView(
+                  data: data,
+                  size: 260,
+                  padding: const EdgeInsets.all(12),
+                  backgroundColor: Colors.white,
+                  errorCorrectionLevel: QrErrorCorrectLevel.L,
+                  errorStateBuilder: (_, __) => Text(t.invalidConfig),
+                )
+              else
+                Padding(padding: const EdgeInsets.symmetric(vertical: 24), child: Text(t.invalidConfig)),
               const SizedBox(height: 12),
+              if (fits)
               Wrap(
                 alignment: WrapAlignment.center,
                 spacing: 8,
