@@ -253,15 +253,13 @@ List<int>? _reserved(String? v) {
 
 /// A WireGuard key as the cores want it: standard base64, padded, of 32 bytes. Empty when [raw] is no such key.
 String _wireguardKey(String raw) {
-  var s = raw.trim().replaceAll(RegExp(r'\s'), '+').replaceAll('-', '+').replaceAll('_', '/');
+  // A space is a `+` that the query turned into one (a leading one too, so the text is not trimmed); line breaks are no part of a key.
+  var s = raw.replaceAll(RegExp(r'[\r\n\t]'), '').replaceAll(' ', '+').replaceAll('-', '+').replaceAll('_', '/');
   s = s.replaceAll(RegExp(r'=+$'), '');
-  if (s.isEmpty || !RegExp(r'^[A-Za-z0-9+/]+$').hasMatch(s)) return '';
-  try {
-    final bytes = base64.decode(s.padRight(s.length + (4 - s.length % 4) % 4, '='));
-    return bytes.length == 32 ? base64.encode(bytes) : '';
-  } catch (_) {
-    return '';
-  }
+  // 32 bytes are 43 characters and one `=`. The check is by length and characters, not by decoding: the Go decoder of the cores
+  // does not mind the unused bits of the last character, and a strict decoder here would refuse keys the cores take.
+  if (s.length != 43 || !RegExp(r'^[A-Za-z0-9+/]+$').hasMatch(s)) return '';
+  return '$s=';
 }
 
 /// `wireguard://PRIVATE_KEY@host:port?publickey=..&address=10.0.0.2/32,fd00::2/128&mtu=1280&reserved=1,2,3#name`.
@@ -287,9 +285,9 @@ ProxyConfig? _wireguard(String link) {
       .toList();
   final reserved = _reserved(q['reserved']);
   final mtu = int.tryParse(q['mtu'] ?? '');
-  final pskText = (q['presharedkey'] ?? q['psk'] ?? '').trim();
-  final psk = pskText.isEmpty ? '' : _wireguardKey(pskText);
-  if (pskText.isNotEmpty && psk.isEmpty) return null;
+  final pskText = q['presharedkey'] ?? q['psk'] ?? '';
+  final psk = pskText.trim().isEmpty ? '' : _wireguardKey(pskText);
+  if (pskText.trim().isNotEmpty && psk.isEmpty) return null;
   final keepAlive = int.tryParse(q['keepalive'] ?? q['persistentkeepalive'] ?? '');
   // AmneziaWG: the settings of its obfuscation beside the ones of WireGuard (a setting that is not valid refuses the link).
   final awg = awgOptions(q);

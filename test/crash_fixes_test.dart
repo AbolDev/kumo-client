@@ -129,7 +129,9 @@ void main() {
       expect(parseLink(_reality(good))!.badRealityKey, isFalse);
       expect(parseLink(_reality(good, ''))!.badRealityKey, isFalse);
       expect(parseLink(_reality('short'))!.badRealityKey, isTrue);
-      expect(parseLink(_reality('${'A' * 42}%2B'))!.badRealityKey, isTrue);
+      // A key written in plain base64 (a "+") is the same key: it is put right instead of refused.
+      expect(parseLink(_reality('${'A' * 42}%2B'))!.badRealityKey, isFalse);
+      expect(parseLink(_reality('${'A' * 42}!'))!.badRealityKey, isTrue);
       expect(parseLink(_reality(good, 'xyz'))!.badRealityKey, isTrue);
       expect(parseLink(_reality(good, 'abc'))!.badRealityKey, isTrue);
       // A server without Reality has no such key.
@@ -225,10 +227,14 @@ void main() {
       expect(denied, contains('/opt/kumo/kumo-core'));
       expect(isExpectedCoreFailure(denied), isTrue);
       // Another reason to fail keeps its own words, and is still a report.
+      final busy = coreSpawnProblem(
+          const ProcessException('/opt/kumo/kumo-core', ['run'], 'Text file busy', 26), '/opt/kumo/kumo-core');
+      expect(busy, contains('Text file busy'));
+      expect(isExpectedCoreFailure(busy), isFalse);
+      // A program that is not there is the installation's (told in words, no report).
       final missing = coreSpawnProblem(
           const ProcessException('/opt/kumo/kumo-core', ['run'], 'No such file or directory', 2), '/opt/kumo/kumo-core');
-      expect(missing, contains('No such file'));
-      expect(isExpectedCoreFailure(missing), isFalse);
+      expect(isExpectedCoreFailure(missing), isTrue);
     });
   });
 }
