@@ -51,7 +51,7 @@ void main() {
     });
 
     test('is nothing else: no dots, no spaces, no dash at an end, not empty', () {
-      for (final bad in ['', ' ', 'my team', 'my.team', '-team', 'team-', 'evil.com', 'a/b', 'тим', 'x' * 64]) {
+      for (final bad in ['', ' ', 'my team', 'my.team', '-team', 'team-', 'evil.com', 'a_b', 'тим', 'x' * 64]) {
         expect(zeroTrustTeamOf(bad), isNull, reason: bad);
       }
     });
