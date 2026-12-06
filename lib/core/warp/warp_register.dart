@@ -20,6 +20,11 @@ const _clientVersion = 'a-6.3-2596';
 const _masquePath = '/v0a4471/reg';
 const _masqueClientVersion = 'a-6.35-4471';
 
+// The same service for a device of an organization (Cloudflare One / Zero Trust): the device proves it may enrol with
+// the JWT of the organization's login (see [zeroTrustJwt]), and the account that comes back is the organization's.
+const _zeroTrustHost = 'zero-trust-client.cloudflareclient.com';
+const _zeroTrustClientVersion = 'a-6.81-4471';
+
 class WarpRegisterException implements Exception {
   WarpRegisterException(this.message);
   final String message;
@@ -341,16 +346,17 @@ int _indexOf(Uint8List data, List<int> pattern, [int from = 0]) {
 }
 
 Future<Map<String, dynamic>> _call(int relayPort, String method, String path, Map<String, dynamic> body,
-    {String? token, String clientVersion = _clientVersion}) async {
+    {String? token, String clientVersion = _clientVersion, String host = _apiHost, String? jwt}) async {
   final plain = await Socket.connect(InternetAddress.loopbackIPv4, relayPort);
   SecureSocket? tls;
   try {
-    tls = await SecureSocket.secure(plain, host: _apiHost).timeout(const Duration(seconds: 8));
+    tls = await SecureSocket.secure(plain, host: host).timeout(const Duration(seconds: 8));
     final payload = utf8.encode(jsonEncode(body));
     tls.add([
-      ...utf8.encode('$method $path HTTP/1.1\r\nHost: $_apiHost\r\n'
+      ...utf8.encode('$method $path HTTP/1.1\r\nHost: $host\r\n'
           'Content-Type: application/json\r\nCF-Client-Version: $clientVersion\r\n'
           '${token == null ? '' : 'Authorization: Bearer $token\r\n'}'
+          '${jwt == null ? '' : 'CF-Access-Jwt-Assertion: $jwt\r\n'}'
           'Connection: close\r\nContent-Length: ${payload.length}\r\n\r\n'),
       ...payload,
     ]);
@@ -388,11 +394,16 @@ Future<Map<String, dynamic>> _call(int relayPort, String method, String path, Ma
 /// filter lets a cut hello through with a chance, not always, and an account takes two or three calls. An answer
 /// of the service, an error too, is not tried again.
 Future<Map<String, dynamic>> _callRetry(int relayPort, String method, String path, Map<String, dynamic> body,
-    {String? token, String clientVersion = _clientVersion, int tries = 4}) async {
+    {String? token,
+    String clientVersion = _clientVersion,
+    String host = _apiHost,
+    String? jwt,
+    int tries = 4}) async {
   Object? last;
   for (var i = 0; i < tries; i++) {
     try {
-      return await _call(relayPort, method, path, body, token: token, clientVersion: clientVersion);
+      return await _call(relayPort, method, path, body,
+          token: token, clientVersion: clientVersion, host: host, jwt: jwt);
     } on WarpRegisterException catch (e) {
       if (!e.message.startsWith('no answer')) rethrow;
       last = e;
@@ -458,7 +469,8 @@ const _handshakeTimeout = Duration(seconds: 8);
 /// same time, and the first that completes wins (a filter that blocks the service cuts the handshake, so a
 /// completed one means the way works). Returns the relay of that way, still open, or null when none got
 /// through. [onTried] is told how many ways have failed so far.
-Future<FragmentRelay?> _race(List<SignUpTry> wave, Random? random, void Function(int failed)? onTried) {
+Future<FragmentRelay?> _race(List<SignUpTry> wave, Random? random, void Function(int failed)? onTried,
+    {String host = _apiHost}) {
   final won = Completer<FragmentRelay?>();
   var failed = 0;
   for (final (ip, size, delay) in wave) {
@@ -468,7 +480,7 @@ Future<FragmentRelay?> _race(List<SignUpTry> wave, Random? random, void Function
       try {
         relay = await FragmentRelay.start(ip, size: size, delay: delay, random: random);
         final plain = await Socket.connect(InternetAddress.loopbackIPv4, relay.port);
-        tls = await SecureSocket.secure(plain, host: _apiHost).timeout(_handshakeTimeout, onTimeout: () {
+        tls = await SecureSocket.secure(plain, host: host).timeout(_handshakeTimeout, onTimeout: () {
           plain.destroy();
           throw TimeoutException('handshake');
         });
@@ -493,14 +505,16 @@ Future<FragmentRelay?> _race(List<SignUpTry> wave, Random? random, void Function
 /// Runs [body] through the first way of [profile] that reaches the sign-up service: wave after wave, the ways
 /// of a wave raced (see [_race]). [onProgress] goes from 0 to 0.7 while a way is looked for.
 Future<T> _throughService<T>(WarpProfile profile, Random? random, void Function(double)? onProgress,
-    Future<T> Function(int relayPort) body) async {
+    Future<T> Function(int relayPort) body,
+    {String host = _apiHost}) async {
   Object? last;
   final waves = signUpWaves(profile);
   for (var w = 0; w < waves.length; w++) {
     final wave = waves[w];
     onProgress?.call(0.7 * w / waves.length);
     final relay = await _race(
-        wave, random, (failed) => onProgress?.call(0.7 * (w + failed / wave.length) / waves.length));
+        wave, random, (failed) => onProgress?.call(0.7 * (w + failed / wave.length) / waves.length),
+        host: host);
     if (relay == null) {
       last = WarpRegisterException('the sign-up service could not be reached');
       continue;
@@ -594,7 +608,8 @@ Future<WarpMasqueAccount> registerWarpMasque(WarpProfile profile,
     });
     onProgress?.call(0.8);
     final id = reg['id'], token = reg['token'];
-    if (id is! String || token is! String || !RegExp(r'^[A-Za-z0-9-]{8,64}$').hasMatch(id)) {
+    // The id of a device of an organization (Zero Trust) is `t.<uuid>`: it has a dot.
+    if (id is! String || token is! String || !RegExp(r'^[A-Za-z0-9.-]{8,64}$').hasMatch(id)) {
       throw WarpRegisterException('the answer has no account');
     }
     final enrolled = await send('PATCH', '$_masquePath/$id', {
@@ -623,6 +638,165 @@ Future<WarpMasqueAccount> registerWarpMasque(WarpProfile profile,
           _callRetry(port, method, path, body, token: token, clientVersion: _masqueClientVersion)));
   onProgress?.call(1);
   return account;
+}
+
+/// A device of an organization (Cloudflare One / Zero Trust): the same sign-up as [registerWarpMasque], on the service of
+/// organizations, with the [jwt] of the organization's login (see [zeroTrustJwt]) as the proof that this device may
+/// enrol. The account is the organization's: its policy (MASQUE) and its gateway apply to the traffic. With a
+/// [proxyPort] (the proxy of the app while it is connected) the calls go through that proxy, the way that works where the
+/// service cannot be reached directly; without one they are cut into pieces like the other sign-ups. [call] is for tests.
+Future<WarpMasqueAccount> registerWarpZeroTrust(WarpProfile profile, String jwt,
+    {Random? random,
+    void Function(double)? onProgress,
+    int? proxyPort,
+    Future<Map<String, dynamic>> Function(String method, String path, Map<String, dynamic> body, {String? token})?
+        call}) async {
+  final (_, wgPub) = newWireGuardKeys(random);
+  final keys = newP256Keys(random);
+  Future<WarpMasqueAccount> run(
+      Future<Map<String, dynamic>> Function(String method, String path, Map<String, dynamic> body, {String? token})
+          send) async {
+    final reg = await send('POST', _masquePath, {
+      'key': wgPub,
+      'install_id': '',
+      'fcm_token': '',
+      'tos': DateTime.now().toUtc().toIso8601String(),
+      'model': 'PC',
+      'serial_number': '',
+      'os_version': '',
+      'key_type': 'curve25519',
+      'tunnel_type': 'wireguard',
+      'locale': 'en_US',
+    });
+    onProgress?.call(0.8);
+    final id = reg['id'], token = reg['token'];
+    if (id is! String || token is! String || !RegExp(r'^[A-Za-z0-9.-]{8,64}$').hasMatch(id)) {
+      throw WarpRegisterException('the answer has no account');
+    }
+    // The answer of an organization is of the type `team`; a plain account here means the proof was not taken.
+    final account = reg['account'];
+    if (account is Map && account['account_type'] != 'team') {
+      throw WarpRegisterException('the service did not enrol this device in the organization');
+    }
+    final enrolled = await send('PATCH', '$_masquePath/$id', {
+      'key': keys.publicBase64,
+      'key_type': 'secp256r1',
+      'tunnel_type': 'masque',
+    }, token: token);
+    onProgress?.call(0.9);
+    try {
+      await send('PATCH', '$_masquePath/$id', {'warp_enabled': true}, token: token);
+    } catch (_) {}
+    final made = masqueAccountFrom(keys.privateBase64, enrolled['config'] ?? reg['config']);
+    if (made == null) throw WarpRegisterException('the answer is incomplete');
+    return made;
+  }
+
+  // The proof goes with the first call only (the POST): it is what the service checks to enrol the device.
+  if (call != null) return run(call);
+  if (proxyPort != null) {
+    final client = HttpClient()
+      ..findProxy = ((_) => 'PROXY 127.0.0.1:$proxyPort')
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final made = await run((method, path, body, {String? token}) async {
+        final req = await client
+            .openUrl(method, Uri.https(_zeroTrustHost, path))
+            .timeout(const Duration(seconds: 15));
+        req.headers
+          ..set('Content-Type', 'application/json')
+          ..set('CF-Client-Version', _zeroTrustClientVersion);
+        if (token != null) req.headers.set('Authorization', 'Bearer $token');
+        if (method == 'POST') req.headers.set('CF-Access-Jwt-Assertion', jwt);
+        req.add(utf8.encode(jsonEncode(body)));
+        final res = await req.close().timeout(const Duration(seconds: 15));
+        final text = await utf8.decodeStream(res).timeout(const Duration(seconds: 15));
+        return _answerOf(res.statusCode, text);
+      });
+      onProgress?.call(1);
+      return made;
+    } on WarpRegisterException {
+      rethrow;
+    } catch (e) {
+      throw WarpRegisterException('the organization service could not be reached through the proxy: $e');
+    } finally {
+      client.close(force: true);
+    }
+  }
+  final made = await _throughService(
+      profile,
+      random,
+      onProgress,
+      (port) => run((method, path, body, {String? token}) => _callRetry(port, method, path, body,
+          token: token,
+          clientVersion: _zeroTrustClientVersion,
+          host: _zeroTrustHost,
+          jwt: method == 'POST' ? jwt : null)),
+      host: _zeroTrustHost);
+  onProgress?.call(1);
+  return made;
+}
+
+/// The JSON answer of the service, or a [WarpRegisterException] saying what it answered.
+Map<String, dynamic> _answerOf(int status, String text) {
+  Object? json;
+  try {
+    json = jsonDecode(text);
+  } catch (_) {
+    throw WarpRegisterException('the sign-up service answered $status');
+  }
+  if (status != 200 || json is! Map<String, dynamic>) {
+    final errors = json is Map ? json['errors'] : null;
+    final first = errors is List && errors.isNotEmpty && errors.first is Map ? (errors.first as Map)['message'] : null;
+    throw WarpRegisterException('the sign-up service answered $status${first == null ? '' : ': $first'}');
+  }
+  return json;
+}
+
+/// The name of an organization's team ("my-team") from what the user typed: the name itself, `my-team.cloudflareaccess.com`
+/// or a link with it; null when it is not one.
+String? zeroTrustTeamOf(String text) {
+  var t = text.trim().toLowerCase();
+  t = t.replaceFirst(RegExp(r'^https?://'), '');
+  t = t.split('/').first;
+  if (t.endsWith('.cloudflareaccess.com')) t = t.substring(0, t.length - '.cloudflareaccess.com'.length);
+  return RegExp(r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$').hasMatch(t) ? t : null;
+}
+
+/// The JWT with which a device may enrol in the organization of [team]: the login page of the team gives it to a Service
+/// Token ([clientId] and [clientSecret], made in Cloudflare One under Access > Service credentials) as a redirect to
+/// `com.cloudflare.warp://<team>.cloudflareaccess.com/auth?token=...`. It is good for about a minute. With a [proxyPort]
+/// the request goes through that proxy. A refusal is a [WarpRegisterException] saying what was wrong.
+Future<String> zeroTrustJwt(String team, String clientId, String clientSecret, {int? proxyPort}) async {
+  final name = zeroTrustTeamOf(team);
+  if (name == null) throw WarpRegisterException('the team name is not valid');
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  if (proxyPort != null) client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+  try {
+    final req = await client.getUrl(Uri.https('$name.cloudflareaccess.com', '/warp')).timeout(const Duration(seconds: 15));
+    req.followRedirects = false;
+    req.headers
+      ..set('CF-Access-Client-Id', clientId.trim())
+      ..set('CF-Access-Client-Secret', clientSecret.trim());
+    final res = await req.close().timeout(const Duration(seconds: 15));
+    await res.drain<void>().timeout(const Duration(seconds: 15));
+    final token = res.statusCode >= 300 && res.statusCode < 400
+        ? Uri.tryParse(res.headers.value('location') ?? '')?.queryParameters['token']
+        : null;
+    if (token != null && token.isNotEmpty) return token;
+    if (res.statusCode == 404) throw WarpRegisterException('no organization with this team name');
+    // The service token is refused (wrong, expired, or not allowed by the enrollment policy of the organization).
+    if (res.statusCode == 401 || res.statusCode == 403 || res.statusCode == 302) {
+      throw WarpRegisterException('the organization refused the service token (check it and the device enrollment policy)');
+    }
+    throw WarpRegisterException('the organization answered ${res.statusCode}');
+  } on WarpRegisterException {
+    rethrow;
+  } catch (e) {
+    throw WarpRegisterException('the organization could not be reached: $e');
+  } finally {
+    client.close(force: true);
+  }
 }
 
 /// The account from the `config` of the service's answer, or null when something is missing. The edge key

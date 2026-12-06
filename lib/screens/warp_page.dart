@@ -6,7 +6,7 @@ import '../widgets/kumo_mark.dart';
 import '../core/net_options.dart' show fingerprints;
 import '../core/proxy_config.dart' show parseLink;
 import '../core/usage_stats.dart' show formatBytes;
-import '../core/warp/warp_register.dart' show WarpAccount, parseWarpAccount, warpLicenseOf;
+import '../core/warp/warp_register.dart' show WarpAccount, parseWarpAccount, warpLicenseOf, zeroTrustTeamOf;
 import '../core/warp/warp_store.dart';
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
@@ -191,6 +191,69 @@ class _WarpPageState extends State<WarpPage> {
     if (keys != null) await warp.importAccount(keys);
   }
 
+  /// Asks for the team and the Service Token of an organization (Cloudflare One / Zero Trust) and enrols this device in it.
+  Future<void> _askOrg() async {
+    final team = TextEditingController(text: warp.org);
+    final id = TextEditingController();
+    final secret = TextEditingController();
+    String? problem;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setState) => AlertDialog(
+          title: Text(tr(c, 'warpOrg')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(tr(c, 'warpOrgHelp'), style: Theme.of(c).textTheme.bodySmall),
+              const SizedBox(height: 12),
+              for (final (controller, label, hint, hidden) in [
+                (team, 'warpOrgTeam', 'my-team', false),
+                (id, 'warpOrgId', 'xxxxxxxx.access', false),
+                (secret, 'warpOrgSecret', '', true),
+              ]) ...[
+                TextField(
+                  controller: controller,
+                  obscureText: hidden,
+                  textDirection: TextDirection.ltr,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: tr(c, label),
+                    hintText: hint.isEmpty ? null : hint,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (problem != null) Text(tr(c, problem!), style: TextStyle(color: Theme.of(c).colorScheme.error)),
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(c), child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
+            TextButton(
+              onPressed: () {
+                if (zeroTrustTeamOf(team.text) == null) {
+                  setState(() => problem = 'warpOrgTeamBad');
+                } else if (id.text.trim().isEmpty || secret.text.trim().isEmpty) {
+                  setState(() => problem = 'warpOrgTokenBad');
+                } else {
+                  Navigator.pop(c, true);
+                }
+              },
+              child: Text(tr(c, 'warpOrgJoin')),
+            ),
+          ],
+        ),
+      ),
+    );
+    final values = (team.text, id.text, secret.text);
+    team.dispose();
+    id.dispose();
+    secret.dispose();
+    if (ok == true) await warp.joinOrganization(values.$1, values.$2, values.$3);
+  }
+
   /// The uTLS fingerprint of the MASQUE ways over HTTP/2 (some networks cut one name of client and pass another).
   Future<void> _pickFingerprint() async {
     final now = warp.masqueFingerprint;
@@ -368,7 +431,7 @@ class _WarpPageState extends State<WarpPage> {
                 ),
               ),
               const SizedBox(height: 12),
-              if (warp.account == null)
+              if (!warp.hasAccount)
                 FilledButton.icon(
                   onPressed: warp.busy || p == null ? null : warp.setUp,
                   icon: warp.busy
@@ -382,7 +445,7 @@ class _WarpPageState extends State<WarpPage> {
                   padding: const EdgeInsets.only(top: 12, bottom: 4),
                   child: WarpSetupProgress(value: warp.setupProgress!),
                 ),
-              if (warp.account != null) ...[
+              if (warp.hasAccount) ...[
                 Card(
                   margin: EdgeInsets.zero,
                   child: Column(children: [
@@ -416,7 +479,7 @@ class _WarpPageState extends State<WarpPage> {
                   ),
                   // The scans: every way of the profile, or addresses outside it; the fastest that answers is used.
                   _scanTile(context, wide: false),
-                  _scanTile(context, wide: true),
+                  if (warp.org.isEmpty) _scanTile(context, wide: true),
                 ]),
                 _section(context, tr(context, 'warpSecMore'), [
                   // Two hops: WARP is reached through another server (the same setting as the proxy chain of the
@@ -453,6 +516,7 @@ class _WarpPageState extends State<WarpPage> {
                     onTap: warp.busy || warp.scanning ? null : _pickFingerprint,
                   ),
                   // AmneziaWG: the name is shown, so that the user knows what WARP is reached with and that it is supported.
+                  if (warp.org.isEmpty)
                   SwitchOption(
                     secondary: const Icon(Icons.shield_moon_outlined),
                     title: Text(tr(context, 'warpAmnezia')),
@@ -460,6 +524,7 @@ class _WarpPageState extends State<WarpPage> {
                     value: warp.amnezia,
                     onChanged: warp.busy || warp.scanning ? null : warp.setAmnezia,
                   ),
+                  if (warp.org.isEmpty)
                   SwitchOption(
                     secondary: const Icon(Icons.layers_outlined),
                     title: Text(tr(context, 'warpInWarp')),
@@ -487,7 +552,7 @@ class _WarpPageState extends State<WarpPage> {
                   ),
                 ]),
               ],
-              if (warp.account == null && warp.error != null)
+              if (!warp.hasAccount && warp.error != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(warp.error!, style: TextStyle(color: scheme.error)),
@@ -503,6 +568,12 @@ class _WarpPageState extends State<WarpPage> {
                   onTap: warp.busy || warp.scanning ? null : _askLicense,
                 ),
                 ListTile(
+                  leading: const Icon(Icons.business_outlined),
+                  title: Text(tr(context, 'warpOrg')),
+                  subtitle: Text(warp.org.isEmpty ? tr(context, 'warpOrgDesc') : tr(context, 'warpOrgOn', {'team': warp.org})),
+                  onTap: warp.busy || warp.scanning ? null : _askOrg,
+                ),
+                ListTile(
                   leading: const Icon(Icons.vpn_key_outlined),
                   title: Text(tr(context, 'warpImport')),
                   subtitle: Text(warp.imported ? tr(context, 'warpImportOn') : tr(context, 'warpImportDesc')),
@@ -511,7 +582,7 @@ class _WarpPageState extends State<WarpPage> {
               ]),
               _section(context, tr(context, 'warpSecProfile'), [
                 ListTile(
-                  leading: warp.busy && warp.account != null
+                  leading: warp.busy && warp.hasAccount
                       ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.sync),
                   title: Text(tr(context, 'warpUpdate')),
@@ -530,7 +601,7 @@ class _WarpPageState extends State<WarpPage> {
                     leading: const Icon(Icons.info_outline),
                     title: Text(tr(context, 'warpNote', {'text': note})),
                   ),
-                if (warp.account != null)
+                if (warp.hasAccount)
                   ListTile(
                     leading: Icon(Icons.delete_outline, color: scheme.error),
                     title: Text(tr(context, 'warpRemove'), style: TextStyle(color: scheme.error)),

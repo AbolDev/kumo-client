@@ -21,6 +21,16 @@ const extraWarpOwnEn = <String, String>{
   'warpImportPeer': 'The public key of the server is not a WireGuard key (32 bytes in base64)',
   'warpImportAddr': 'The profile needs both addresses of the account: an IPv4 one and an IPv6 one',
   'warpImportReserved': 'The reserved bytes must be three numbers from 0 to 255 (like 12, 34, 56) or the client_id of the account',
+  'warpOrg': 'Organization (Cloudflare One)',
+  'warpOrgDesc': 'Enrol this device in a Cloudflare One (Zero Trust) organization with a Service Token. WARP then runs under that organization (MASQUE only).',
+  'warpOrgOn': 'Enrolled in the organization {team} (MASQUE only). Tap to change it.',
+  'warpOrgHelp': 'Needs a Service Token of the organization (Cloudflare One, Access, Service credentials) that its Device enrollment permissions allow with the action Service Auth. The secret is used once to enrol this device and is not kept.',
+  'warpOrgTeam': 'Team name (my-team or my-team.cloudflareaccess.com)',
+  'warpOrgId': 'Client ID of the Service Token',
+  'warpOrgSecret': 'Client secret of the Service Token',
+  'warpOrgTeamBad': 'This is not a team name (letters, digits and dashes, like my-team)',
+  'warpOrgTokenBad': 'Enter both the client ID and the client secret of the Service Token',
+  'warpOrgJoin': 'Enrol',
 };
 
 const extraWarpOwnFa = <String, String>{
@@ -44,6 +54,16 @@ const extraWarpOwnFa = <String, String>{
   'warpImportPeer': 'کلید عمومی سرور کلید WireGuard نیست (۳۲ بایت به صورت base64)',
   'warpImportAddr': 'پروفایل باید هر دو آدرس حساب را داشته باشد: یک IPv4 و یک IPv6',
   'warpImportReserved': 'بایت‌های reserved باید سه عدد از 0 تا 255 باشند (مثل 12, 34, 56) یا client_id حساب',
+  'warpOrg': 'سازمان (Cloudflare One)',
+  'warpOrgDesc': 'این دستگاه را با یک Service Token در یک سازمان Cloudflare One (Zero Trust) ثبت کنید. WARP از آن به بعد زیر نظر آن سازمان کار می‌کند (فقط MASQUE).',
+  'warpOrgOn': 'در سازمان {team} ثبت شده است (فقط MASQUE). برای تغییر بزنید.',
+  'warpOrgHelp': 'یک Service Token از سازمان لازم است (Cloudflare One، Access، Service credentials) که در Device enrollment permissions با عمل Service Auth پذیرفته شود. Secret فقط یک بار برای ثبت این دستگاه به کار می‌رود و نگهداری نمی‌شود.',
+  'warpOrgTeam': 'نام تیم (my-team یا my-team.cloudflareaccess.com)',
+  'warpOrgId': 'Client ID سرویس‌توکن',
+  'warpOrgSecret': 'Client secret سرویس‌توکن',
+  'warpOrgTeamBad': 'این نام تیم نیست (حرف، عدد و خط تیره، مثل my-team)',
+  'warpOrgTokenBad': 'هم Client ID و هم Client secret سرویس‌توکن را وارد کنید',
+  'warpOrgJoin': 'ثبت',
 };
 
 const extraWarpOwnRu = <String, String>{
@@ -67,6 +87,16 @@ const extraWarpOwnRu = <String, String>{
   'warpImportPeer': 'Открытый ключ сервера не является ключом WireGuard (32 байта в base64)',
   'warpImportAddr': 'В профиле нужны оба адреса аккаунта: IPv4 и IPv6',
   'warpImportReserved': 'Байты reserved — три числа от 0 до 255 (например 12, 34, 56) или client_id аккаунта',
+  'warpOrg': 'Организация (Cloudflare One)',
+  'warpOrgDesc': 'Зарегистрируйте это устройство в организации Cloudflare One (Zero Trust) с помощью Service Token. WARP будет работать под управлением организации (только MASQUE).',
+  'warpOrgOn': 'Зарегистрировано в организации {team} (только MASQUE). Нажмите, чтобы изменить.',
+  'warpOrgHelp': 'Нужен Service Token организации (Cloudflare One, Access, Service credentials), который разрешён в Device enrollment permissions с действием Service Auth. Секрет используется один раз для регистрации устройства и не сохраняется.',
+  'warpOrgTeam': 'Имя команды (my-team или my-team.cloudflareaccess.com)',
+  'warpOrgId': 'Client ID Service Token',
+  'warpOrgSecret': 'Client secret Service Token',
+  'warpOrgTeamBad': 'Это не имя команды (буквы, цифры и дефисы, например my-team)',
+  'warpOrgTokenBad': 'Введите и Client ID, и Client secret Service Token',
+  'warpOrgJoin': 'Зарегистрировать',
 };
 
 const extraWarpOwnVi = <String, String>{
@@ -90,6 +120,16 @@ const extraWarpOwnVi = <String, String>{
   'warpImportPeer': 'Khóa công khai của máy chủ không phải khóa WireGuard (32 byte dạng base64)',
   'warpImportAddr': 'Hồ sơ cần cả hai địa chỉ của tài khoản: một IPv4 và một IPv6',
   'warpImportReserved': 'Byte reserved phải là ba số từ 0 đến 255 (như 12, 34, 56) hoặc client_id của tài khoản',
+  'warpOrg': 'Tổ chức (Cloudflare One)',
+  'warpOrgDesc': 'Đăng ký thiết bị này vào một tổ chức Cloudflare One (Zero Trust) bằng Service Token. WARP sẽ chạy dưới tổ chức đó (chỉ MASQUE).',
+  'warpOrgOn': 'Đã đăng ký vào tổ chức {team} (chỉ MASQUE). Chạm để thay đổi.',
+  'warpOrgHelp': 'Cần một Service Token của tổ chức (Cloudflare One, Access, Service credentials) được cho phép trong Device enrollment permissions với hành động Service Auth. Secret chỉ dùng một lần để đăng ký thiết bị và không được lưu.',
+  'warpOrgTeam': 'Tên nhóm (my-team hoặc my-team.cloudflareaccess.com)',
+  'warpOrgId': 'Client ID của Service Token',
+  'warpOrgSecret': 'Client secret của Service Token',
+  'warpOrgTeamBad': 'Đây không phải tên nhóm (chữ, số và dấu gạch ngang, như my-team)',
+  'warpOrgTokenBad': 'Hãy nhập cả Client ID và Client secret của Service Token',
+  'warpOrgJoin': 'Đăng ký',
 };
 
 const extraWarpOwnZh = <String, String>{
@@ -113,6 +153,16 @@ const extraWarpOwnZh = <String, String>{
   'warpImportPeer': '服务器公钥不是 WireGuard 密钥（base64 的 32 字节）',
   'warpImportAddr': '配置需要账户的两个地址：一个 IPv4 和一个 IPv6',
   'warpImportReserved': 'reserved 字节必须是 0 到 255 的三个数字（如 12, 34, 56），或账户的 client_id',
+  'warpOrg': '组织（Cloudflare One）',
+  'warpOrgDesc': '用 Service Token 将此设备注册到 Cloudflare One（Zero Trust）组织。之后 WARP 在该组织的管理下运行（仅 MASQUE）。',
+  'warpOrgOn': '已注册到组织 {team}（仅 MASQUE）。点按可更改。',
+  'warpOrgHelp': '需要该组织的 Service Token（Cloudflare One、Access、Service credentials），并且在 Device enrollment permissions 中以 Service Auth 操作被允许。密钥仅用一次来注册此设备，不会保存。',
+  'warpOrgTeam': '团队名称（my-team 或 my-team.cloudflareaccess.com）',
+  'warpOrgId': 'Service Token 的 Client ID',
+  'warpOrgSecret': 'Service Token 的 Client secret',
+  'warpOrgTeamBad': '这不是团队名称（字母、数字和连字符，如 my-team）',
+  'warpOrgTokenBad': '请同时输入 Service Token 的 Client ID 和 Client secret',
+  'warpOrgJoin': '注册',
 };
 
 const extraWarpOwnAr = <String, String>{
@@ -136,4 +186,14 @@ const extraWarpOwnAr = <String, String>{
   'warpImportPeer': 'المفتاح العام للخادم ليس مفتاح WireGuard (32 بايت بصيغة base64)',
   'warpImportAddr': 'يحتاج الملف إلى عنواني الحساب معاً: IPv4 وIPv6',
   'warpImportReserved': 'يجب أن تكون بايتات reserved ثلاثة أرقام من 0 إلى 255 (مثل 12, 34, 56) أو client_id الحساب',
+  'warpOrg': 'المؤسسة (Cloudflare One)',
+  'warpOrgDesc': 'سجّل هذا الجهاز في مؤسسة Cloudflare One (Zero Trust) باستخدام Service Token. سيعمل WARP بعدها تحت إشراف تلك المؤسسة (MASQUE فقط).',
+  'warpOrgOn': 'مسجّل في المؤسسة {team} (MASQUE فقط). اضغط للتغيير.',
+  'warpOrgHelp': 'يلزم Service Token من المؤسسة (Cloudflare One وAccess وService credentials) يسمح به Device enrollment permissions بإجراء Service Auth. يُستخدم السر مرة واحدة لتسجيل هذا الجهاز ولا يُحفظ.',
+  'warpOrgTeam': 'اسم الفريق (my-team أو my-team.cloudflareaccess.com)',
+  'warpOrgId': 'Client ID الخاص بـ Service Token',
+  'warpOrgSecret': 'Client secret الخاص بـ Service Token',
+  'warpOrgTeamBad': 'هذا ليس اسم فريق (أحرف وأرقام وشرطات، مثل my-team)',
+  'warpOrgTokenBad': 'أدخل Client ID وClient secret الخاصين بـ Service Token معاً',
+  'warpOrgJoin': 'تسجيل',
 };

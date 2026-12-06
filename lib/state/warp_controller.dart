@@ -53,6 +53,13 @@ class WarpController extends ChangeNotifier {
 
   WarpAccount? account;
 
+  /// The team name of the organization (Cloudflare One / Zero Trust) this device was enrolled in, or empty. The account of an
+  /// organization is the MASQUE one ([masque]); there is no WireGuard one then (the organization's policy is MASQUE).
+  String org = '';
+
+  /// Whether there is an account to connect with: one made here or brought, or the one of an organization.
+  bool get hasAccount => account != null || (org.isNotEmpty && masque != null);
+
   /// Warp-in-Warp (experimental): a second account whose tunnel carries the first one's. Off by
   /// default; the second account is made when the switch is first turned on.
   WarpAccount? account2;
@@ -114,6 +121,12 @@ class WarpController extends ChangeNotifier {
     final p = profile;
     if (p == null) return const [];
     final build = await _buildNumber();
+    // An organization's device speaks MASQUE only.
+    if (org.isNotEmpty) {
+      return [
+        for (final m in masqueMethods) WarpCombo(m, WarpEndpoint(masque?.endpoint ?? masqueDefaultEndpoint, const [443]), 0),
+      ];
+    }
     return [
       for (final m in p.usable(platform: platform, build: build))
         for (final e in p.endpoints)
@@ -140,7 +153,7 @@ class WarpController extends ChangeNotifier {
 
   /// Changes the fingerprint of the MASQUE ways and rebuilds the server with it.
   Future<void> setMasqueFingerprint(String fp) async {
-    if (account == null || busy || !fingerprints.contains(fp) || fp == masqueFingerprint) return;
+    if (!hasAccount || busy || !fingerprints.contains(fp) || fp == masqueFingerprint) return;
     masqueFingerprint = fp;
     error = null;
     try {
@@ -226,6 +239,8 @@ class WarpController extends ChangeNotifier {
         account = WarpAccount.fromJson(j['account']);
         account2 = WarpAccount.fromJson(j['account2']);
         masque = WarpMasqueAccount.fromJson(j['masque']);
+        final team = j['org'];
+        org = team is String && masque != null && zeroTrustTeamOf(team) == team ? team : '';
         final fp = j['masqueFp'];
         masqueFingerprint = fp is String && fingerprints.contains(fp) ? fp : '';
         amnezia = j['amnezia'] == true;
@@ -242,7 +257,7 @@ class WarpController extends ChangeNotifier {
           }
         }
         // Saved before the switch existed: an account that was made is in use.
-        enabled = j['enabled'] is bool ? j['enabled'] as bool : account != null;
+        enabled = j['enabled'] is bool ? j['enabled'] as bool : hasAccount;
         choice = j['choice'] is int ? j['choice'] as int : 0;
         link = j['link'] is String ? j['link'] as String : null;
         _checkedAt = j['checked'] is int ? j['checked'] as int : 0;
@@ -261,6 +276,7 @@ class WarpController extends ChangeNotifier {
         'account': account?.toJson(),
         'account2': account2?.toJson(),
         'masque': masque?.toJson(),
+        if (org.isNotEmpty) 'org': org,
         if (masqueFingerprint.isNotEmpty) 'masqueFp': masqueFingerprint,
         if (amnezia) 'amnezia': true,
         if (license.isNotEmpty) 'license': license,
@@ -277,10 +293,10 @@ class WarpController extends ChangeNotifier {
   /// At the start of the app: when an account exists, looks for a newer profile now and then.
   Future<void> startup() async {
     await restoreServer();
-    if (account == null || !enabled) return;
+    if (!hasAccount || !enabled) return;
     // An account made before MASQUE over HTTP/2 was the default: moved to it once (its own account is asked for
     // in the background, once a run until it works), so that the MASQUE ways show in the group too.
-    if (!inWarp && (!h2Default || masque == null)) unawaited(_upgrade());
+    if (org.isEmpty && !inWarp && (!h2Default || masque == null)) unawaited(_upgrade());
     if (DateTime.now().millisecondsSinceEpoch - _checkedAt < _every.inMilliseconds) {
       return;
     }
@@ -417,7 +433,7 @@ class WarpController extends ChangeNotifier {
   /// they are left out while there is none. With Warp-in-Warp each server is two tunnels, the way of its
   /// method outside (see [twoLayer]).
   Future<(List<ProxyConfig>, ProxyConfig?)> _serversFor(List<WarpCombo> all, {bool signUp = true}) async {
-    if (account == null || all.isEmpty) return (const <ProxyConfig>[], null);
+    if (!hasAccount || all.isEmpty) return (const <ProxyConfig>[], null);
     final two = inWarp && account2 != null;
     final methods = all.map((c) => c.method).toList();
     final cu = custom;
@@ -715,9 +731,79 @@ class WarpController extends ChangeNotifier {
     }
   }
 
+  /// Enrols this device in an organization (Cloudflare One / Zero Trust): the Service Token ([clientId], [clientSecret]) of the
+  /// organization's [team] gets the proof the service wants (see [zeroTrustJwt]), and the account that the service gives
+  /// back, the organization's own, replaces the one there is. The secret is used once and not kept. Nothing changes when
+  /// the organization refuses or the server cannot be made: [error] says why.
+  Future<void> joinOrganization(String team, String clientId, String clientSecret) async {
+    final name = zeroTrustTeamOf(team);
+    if (name == null || busy) return;
+    busy = true;
+    error = null;
+    _setupProgress = 0;
+    final run = ++_setupRun;
+    notifyListeners();
+    final before = (account, account2, masque, org, license, imported, enabled, choice, custom, inWarp, h2Default);
+    final hadAccount = hasAccount;
+    try {
+      await load();
+      final p = store.profile;
+      if (p == null) throw StateError('no WARP profile is available');
+      // While connected the app's own proxy is the way that works where the service is filtered.
+      final proxy = _state.connected && !_state.net.tun ? _state.net.proxyPort : null;
+      final jwt = await zeroTrustJwt(name, clientId, clientSecret, proxyPort: proxy);
+      final made = await registerWarpZeroTrust(p, jwt, proxyPort: proxy, onProgress: (v) {
+        if (run != _setupRun || !busy) return;
+        _setupProgress = 0.9 * v;
+        notifyListeners();
+      });
+      account = null;
+      account2 = null;
+      inWarp = false;
+      imported = false;
+      license = '';
+      masque = made;
+      org = name;
+      enabled = true;
+      custom = null;
+      _masqueTried = true;
+      h2Default = true;
+      final i = (await combos()).indexWhere((c) => c.method.id == defaultMethodId);
+      choice = i >= 0 ? i : 0;
+      if (run == _setupRun) _setupProgress = 0.95;
+      notifyListeners();
+      await _apply(choose: true);
+      await _save();
+      if (hadAccount) await _state.reconnectIfConnected();
+    } catch (e) {
+      account = before.$1;
+      account2 = before.$2;
+      masque = before.$3;
+      org = before.$4;
+      license = before.$5;
+      imported = before.$6;
+      enabled = before.$7;
+      choice = before.$8;
+      custom = before.$9;
+      inWarp = before.$10;
+      h2Default = before.$11;
+      error = '$e'.replaceFirst('Bad state: ', '');
+      if (hadAccount) {
+        try {
+          await _apply();
+        } catch (_) {}
+      }
+    } finally {
+      _setupRun++;
+      busy = false;
+      _setupProgress = null;
+      notifyListeners();
+    }
+  }
+
   /// Turns WARP on: the server goes back in the list (the account is made first when there is none).
   Future<void> enable() async {
-    if (account == null) return setUp();
+    if (!hasAccount) return setUp();
     if (busy) return;
     enabled = true;
     error = null;
@@ -794,7 +880,7 @@ class WarpController extends ChangeNotifier {
   /// Tries every way of reaching WARP (a method of the profile, an endpoint, a port) with the real
   /// delay test, and switches to the fastest one that answered. Nothing changes when none did.
   Future<void> scan({Future<int> Function(ProxyConfig)? delay}) async {
-    if (account == null || busy || scanning) return;
+    if (!hasAccount || busy || scanning) return;
     // The same list the servers are made from. With Warp-in-Warp too every way is tried on its own: it is
     // the outer tunnel, the one the filter sees.
     var all = await combos();
@@ -919,10 +1005,10 @@ class WarpController extends ChangeNotifier {
       lastUpdate = r;
       // "Failed" is not counted as a check: it is tried again at the next start.
       if (r != WarpUpdateResult.failed) _checkedAt = DateTime.now().millisecondsSinceEpoch;
-      if (r == WarpUpdateResult.updated && account != null) {
+      if (r == WarpUpdateResult.updated && hasAccount) {
         await _apply();
         await _state.reconnectIfConnected();
-      } else if (account != null) {
+      } else if (hasAccount) {
         await _save();
       }
     } catch (e) {
@@ -945,6 +1031,7 @@ class WarpController extends ChangeNotifier {
     account = null;
     account2 = null;
     masque = null;
+    org = '';
     license = '';
     imported = false;
     masqueFingerprint = '';
@@ -978,7 +1065,7 @@ class WarpController extends ChangeNotifier {
   Future<void> restoreServer() async {
     await load();
     final l = link;
-    if (!enabled || account == null || l == null) return;
+    if (!enabled || !hasAccount || l == null) return;
     var servers = const <ProxyConfig>[];
     try {
       final (list, active) = await _serversFor(await combos(), signUp: false);
