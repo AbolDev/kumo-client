@@ -4,6 +4,7 @@ import 'extra_awg.dart';
 import 'extra_disguise.dart';
 import 'extra_donate.dart';
 import 'extra_langs.dart';
+import 'extra_settings_ui.dart';
 import 'extra_sync.dart';
 import 'extra_more.dart';
 import 'extra_port.dart';
@@ -32,11 +33,12 @@ String trFor(String lang, String key, [Map<String, Object>? args]) {
 }
 
 const _extra = <String, Map<String, String>>{
-  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu},
-  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi},
-  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh},
-  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr},
+  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu, ...extraSettingsUiRu},
+  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi, ...extraSettingsUiVi},
+  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh, ...extraSettingsUiZh},
+  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr, ...extraSettingsUiAr},
   'en': {
+    ...extraSettingsUiEn,
     ...extraAwgEn,
     ...extraWarpOwnEn,
     ...extraSpeedPathEn,
@@ -161,6 +163,7 @@ const _extra = <String, Map<String, String>>{
     'connectToggle': 'Connect / Disconnect',
   },
   'fa': {
+    ...extraSettingsUiFa,
     ...extraAwgFa,
     ...extraWarpOwnFa,
     ...extraSpeedPathFa,

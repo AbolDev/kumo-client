@@ -2,6 +2,29 @@ import 'package:flutter/material.dart';
 
 import '../l10n/extra.dart';
 
+/// The title of a group of rows in Settings: each one among a section's rows starts a new card under its title.
+/// Quiet on purpose: sentence case, the size of a label, in the colour of the app. Without a title it is only
+/// a gap between two cards.
+class SettingsHeading extends StatelessWidget {
+  const SettingsHeading(this.title, {super.key});
+
+  final String? title;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = title;
+    if (text == null) return const SizedBox(height: 12);
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(8, 20, 8, 8),
+      child: Semantics(
+        header: true,
+        child: Text(text, style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
+      ),
+    );
+  }
+}
+
 /// A small label next to the name of an option that most people never need ("Advanced"), or one that can
 /// cut the connection when it is wrong ("Careful").
 class OptionTag extends StatelessWidget {
