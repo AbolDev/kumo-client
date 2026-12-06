@@ -67,7 +67,7 @@ void main() {
 
     test('is an HTTPS proxy with the pass as its proof and the hello of Firefox', () {
       final c = parseLink('mozilla://edge.example.net:8443?pass=$pass&cc=DE#Firefox%20VPN%20%C2%B7%20Germany')!;
-      expect(c.name, 'Firefox VPN · Germany');
+      expect(c.name, 'Firefox VPN Â· Germany');
       expect(c.host, 'edge.example.net');
       expect(c.port, 8443);
       final config = jsonDecode(buildSingBoxConfig([c])) as Map<String, dynamic>;
@@ -76,6 +76,21 @@ void main() {
       expect((out['headers'] as Map)['Proxy-Authorization'], 'Bearer $pass');
       expect((out['tls'] as Map)['alpn'], ['http/1.1']);
       expect(((out['tls'] as Map)['utls'] as Map)['fingerprint'], 'firefox');
+    });
+
+    test('has the hello cut by the core, unless the link says frag=0', () {
+      final cut = parseLink('mozilla://edge.example.net:2499?pass=$pass')!;
+      final plain = parseLink('mozilla://edge.example.net:2499?pass=$pass&frag=0')!;
+      Map<String, dynamic> tls(ProxyConfig c) {
+        final config = jsonDecode(buildSingBoxConfig([c])) as Map<String, dynamic>;
+        final out = (config['outbounds'] as List).cast<Map<String, dynamic>>().firstWhere((o) => o['type'] == 'http');
+        return out['tls'] as Map<String, dynamic>;
+      }
+
+      expect(tls(cut)['fragment'], true);
+      expect(tls(cut)['record_fragment'], true);
+      expect(tls(plain).containsKey('fragment'), isFalse);
+      expect(tls(plain).containsKey('record_fragment'), isFalse);
     });
 
     test('takes port 443 when it has none, and is refused without a pass or with one that is not a token', () {
@@ -116,7 +131,7 @@ void main() {
       expect(c.enabled, isTrue);
       expect(c.errorKey, isNull);
       final names = state.mozillaGroup.configs.map((s) => s.name).toList();
-      expect(names, ['Firefox VPN', 'Firefox VPN · Germany', 'Firefox VPN · Japan']);
+      expect(names, ['Firefox VPN', 'Firefox VPN Â· Germany', 'Firefox VPN Â· Japan']);
       expect(state.mozillaGroup.configs.every((s) => s.link.startsWith('mozilla://')), isTrue);
       expect(identical(state.selected, state.mozillaGroup.configs.first), isTrue);
       expect(c.pass!.quota!.remaining, 40000000000);
@@ -136,7 +151,7 @@ void main() {
       await c.useToken('refresh-token-0123456789');
       await c.setCountry('JP');
       expect(c.country, 'JP');
-      expect(state.selected!.name, 'Firefox VPN · Japan');
+      expect(state.selected!.name, 'Firefox VPN Â· Japan');
       expect(state.selected!.port, 8443);
       expect(state.mozillaGroup.configs.length, 3);
     });
@@ -190,6 +205,21 @@ void main() {
       expect(c.hasAccount, isFalse);
       expect(state.mozillaGroup.configs, isEmpty);
       expect(File('${dir.path}${Platform.pathSeparator}mozilla_account.json').existsSync(), isFalse);
+    });
+
+    test('a failure of the network says which call it was in; with the cut tried, that too', () async {
+      final bare = MozillaController(state, send: (m, u, h, b) => throw const SocketException('reset'));
+      addTearDown(bare.dispose);
+      expect(await bare.useToken('refresh-token-0123456789'), isFalse);
+      expect(bare.errorKey, 'mozNetToken');
+      expect(bare.errorDetail, 'SocketException');
+      expect(bare.errorTriedCut, isFalse);
+      final cut = MozillaController(state, send: (m, u, h, b) => throw const MozillaNoRouteException(10));
+      addTearDown(cut.dispose);
+      expect(await cut.useToken('refresh-token-0123456789'), isFalse);
+      expect(cut.errorKey, 'mozNetToken');
+      expect(cut.errorTriedCut, isTrue);
+      expect(cut.hasAccount, isFalse);
     });
 
     const tokenA = 'refresh-token-aaaaaaaaaaaa';
@@ -289,7 +319,7 @@ void main() {
       expect(other.hasAccount, isTrue);
       expect(other.country, 'DE');
       expect(again.mozillaGroup.configs.length, 3);
-      expect(other.config!.name, 'Firefox VPN · Germany');
+      expect(other.config!.name, 'Firefox VPN Â· Germany');
       expect(moz.asked, isEmpty);
       // The refresh token is kept; the password never is.
       final saved = File('${dir.path}${Platform.pathSeparator}mozilla_account.json').readAsStringSync();

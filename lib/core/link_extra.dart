@@ -137,6 +137,9 @@ ProxyConfig? _mozillaServer(String link) {
       'server_name': u.host,
       'alpn': ['http/1.1'],
       'utls': {'enabled': true, 'fingerprint': 'firefox'},
+      // The servers' names are filtered on some networks: the hello is cut (the core's own TLS fragment and record fragment),
+      // so that the connection gets through with no other VPN. `frag=0` in the link turns it off.
+      if (u.queryParameters['frag'] != '0') ...{'fragment': true, 'record_fragment': true},
     },
   };
   return _make(link, 'mozilla', _name(u, 'Mozilla ${u.host}'), u.host, port, outbound: out);

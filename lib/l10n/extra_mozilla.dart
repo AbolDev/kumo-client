@@ -63,6 +63,11 @@ const extraMozillaEn = <String, String>{
       'The address of a relay you run (see tools/mozilla-relay in the project) on a Cloudflare account. Only the sign-in and the calls for the pass and the list go through it. Leave it empty to go straight to Mozilla.',
   'mozRelayLabel': 'Address (https)',
   'mozRelayBad': 'This is not an https address.',
+  'mozNetSignIn': 'Could not reach the account server of Mozilla (the sign-in step).',
+  'mozNetToken': 'Could not reach the account server of Mozilla (the step that gets the token of the VPN).',
+  'mozNetPass': 'Could not reach the VPN service of Mozilla (the step that gets the pass).',
+  'mozNetServers': 'Could not reach the list of servers of Mozilla.',
+  'mozNetTried': 'Kumo also tried to get through with the TLS hello cut in pieces, and no way worked. Check the network, or use a relay address or a token.',
   'a11yMozUsage': 'Used through Firefox VPN so far: {used}',
 };
 
@@ -129,6 +134,11 @@ const extraMozillaFa = <String, String>{
       'نشانی رله‌ای که خودتان روی یک حساب کلودفلر راه انداخته‌اید (tools/mozilla-relay در پروژه). فقط ورود و درخواست پاس و فهرست از آن رد می‌شوند. خالی بگذارید تا مستقیم به موزیلا برود.',
   'mozRelayLabel': 'نشانی (https)',
   'mozRelayBad': 'این نشانی https نیست.',
+  'mozNetSignIn': 'به سرور حساب موزیلا نرسید (مرحلهٔ ورود).',
+  'mozNetToken': 'به سرور حساب موزیلا نرسید (مرحلهٔ گرفتن توکن وی‌پی‌ان).',
+  'mozNetPass': 'به سرویس وی‌پی‌ان موزیلا نرسید (مرحلهٔ گرفتن پاس).',
+  'mozNetServers': 'به فهرست سرورهای موزیلا نرسید.',
+  'mozNetTried': 'کومو راه تکه‌تکه کردن hello در TLS را هم امتحان کرد و هیچ راهی جواب نداد. شبکه را بررسی کنید، یا نشانی رله یا توکن را به کار ببرید.',
   'a11yMozUsage': 'تا حالا از فایرفاکس وی‌پی‌ان {used} مصرف کرده‌اید',
 };
 
@@ -195,6 +205,11 @@ const extraMozillaRu = <String, String>{
       'Адрес ретранслятора, который вы запустили (см. tools/mozilla-relay в проекте) в аккаунте Cloudflare. Через него идут только вход и запросы пропуска и списка. Оставьте пустым, чтобы обращаться к Mozilla напрямую.',
   'mozRelayLabel': 'Адрес (https)',
   'mozRelayBad': 'Это не адрес https.',
+  'mozNetSignIn': 'Не удалось связаться с сервером аккаунтов Mozilla (шаг входа).',
+  'mozNetToken': 'Не удалось связаться с сервером аккаунтов Mozilla (шаг получения токена VPN).',
+  'mozNetPass': 'Не удалось связаться со службой VPN Mozilla (шаг получения пропуска).',
+  'mozNetServers': 'Не удалось связаться со списком серверов Mozilla.',
+  'mozNetTried': 'Kumo также попробовал пройти с TLS hello, разбитым на части, и ни один путь не сработал. Проверьте сеть или используйте адрес ретранслятора или токен.',
   'a11yMozUsage': 'Через Firefox VPN уже использовано: {used}',
 };
 
@@ -261,6 +276,11 @@ const extraMozillaVi = <String, String>{
       'Địa chỉ relay do bạn chạy (xem tools/mozilla-relay trong dự án) trên tài khoản Cloudflare. Chỉ đăng nhập và các cuộc gọi lấy pass và danh sách đi qua nó. Để trống để đi thẳng tới Mozilla.',
   'mozRelayLabel': 'Địa chỉ (https)',
   'mozRelayBad': 'Đây không phải địa chỉ https.',
+  'mozNetSignIn': 'Không kết nối được máy chủ tài khoản của Mozilla (bước đăng nhập).',
+  'mozNetToken': 'Không kết nối được máy chủ tài khoản của Mozilla (bước lấy token VPN).',
+  'mozNetPass': 'Không kết nối được dịch vụ VPN của Mozilla (bước lấy pass).',
+  'mozNetServers': 'Không kết nối được danh sách máy chủ của Mozilla.',
+  'mozNetTried': 'Kumo cũng đã thử vượt qua bằng cách chia nhỏ TLS hello nhưng không đường nào được. Kiểm tra mạng, hoặc dùng địa chỉ relay hay token.',
   'a11yMozUsage': 'Đã dùng qua Firefox VPN: {used}',
 };
 
@@ -323,6 +343,11 @@ const extraMozillaZh = <String, String>{
   'mozRelayHelp': '你在 Cloudflare 账号上运行的中继地址（见项目中的 tools/mozilla-relay）。只有登录以及获取通行证和列表的请求会经过它。留空则直接连接 Mozilla。',
   'mozRelayLabel': '地址 (https)',
   'mozRelayBad': '这不是 https 地址。',
+  'mozNetSignIn': '无法连接 Mozilla 的账号服务器（登录步骤）。',
+  'mozNetToken': '无法连接 Mozilla 的账号服务器（获取 VPN 令牌的步骤）。',
+  'mozNetPass': '无法连接 Mozilla 的 VPN 服务（获取通行证的步骤）。',
+  'mozNetServers': '无法连接 Mozilla 的服务器列表。',
+  'mozNetTried': 'Kumo 也尝试了把 TLS hello 拆成小片的方式，但所有路径都不通。请检查网络，或使用中继地址或令牌。',
   'a11yMozUsage': '通过 Firefox VPN 已使用：{used}',
 };
 
@@ -388,5 +413,10 @@ const extraMozillaAr = <String, String>{
       'عنوان مرحّل تشغّله أنت (انظر tools/mozilla-relay في المشروع) على حساب كلاودفلير. يمر عبره تسجيل الدخول وطلبات التصريح والقائمة فقط. اتركه فارغًا للاتصال بموزيلا مباشرة.',
   'mozRelayLabel': 'العنوان (https)',
   'mozRelayBad': 'هذا ليس عنوان https.',
+  'mozNetSignIn': 'تعذّر الوصول إلى خادم حسابات موزيلا (خطوة تسجيل الدخول).',
+  'mozNetToken': 'تعذّر الوصول إلى خادم حسابات موزيلا (خطوة الحصول على رمز VPN).',
+  'mozNetPass': 'تعذّر الوصول إلى خدمة VPN من موزيلا (خطوة الحصول على التصريح).',
+  'mozNetServers': 'تعذّر الوصول إلى قائمة خوادم موزيلا.',
+  'mozNetTried': 'جرّب Kumo أيضًا تقطيع TLS hello إلى أجزاء ولم ينجح أي طريق. تحقق من الشبكة أو استخدم عنوان مرحّل أو رمزًا.',
   'a11yMozUsage': 'المستهلك عبر Firefox VPN حتى الآن: {used}',
 };

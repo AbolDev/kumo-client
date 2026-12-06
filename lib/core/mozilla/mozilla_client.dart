@@ -29,12 +29,24 @@ class MozillaResponse {
 /// One request; the real one is [mozillaHttpSend], the tests give their own.
 typedef MozillaSend = Future<MozillaResponse> Function(String method, Uri url, Map<String, String> headers, String? body);
 
-MozillaSend mozillaHttpSend({String? proxy, Duration timeout = const Duration(seconds: 25)}) {
+/// The real transport. With [proxy] the calls go through that proxy (`host:port`); with [connect] the socket to the server is made
+/// by it (the TLS is still made here, for the real name of the server: see mozilla_route.dart); otherwise they go straight.
+MozillaSend mozillaHttpSend({
+  String? proxy,
+  Duration timeout = const Duration(seconds: 25),
+  Future<ConnectionTask<Socket>> Function(Uri url, String? proxyHost, int? proxyPort)? connect,
+}) {
   return (method, url, headers, body) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 12)
       ..userAgent = null;
-    if (proxy != null) client.findProxy = (_) => 'PROXY $proxy';
+    if (proxy != null) {
+      client.findProxy = (_) => 'PROXY $proxy';
+    } else if (connect != null) {
+      // Whatever the environment says about proxies, the socket is the one [connect] gives.
+      client.findProxy = (_) => 'DIRECT';
+      client.connectionFactory = connect;
+    }
     try {
       final request = await client.openUrl(method, url).timeout(timeout);
       headers.forEach((k, v) => request.headers.set(k, v, preserveHeaderCase: true));
@@ -101,6 +113,73 @@ class MozillaException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Which of the calls a failure of the network was in.
+enum MozillaCall {
+  /// The account server: the sign-in and what goes with it (codes, the end of the session).
+  signIn,
+
+  /// The account server's token (`/oauth/token`): the tokens of the VPN service.
+  token,
+
+  /// The VPN service: the pass.
+  pass,
+
+  /// The list of servers.
+  servers,
+}
+
+/// A call could not reach Mozilla (no connection, a reset, a handshake that did not finish, no way through). [call] says which
+/// one, and [triedCut] that the route with the cut TLS hello was tried too (and failed).
+class MozillaNetworkException extends MozillaException {
+  MozillaNetworkException(this.call, this.cause)
+      : super('Could not reach Mozilla (${call.name}): ${cause is MozillaNoRouteException ? cause.message : cause}');
+  final MozillaCall call;
+  final Object cause;
+
+  bool get triedCut => cause is MozillaNoRouteException && (cause as MozillaNoRouteException).tried > 0;
+}
+
+/// No way to a host of Mozilla's was found: [tried] ways (an address and a cut of the hello) were tried and none completed a handshake.
+class MozillaNoRouteException implements Exception {
+  const MozillaNoRouteException(this.tried, [this.reason = '']);
+  final int tried;
+  final String reason;
+
+  String get message => tried == 0 ? 'no address${reason.isEmpty ? '' : ' ($reason)'}' : 'none of $tried ways got through';
+
+  @override
+  String toString() => message;
+}
+
+MozillaCall _callOf(Uri url) {
+  if (url.host.contains('settings')) return MozillaCall.servers;
+  if (url.host.contains('vpn.mozilla')) return MozillaCall.pass;
+  if (url.path.endsWith('/oauth/token')) return MozillaCall.token;
+  return MozillaCall.signIn;
+}
+
+/// Turns the failures of the network into [MozillaNetworkException]s that say which call they were in. An answer of the server,
+/// an error too, passes as it is.
+MozillaSend _classified(MozillaSend inner) {
+  return (method, url, headers, body) async {
+    try {
+      return await inner(method, url, headers, body);
+    } on MozillaException {
+      rethrow;
+    } on SocketException catch (e) {
+      throw MozillaNetworkException(_callOf(url), e);
+    } on TimeoutException catch (e) {
+      throw MozillaNetworkException(_callOf(url), e);
+    } on HttpException catch (e) {
+      throw MozillaNetworkException(_callOf(url), e);
+    } on TlsException catch (e) {
+      throw MozillaNetworkException(_callOf(url), e);
+    } on MozillaNoRouteException catch (e) {
+      throw MozillaNetworkException(_callOf(url), e);
+    }
+  };
 }
 
 /// The edge answered 406: it takes the client for a program and wants the proof of a browser, which this client does not give.
@@ -186,7 +265,9 @@ MozillaQuota? mozillaQuotaOf(Map<String, String> headers) {
 }
 
 class MozillaClient {
-  MozillaClient(this._send, {HawkEncoding hawk = HawkEncoding.base64}) : _hawk = hawk;
+  MozillaClient(MozillaSend send, {HawkEncoding hawk = HawkEncoding.base64})
+      : _send = _classified(send),
+        _hawk = hawk;
 
   final MozillaSend _send;
   HawkEncoding _hawk;
@@ -404,6 +485,8 @@ Map<String, dynamic> mozillaSingBoxOutbound(MozillaServer server, String passTok
         'User-Agent': mozillaUserAgent,
       },
       'tls': {
+        'fragment': true,
+        'record_fragment': true,
         'enabled': true,
         'server_name': server.host,
         'alpn': ['http/1.1'],

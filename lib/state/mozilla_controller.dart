@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/mozilla/mozilla_client.dart';
 import '../core/mozilla/mozilla_crypto.dart' show HawkEncoding;
+import '../core/mozilla/mozilla_route.dart';
 import '../core/proxy_config.dart';
 import '../core/vpn_channel.dart';
 import 'app_state.dart';
@@ -101,6 +102,9 @@ class MozillaController extends ChangeNotifier {
   String? errorKey;
   String errorDetail = '';
 
+  /// Whether the error is a failure of the network on which the route with the cut hello was tried too.
+  bool errorTriedCut = false;
+
   Timer? _timer;
   var _failures = 0;
   var _hawk = HawkEncoding.base64;
@@ -140,8 +144,12 @@ class MozillaController extends ChangeNotifier {
   /// filtered that is the way that works), straight otherwise (a whole-device tunnel carries them by itself).
   String? get _proxy => _state.connected && !_state.net.tun ? '127.0.0.1:${_state.net.proxyPort}' : null;
 
+  /// Finds and keeps the way to Mozilla's hosts when the app's own proxy is not carrying the calls (see mozilla_route.dart).
+  final _router = MozillaRouter();
+
   MozillaClient _client() {
-    final base = _sendOverride ?? mozillaHttpSend(proxy: _proxy);
+    final proxy = _proxy;
+    final base = _sendOverride ?? (proxy != null ? mozillaHttpSend(proxy: proxy) : _router.send);
     final through = mozillaRelayAddress(relay);
     return MozillaClient(through == null ? base : mozillaRelayed(base, through), hawk: _hawk);
   }
@@ -151,15 +159,27 @@ class MozillaController extends ChangeNotifier {
   void _fail(String key, [String detail = '']) {
     errorKey = key;
     errorDetail = detail;
+    errorTriedCut = false;
   }
 
   void _clearError() {
     errorKey = null;
     errorDetail = '';
+    errorTriedCut = false;
   }
 
   /// The key of the texts that tells what [e] means (and the detail to show after it, when there is one).
   (String, String) _reason(Object e) {
+    if (e is MozillaNetworkException) {
+      final cause = e.cause;
+      final key = switch (e.call) {
+        MozillaCall.signIn => 'mozNetSignIn',
+        MozillaCall.token => 'mozNetToken',
+        MozillaCall.pass => 'mozNetPass',
+        MozillaCall.servers => 'mozNetServers',
+      };
+      return (key, cause is MozillaNoRouteException ? '' : cause.runtimeType.toString());
+    }
     if (e is MozillaBlockedException) return ('mozBlocked', '');
     if (e is MozillaException) {
       switch (e.errno) {
@@ -188,6 +208,7 @@ class MozillaController extends ChangeNotifier {
   void _explain(Object e) {
     final (key, detail) = _reason(e);
     _fail(key, detail);
+    errorTriedCut = e is MozillaNetworkException && e.triedCut;
   }
 
   // ---- storage
@@ -967,6 +988,7 @@ class MozillaController extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    unawaited(_router.close());
     super.dispose();
   }
 }

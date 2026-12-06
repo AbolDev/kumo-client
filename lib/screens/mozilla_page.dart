@@ -12,7 +12,9 @@ String? mozillaErrorText(BuildContext context, MozillaController moz) {
   final key = moz.errorKey;
   if (key == null) return null;
   final text = tr(context, key);
-  return moz.errorDetail.isEmpty ? text : '$text (${moz.errorDetail})';
+  final shown = moz.errorDetail.isEmpty ? text : '$text (${moz.errorDetail})';
+  // A network that kept every way out: say that the cut hello was tried, not only that nothing answered.
+  return moz.errorTriedCut ? '$shown\n${tr(context, 'mozNetTried')}' : shown;
 }
 
 /// The Firefox VPN: signs in to a Firefox account, shows its quota, and lets the user pick the place of the server
