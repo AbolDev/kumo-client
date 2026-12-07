@@ -2335,6 +2335,8 @@ class AppState extends ChangeNotifier {
     if (updated == null) return false;
     final i = g.configs.indexOf(old);
     if (i < 0) return false;
+    // The way of WARP the server stands for (known before it is replaced).
+    final wayId = identical(g, warpGroup) ? warp.methodOf(old) : null;
     // A server that is already in the list is not added a second time (two rows with the same
     // link would also share one key in the list).
     final same = g.configs.where((c) => !identical(c, old) && c.key == updated.key).firstOrNull;
@@ -2347,6 +2349,12 @@ class AppState extends ChangeNotifier {
     }
     _save();
     notifyListeners();
+    // The servers of WARP are made again from the account at each change, so a name written by hand in the TLS hello of a
+    // MASQUE one is kept by WARP itself, for that way only (else the next rebuild would put the default back).
+    if (wayId != null && updated.protocol == 'masque') {
+      final sni = Uri.tryParse(updated.link)?.queryParameters['sni'];
+      if (sni != null) unawaited(warp.setMasqueSni(wayId, sni));
+    }
     return true;
   }
 

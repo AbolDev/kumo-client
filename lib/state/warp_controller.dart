@@ -124,7 +124,7 @@ class WarpController extends ChangeNotifier {
     // An organization's device speaks MASQUE only.
     if (org.isNotEmpty) {
       return [
-        for (final m in masqueMethods) WarpCombo(m, WarpEndpoint(masque?.endpoint ?? masqueDefaultEndpoint, const [443]), 0),
+        for (final m in masqueMethods) WarpCombo(m, _masqueEdge(m), 0),
       ];
     }
     return [
@@ -134,9 +134,13 @@ class WarpController extends ChangeNotifier {
       // The MASQUE ways come last (see [masqueMethods]). They need an account of their own (a P-256 key), which keys
       // the user brought cannot give: with those only the WireGuard ways are used.
       if (!imported)
-        for (final m in masqueMethods) WarpCombo(m, WarpEndpoint(masque?.endpoint ?? masqueDefaultEndpoint, const [443]), 0),
+        for (final m in masqueMethods) WarpCombo(m, _masqueEdge(m), 0),
     ];
   }
+
+  /// The address a MASQUE way connects to: the edge of the account, or the IPv6 one for a way over IPv6.
+  WarpEndpoint _masqueEdge(WarpMethod m) =>
+      WarpEndpoint(isMasqueV6(m) ? masqueDefaultEndpointV6 : (masque?.endpoint ?? masqueDefaultEndpoint), const [443]);
 
   /// The account of the MASQUE ways, made the first time one of them is used (a different account from
   /// [account]: a device that takes a MASQUE key no longer speaks WireGuard).
@@ -155,6 +159,35 @@ class WarpController extends ChangeNotifier {
   Future<void> setMasqueFingerprint(String fp) async {
     if (!hasAccount || busy || !fingerprints.contains(fp) || fp == masqueFingerprint) return;
     masqueFingerprint = fp;
+    error = null;
+    try {
+      await _apply();
+      await _state.reconnectIfConnected();
+    } catch (e) {
+      error = '$e'.replaceFirst('Bad state: ', '');
+    }
+    await _save();
+    notifyListeners();
+  }
+
+  /// The names of the server in the TLS hello that the user wrote by hand, by the id of the MASQUE way they are for
+  /// (a way with none uses [masqueSniDefault]). Kept here so that a rebuild of the servers does not put the default back.
+  final masqueSnis = <String, String>{};
+
+  /// The id of the way the server [c] of the list stands for (null when it is not one of the ways).
+  String? methodOf(ProxyConfig c) => _ways[c]?.combo.method.id;
+
+  /// Remembers the name the user wrote in the TLS hello of the MASQUE server of the way [methodId] (only that way),
+  /// and rebuilds the servers with it. [sni] equal to the default (or empty) forgets the change.
+  Future<void> setMasqueSni(String methodId, String sni) async {
+    if (!masqueMethods.any((m) => m.id == methodId)) return;
+    final next = sni.trim() == masqueSniDefault ? '' : sni.trim();
+    if (!hasAccount || busy || next == (masqueSnis[methodId] ?? '')) return;
+    if (next.isEmpty) {
+      masqueSnis.remove(methodId);
+    } else {
+      masqueSnis[methodId] = next;
+    }
     error = null;
     try {
       await _apply();
@@ -189,7 +222,7 @@ class WarpController extends ChangeNotifier {
   Future<String> _linkOf(WarpCombo c, {WarpAccount? wg, WarpEndpoint? endpoint, String name = 'WARP'}) async {
     if (isMasqueKind(c.method.kind)) {
       final account = await _ensureMasque();
-      return masqueLink(account, c.method, name: name, fingerprint: masqueFingerprint);
+      return masqueLink(account, c.method, name: name, fingerprint: masqueFingerprint, sni: masqueSnis[c.method.id] ?? '');
     }
     return warpLink(wg ?? account!, c.method, endpoint ?? c.endpoint, endpoint == null ? c.portIndex : 0,
         name: name, amnezia: amnezia);
@@ -243,6 +276,14 @@ class WarpController extends ChangeNotifier {
         org = team is String && masque != null && zeroTrustTeamOf(team) == team ? team : '';
         final fp = j['masqueFp'];
         masqueFingerprint = fp is String && fingerprints.contains(fp) ? fp : '';
+        masqueSnis.clear();
+        final names = j['masqueSnis'];
+        if (names is Map) {
+          for (final m in masqueMethods) {
+            final v = names[m.id];
+            if (v is String && v.trim().isNotEmpty) masqueSnis[m.id] = v.trim();
+          }
+        }
         amnezia = j['amnezia'] == true;
         license = j['license'] is String && warpLicenseOf(j['license'] as String) != null ? j['license'] as String : '';
         imported = j['imported'] == true;
@@ -278,6 +319,7 @@ class WarpController extends ChangeNotifier {
         'masque': masque?.toJson(),
         if (org.isNotEmpty) 'org': org,
         if (masqueFingerprint.isNotEmpty) 'masqueFp': masqueFingerprint,
+        if (masqueSnis.isNotEmpty) 'masqueSnis': masqueSnis,
         if (amnezia) 'amnezia': true,
         if (license.isNotEmpty) 'license': license,
         if (imported) 'imported': true,
@@ -1035,6 +1077,7 @@ class WarpController extends ChangeNotifier {
     license = '';
     imported = false;
     masqueFingerprint = '';
+    masqueSnis.clear();
     amnezia = false;
     h2Default = false;
     inWarp = false;

@@ -237,7 +237,8 @@ void main() {
         v6: '2606:4700:110:8a36::2');
 
     test('the MASQUE ways are known and come with the kinds', () {
-      expect(masqueMethods.map((m) => m.id), ['masque-h2', 'masque-h3']);
+      expect(masqueMethods.map((m) => m.id), ['masque-h2', 'masque-h2-v6', 'masque-h3', 'masque-h3-v6']);
+      expect(masqueMethods.where(isMasqueV6).map((m) => m.id), ['masque-h2-v6', 'masque-h3-v6']);
       expect(masqueMethods.every((m) => isMasqueKind(m.kind)), isTrue);
       expect(isMasqueKind('wg-plain'), isFalse);
       expect(isMasqueKind('wg-noise'), isFalse);
@@ -286,6 +287,27 @@ void main() {
       expect(tlsOf('masque-h2', 'nonsense').containsKey('fingerprint'), isFalse);
       // Xray does not use it over HTTP/3.
       expect(tlsOf('masque-h3', 'firefox').containsKey('fingerprint'), isFalse);
+    });
+
+    test('the ways over IPv6 reach the IPv6 address, the others the IPv4 one', () {
+      for (final id in ['masque-h2-v6', 'masque-h3-v6']) {
+        final m = masqueMethods.firstWhere((m) => m.id == id);
+        final link = masqueLink(account, m);
+        expect(link, startsWith('warp-masque://[$masqueDefaultEndpointV6]:443?'));
+        final c = parseLink(link)!;
+        expect((c.xrayOutbound!['settings'] as Map)['address'], masqueDefaultEndpointV6);
+        expect(c.port, 443);
+        final tls = (c.xrayOutbound!['streamSettings'] as Map)['tlsSettings'] as Map;
+        expect(tls['alpn'], [id.contains('h3') ? 'h3' : 'h2']);
+      }
+      expect(masqueLink(account, masqueMethods.first), startsWith('warp-masque://$masqueDefaultEndpoint:443?'));
+    });
+
+    test('a name of the server given for the hello replaces the default one', () {
+      final c = parseLink(masqueLink(account, masqueMethods.first, sni: ' example.org '))!;
+      expect(((c.xrayOutbound!['streamSettings'] as Map)['tlsSettings'] as Map)['serverName'], 'example.org');
+      final d = parseLink(masqueLink(account, masqueMethods.first, sni: '  '))!;
+      expect(((d.xrayOutbound!['streamSettings'] as Map)['tlsSettings'] as Map)['serverName'], masqueSniDefault);
     });
 
     test('a link without a key or an address is not a server', () {

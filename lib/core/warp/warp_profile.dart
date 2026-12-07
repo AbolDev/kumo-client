@@ -192,12 +192,21 @@ class WarpMethod {
 /// (`www.cloudflare.com`) is being cut on IPv4 over HTTP/2 on some networks, while other names of big sites still pass.
 /// (There used to be an `-alt` way of each kind with another name; it was left out, and a saved choice of one falls
 /// back to the first way.)
+///
+/// The `-v6` ways are the same two over IPv6: the filter that is closing MASQUE over HTTP/2 now acts on IPv4 only.
 const masqueMethods = [
   WarpMethod(
       id: 'masque-h2', kind: 'masque-h2', rank: 1000, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
   WarpMethod(
+      id: 'masque-h2-v6', kind: 'masque-h2', rank: 1001, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
+  WarpMethod(
       id: 'masque-h3', kind: 'masque-h3', rank: 1002, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
+  WarpMethod(
+      id: 'masque-h3-v6', kind: 'masque-h3', rank: 1003, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
 ];
+
+/// Whether [method] is a MASQUE way over IPv6.
+bool isMasqueV6(WarpMethod method) => isMasqueKind(method.kind) && method.id.endsWith('-v6');
 
 /// The name of the server in the TLS hello of a MASQUE way.
 const masqueSniDefault = 'chatgpt.com';

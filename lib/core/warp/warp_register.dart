@@ -195,6 +195,10 @@ class WarpAccount {
 /// The Cloudflare edge address MASQUE connects to when the account's answer names none we can use.
 const masqueDefaultEndpoint = '162.159.198.2';
 
+/// The IPv6 address of the same service: the ways over IPv6 connect to it (a network that cuts MASQUE over IPv4 may pass it
+/// over IPv6). Needs a network with IPv6; where there is none, the way fails and the scan moves on.
+const masqueDefaultEndpointV6 = '2606:4700:102::3';
+
 /// What a MASQUE client needs to use the WARP account made for this device: a P-256 key (not the
 /// Curve25519 one of WireGuard), the key of the edge (the server's certificate is checked against it)
 /// and the addresses of the tunnel, which the edge does not hand out by itself.
