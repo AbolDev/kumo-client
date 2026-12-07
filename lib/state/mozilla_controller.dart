@@ -680,9 +680,15 @@ class MozillaController extends ChangeNotifier {
         _fail('mozBrowserNone');
         return false;
       }
-      if (status == 'cancel') return false;
+      // The calls of the page that Mozilla refused, as the page itself only says "something went wrong": shown with the error,
+      // and also when the user closed the page after seeing that.
+      final trace = (r['trace'] ?? '').toString().trim().replaceAll('\n', '; ');
+      if (status == 'cancel') {
+        if (trace.isNotEmpty) _fail('mozBrowserFailed', trace);
+        return false;
+      }
       if (status != 'ok') {
-        _fail('mozBrowserFailed');
+        _fail('mozBrowserFailed', trace);
         return false;
       }
       final code = flow.codeOf((r['url'] ?? '').toString());

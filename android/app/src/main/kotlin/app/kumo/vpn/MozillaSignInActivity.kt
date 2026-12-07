@@ -41,14 +41,17 @@ object MozillaSignInResult {
     @Volatile var exchangeBody = ""
     @Volatile var error = ""
 
+    /** The calls of the page to Mozilla that were refused (method, path without a query, status, the server's errno and message): no secret is in them. */
+    @Volatile var trace = ""
+
     fun clear() {
-        status = "cancel"; url = ""; exchangeStatus = -1; exchangeBody = ""; error = ""
+        status = "cancel"; url = ""; exchangeStatus = -1; exchangeBody = ""; error = ""; trace = ""
     }
 
     fun take(): Map<String, Any> {
         val m = mapOf(
             "status" to status, "url" to url, "exchangeStatus" to exchangeStatus,
-            "exchangeBody" to exchangeBody, "error" to error,
+            "exchangeBody" to exchangeBody, "error" to error, "trace" to trace,
         )
         clear()
         return m
@@ -96,6 +99,43 @@ class MozillaSignInActivity : Activity() {
           });
         })();
     """.trimIndent()
+
+    /**
+     * Tells the app which of the page's calls to Mozilla were refused (the page itself only says "something went wrong"): the path
+     * without its query, the status, and the errno and message of the server's answer. No body, header or cookie leaves the page.
+     */
+    private val diagScript = """
+        (function(){
+          if (window.__kumoDiag || !window.fetch) return; window.__kumoDiag = true;
+          var f = window.fetch;
+          function path(u){ try { return String(u).split('?')[0].replace(/^https?:\/\/[^\/]+/, ''); } catch (x) { return ''; } }
+          window.fetch = function(input, init){
+            var url = (typeof input === 'string') ? input : ((input && input.url) || '');
+            var method = (init && init.method) || (input && input.method) || 'GET';
+            return f.apply(this, arguments).then(function(r){
+              try {
+                if (r.status >= 400 && String(url).indexOf('firefox.com') >= 0) {
+                  r.clone().text().then(function(t){
+                    var errno = '', msg = '';
+                    try { var j = JSON.parse(t); errno = j.errno || ''; msg = j.message || j.error || ''; } catch (e) { msg = String(t).slice(0, 60); }
+                    KumoSignIn.trace(method + ' ' + path(url) + ' ' + r.status + ' errno=' + errno + ' ' + String(msg).slice(0, 80));
+                  }).catch(function(){});
+                }
+              } catch (x) {}
+              return r;
+            }, function(e){
+              try { KumoSignIn.trace(method + ' ' + path(url) + ' network error'); } catch (x) {}
+              throw e;
+            });
+          };
+        })();
+    """.trimIndent()
+
+    /** A refused call of the page, kept for the app to show (the last few only). */
+    private fun addTrace(line: String) {
+        val lines = MozillaSignInResult.trace.split("\n").filter { it.isNotEmpty() } + line.take(160)
+        MozillaSignInResult.trace = lines.takeLast(6).joinToString("\n")
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,12 +230,22 @@ class MozillaSignInActivity : Activity() {
                     captured(pageUrl)
                     return
                 }
-                if (channel) v?.evaluateJavascript(channelScript, null)
+                v?.evaluateJavascript(pageScripts(), null)
+            }
+
+            // The status of a refused call of the page (the page's own message does not tell it).
+            override fun onReceivedHttpError(v: WebView?, request: WebResourceRequest?, errorResponse: android.webkit.WebResourceResponse?) {
+                val target = request?.url ?: return
+                val code = errorResponse?.statusCode ?: return
+                val host = target.host ?: return
+                if (code >= 400 && host.endsWith("firefox.com") && (request.method != "GET" || request.isForMainFrame)) {
+                    addTrace("${request.method} ${target.path} $code (${host.substringBefore('.')})")
+                }
             }
         }
-        if (channel && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             try {
-                WebViewCompat.addDocumentStartJavaScript(view, channelScript, setOf("https://accounts.firefox.com"))
+                WebViewCompat.addDocumentStartJavaScript(view, pageScripts(), setOf("https://accounts.firefox.com"))
             } catch (_: Exception) {
             }
         }
@@ -216,7 +266,16 @@ class MozillaSignInActivity : Activity() {
         }
     }
 
+    /** What is run in the page: the report of its refused calls, and the web channel's answers when the code comes by that way. */
+    private fun pageScripts(): String = diagScript + "\n" + (if (channel) channelScript else "")
+
     private inner class Bridge {
+        /** A refused call of the page (see [diagScript]). */
+        @JavascriptInterface
+        fun trace(line: String) {
+            runOnUiThread { addTrace(line) }
+        }
+
         /** The data of the web channel's login message (the code and the state). */
         @JavascriptInterface
         fun channel(json: String) {
