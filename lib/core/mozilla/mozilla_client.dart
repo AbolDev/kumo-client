@@ -331,6 +331,12 @@ const _oauthProfile = {
 const _errnoInvalidParameter = 107;
 const _errnoInvalidToken = 108;
 
+/// The check of the edge is a CAPTCHA and no solver was given: the caller may fall back to the browser.
+class MozillaCaptchaRequired extends MozillaException {
+  const MozillaCaptchaRequired()
+      : super('The sign-in requires a CAPTCHA that must be solved in the browser', status: 406);
+}
+
 /// Called when the edge's check of the client cannot be solved from the app's own transport (a CAPTCHA, or a client the edge
 /// takes for a program whatever it answers): gives another transport for the calls, one that is a browser's (the system's web
 /// view, which the edge lets through and whose page solves the check by itself), or null for none.

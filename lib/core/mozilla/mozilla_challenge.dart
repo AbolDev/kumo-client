@@ -6,6 +6,8 @@ import 'package:pointycastle/export.dart';
 
 import 'mozilla_client.dart';
 
+export 'mozilla_client.dart' show MozillaCaptchaRequired;
+
 // The Fastly anti-bot challenge that guards api.accounts.firefox.com.
 // When the account server answers HTTP 406, the client must fetch the challenge page, solve one or more
 // challenge tasks (proof-of-work, PAT, client metrics, or CAPTCHA), post the answers back, and receive the
@@ -18,11 +20,8 @@ const _maxPostBackRounds = 8;
 // imageDataUrl starts with 'data:image/'.
 typedef FastlyCaptchaSolver = Future<String> Function(String imageDataUrl);
 
-// The CAPTCHA challenge type was given but no solver was provided. The caller may fall back to browser sign-in.
-class MozillaCaptchaRequired extends MozillaException {
-  const MozillaCaptchaRequired()
-      : super('The sign-in requires a CAPTCHA that must be solved in the browser', status: 406);
-}
+// MozillaCaptchaRequired (the CAPTCHA challenge type was given but no solver was provided; the caller may fall back to the browser)
+// lives in mozilla_client.dart, whose client moves to the browser's transport on it.
 
 // Solve the Fastly anti-bot challenge using [send] as the transport (must be the same transport used for the
 // API calls that follow, so the solved cookie is accepted on the same exit IP). Returns the cookies to inject
