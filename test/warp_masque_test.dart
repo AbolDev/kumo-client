@@ -256,8 +256,8 @@ void main() {
       final stream = out['streamSettings'] as Map;
       expect(stream['network'], 'masque');
       expect(stream['security'], 'tls');
-      // The name that passes where the name of Cloudflare's MASQUE service is cut (checked on a network that cuts it).
-      expect((stream['tlsSettings'] as Map)['serverName'], 'cloudflareaccess.com');
+      // The name that passes where the default name of the client is cut (checked on a network that cuts it).
+      expect((stream['tlsSettings'] as Map)['serverName'], 'chatgpt.com');
       expect((stream['tlsSettings'] as Map)['alpn'], ['h2']);
       final warp = (stream['masqueSettings'] as Map)['warp'] as Map;
       // The keys come back as they went in, whatever characters base64 uses.
@@ -270,7 +270,7 @@ void main() {
       final c = parseLink(masqueLink(account, masqueMethods.firstWhere((m) => m.id == 'masque-h3')))!;
       final tls = (c.xrayOutbound!['streamSettings'] as Map)['tlsSettings'] as Map;
       expect(tls['alpn'], ['h3']);
-      expect(tls['serverName'], 'cloudflareaccess.com');
+      expect(tls['serverName'], 'chatgpt.com');
     });
 
     test('a fingerprint is passed to the hello over HTTP/2 only, and only a known one', () {
