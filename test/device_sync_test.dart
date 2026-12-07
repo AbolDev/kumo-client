@@ -412,7 +412,7 @@ void main() {
       expect(find.byKey(const ValueKey('sync-left')), findsOneWidget);
       expect(find.textContaining('Valid for'), findsOneWidget);
       // The page scrolls: the button is below the code on a screen this small.
-      await tester.ensureVisible(find.byKey(const ValueKey('sync-cancel')));
+      await tester.scrollUntilVisible(find.byKey(const ValueKey('sync-cancel')), 100);
       await tester.tap(find.byKey(const ValueKey('sync-cancel')));
       await _letIoRun(tester);
       expect(find.byKey(const ValueKey('sync-code-card')), findsNothing);
@@ -433,7 +433,7 @@ void main() {
         late SyncCode code;
         await tester.runAsync(() async => code = (await server.start())!);
         await tester.pumpWidget(app(SyncPage(state: state, camera: true, allowLoopback: true, scan: () async => code.text)));
-        await tester.ensureVisible(find.byKey(const ValueKey('sync-scan')));
+        await tester.scrollUntilVisible(find.byKey(const ValueKey('sync-scan')), 100);
         await tester.tap(find.byKey(const ValueKey('sync-scan')));
         await _letIoRun(tester);
         // Nothing is fetched before the question is answered.
