@@ -177,8 +177,9 @@ class MozillaController extends ChangeNotifier {
         : null;
     final through = effectiveRelay != null ? mozillaRelayAddress(effectiveRelay) : null;
     final send = through == null ? base : mozillaRelayed(base, through);
-    // Challenge solving uses the same transport so the solved cookie is accepted on the same exit IP.
-    final onChallenge = _sendOverride == null ? () => solveFastlyChallenge(send) : null;
+    // Challenge solving goes the same way as the calls (the client hands its own transport over), so the cookie it earns is
+    // accepted on the same exit.
+    final MozillaChallengeFn? onChallenge = _sendOverride == null ? (s) => solveFastlyChallenge(s) : null;
     return MozillaClient(send, hawk: _hawk, onChallenge: onChallenge);
   }
 

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'mozilla_crypto.dart';
 
@@ -44,8 +46,10 @@ MozillaSend mozillaHttpSend({
   Future<ConnectionTask<Socket>> Function(Uri url, String? proxyHost, int? proxyPort)? connect,
 }) {
   return (method, url, headers, body) async {
+    // No compression is asked for: a gzip-only Accept-Encoding is what the edge answers with HTTP 406 on the OAuth path.
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 12)
+      ..autoUncompress = false
       ..userAgent = null;
     if (proxy != null) {
       client.findProxy = (_) => 'PROXY $proxy';
@@ -56,6 +60,7 @@ MozillaSend mozillaHttpSend({
     }
     try {
       final request = await client.openUrl(method, url).timeout(timeout);
+      request.headers.set('Accept-Encoding', 'identity', preserveHeaderCase: true);
       headers.forEach((k, v) => request.headers.set(k, v, preserveHeaderCase: true));
       if (body != null) {
         final bytes = utf8.encode(body);
@@ -73,7 +78,16 @@ MozillaSend mozillaHttpSend({
   };
 }
 
-const _relayedHosts = {'api.accounts.firefox.com', 'vpn.mozilla.org', 'firefox.settings.services.mozilla.com'};
+const mozillaOAuthHost = 'oauth.accounts.firefox.com';
+const mozillaOAuthTokenUrl = 'https://$mozillaOAuthHost/v1/token';
+
+const _relayedHosts = {
+  'api.accounts.firefox.com',
+  'oauth.accounts.firefox.com',
+  'accounts.firefox.com',
+  'vpn.mozilla.org',
+  'firefox.settings.services.mozilla.com',
+};
 
 /// The address of a relay, written the one way: https only, nothing but the host, the port and a path, no slash at the end.
 /// Null when [text] is not an address of that kind.
@@ -163,7 +177,7 @@ class MozillaNoRouteException implements Exception {
 MozillaCall _callOf(Uri url) {
   if (url.host.contains('settings')) return MozillaCall.servers;
   if (url.host.contains('vpn.mozilla')) return MozillaCall.pass;
-  if (url.path.endsWith('/oauth/token')) return MozillaCall.token;
+  if (url.path.endsWith('/oauth/token') || url.host == mozillaOAuthHost) return MozillaCall.token;
   return MozillaCall.signIn;
 }
 
@@ -271,9 +285,51 @@ MozillaQuota? mozillaQuotaOf(Map<String, String> headers) {
   return MozillaQuota(limit: limit, remaining: left, reset: reset);
 }
 
-// Called when the server returns 406 (Fastly anti-bot challenge); returns the cookies earned, to be injected
+final _invisible = RegExp(r'[\s\p{Cf}\p{Zs}]', unicode: true);
+
+/// A code that a person typed or pasted (an e-mailed code, an unblock code), cleaned: Persian and Arabic-Indic digits become
+/// plain digits, and spaces and invisible characters (a zero-width non-joiner, direction marks) are dropped.
+String mozillaNormalizeCode(String code) {
+  final out = StringBuffer();
+  for (final r in code.runes) {
+    if (r >= 0x06F0 && r <= 0x06F9) {
+      out.writeCharCode(0x30 + r - 0x06F0);
+    } else if (r >= 0x0660 && r <= 0x0669) {
+      out.writeCharCode(0x30 + r - 0x0660);
+    } else if (!_invisible.hasMatch(String.fromCharCode(r))) {
+      out.writeCharCode(r);
+    }
+  }
+  return out.toString();
+}
+
+/// An e-mail that a person typed or pasted, without spaces and invisible characters. The letter case stays: the address is part
+/// of the key stretching of the password.
+String mozillaNormalizeEmail(String email) => email.replaceAll(_invisible, '');
+
+// Called when the server returns 406 (Fastly anti-bot challenge) with the client's own transport (so that a failure of the
+// network is told as one, and the cookie is earned on the way the next calls take); returns the cookies earned, to be injected
 // into the retried call. Throws [MozillaBlockedException] or [MozillaCaptchaRequired] on failure.
-typedef MozillaChallengeFn = Future<Map<String, Cookie>> Function();
+typedef MozillaChallengeFn = Future<Map<String, Cookie>> Function(MozillaSend send);
+
+/// How many times a call re-solves the challenge when the cookie it earned is refused again (an exit that changes between the
+/// solving and the call does that).
+const _maxChallengeSolves = 5;
+
+// What the native Firefox sends on every OAuth grant.
+const _oauthProfile = {
+  'Accept': 'application/json;q=0.9,*/*;q=0.2',
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-cache',
+  'Pragma': 'no-cache',
+  'Sec-Fetch-Dest': 'empty',
+  'Sec-Fetch-Mode': 'no-cors',
+  'Sec-Fetch-Site': 'none',
+  'Priority': 'u=4',
+};
+
+const _errnoInvalidParameter = 107;
+const _errnoInvalidToken = 108;
 
 class MozillaClient {
   MozillaClient(MozillaSend send, {HawkEncoding hawk = HawkEncoding.base64, MozillaChallengeFn? onChallenge})
@@ -295,38 +351,53 @@ class MozillaClient {
   Map<String, String> _headers([Map<String, String> extra = const {}]) => {
         'User-Agent': mozillaUserAgent,
         'Accept-Language': 'en-US, en',
-        if (_challengeCookies.isNotEmpty)
-          'Cookie': _challengeCookies.values.map((c) => '${c.name}=${c.value}').join('; '),
         ...extra,
       };
 
-  // Runs [req] and, on HTTP 406, solves the Fastly anti-bot challenge and retries up to five times.
-  Future<MozillaResponse> _withChallenge(Future<MozillaResponse> Function() req) async {
-    for (var attempt = 0; ; attempt++) {
+  // The calls to the account's hosts carry the cookie the challenge earned (and no other host does).
+  Map<String, String> _accountHeaders([Map<String, String> extra = const {}]) => _headers({
+        if (_challengeCookies.isNotEmpty)
+          'Cookie': _challengeCookies.values.map((c) => '${c.name}=${c.value}').join('; '),
+        ...extra,
+      });
+
+  // Runs [req] and, on HTTP 406, solves the Fastly anti-bot challenge and retries, up to [_maxChallengeSolves] solves. [on406]
+  // may give another way to the same end (a different grant, a different host) that is tried before each solve: an answer that
+  // is not 406 is the answer of the call, null leaves the solving.
+  Future<MozillaResponse> _withChallenge(Future<MozillaResponse> Function() req,
+      {Future<MozillaResponse?> Function(int solved)? on406}) async {
+    for (var solved = 0;; solved++) {
       final r = await req();
       if (r.status != 406) return r;
-      if (attempt >= 4 || _onChallenge == null) throw const MozillaBlockedException();
-      _challengeCookies = await _onChallenge();
+      if (on406 != null) {
+        final other = await on406(solved);
+        if (other != null) return other;
+      }
+      if (solved >= _maxChallengeSolves || _onChallenge == null) throw const MozillaBlockedException();
+      _challengeCookies = await _onChallenge(_send);
     }
   }
 
-  Future<MozillaResponse> _plain(String method, String url, {Object? body, Map<String, String> headers = const {}}) =>
+  Future<MozillaResponse> _plain(String method, String url,
+          {Object? body, Map<String, String> headers = const {}, Future<MozillaResponse?> Function(int solved)? on406}) =>
       _withChallenge(() async {
-        return _send(method, Uri.parse(url), _headers({if (body != null) ..._jsonHeaders, ...headers}),
+        return _send(method, Uri.parse(url), _accountHeaders({if (body != null) ..._jsonHeaders, ...headers}),
             body == null ? null : jsonEncode(body));
-      });
+      }, on406: on406);
 
   /// A call signed with the session token. A server that does not take the first way of writing the signature (401) is asked
   /// once more the other way; the way that works is kept.
-  Future<MozillaResponse> _signed(String method, String url, String sessionToken, {Object? body}) =>
-      _withChallenge(() => _signedOnce(method, url, sessionToken, body: body));
+  Future<MozillaResponse> _signed(String method, String url, String sessionToken,
+          {Object? body, Map<String, String> headers = const {}, Future<MozillaResponse?> Function(int solved)? on406}) =>
+      _withChallenge(() => _signedOnce(method, url, sessionToken, body: body, headers: headers), on406: on406);
 
-  Future<MozillaResponse> _signedOnce(String method, String url, String sessionToken, {Object? body}) async {
+  Future<MozillaResponse> _signedOnce(String method, String url, String sessionToken,
+      {Object? body, Map<String, String> headers = const {}}) async {
     final cred = mozillaHawkCredentials(sessionToken, 'sessionToken');
     final text = body == null ? '' : jsonEncode(body);
     Future<MozillaResponse> go(HawkEncoding e) {
       final auth = mozillaHawkHeader(method, Uri.parse(url), cred.id, cred.key, text, encoding: e);
-      return _send(method, Uri.parse(url), _headers({if (body != null) ..._jsonHeaders, 'Authorization': auth}),
+      return _send(method, Uri.parse(url), _accountHeaders({if (body != null) ..._jsonHeaders, ...headers, 'Authorization': auth}),
           body == null ? null : text);
     }
 
@@ -345,13 +416,16 @@ class MozillaClient {
 
   /// Signs in with the password. A wrong letter case of the e-mail is put right once (the server names the account's own);
   /// [mozillaErrnoBlocked] in the error means a code must be asked for ([sendUnblockCode]) and given as [unblockCode].
-  Future<MozillaSession> signIn(String email, String password, {String? unblockCode, String? originalEmail}) async {
+  Future<MozillaSession> signIn(String email, String password,
+      {String? unblockCode, String? originalEmail, bool withMethod = true}) async {
+    email = mozillaNormalizeEmail(email);
+    final code = mozillaNormalizeCode(unblockCode ?? '');
     final body = {
       'email': email,
       'authPW': hexOf(mozillaAuthPw(email, password)),
-      'verificationMethod': 'email-2fa',
+      if (withMethod) 'verificationMethod': 'email-2fa',
       if (originalEmail != null) 'originalLoginEmail': originalEmail,
-      if (unblockCode != null && unblockCode.isNotEmpty) 'unblockCode': unblockCode.toUpperCase(),
+      if (code.isNotEmpty) 'unblockCode': code.toUpperCase(),
     };
     final r = await _plain('POST', '$mozillaAccountApi/account/login', body: body);
     if (r.status == 200) {
@@ -361,6 +435,10 @@ class MozillaClient {
       return MozillaSession(sessionToken: token, verified: j['verified'] == true, email: email);
     }
     final e = _error(r);
+    // A deployment that does not take the verification method in the login answers "invalid parameter": a plain login then.
+    if (e.errno == _errnoInvalidParameter && withMethod) {
+      return signIn(email, password, unblockCode: unblockCode, originalEmail: originalEmail, withMethod: false);
+    }
     final own = _json(r.body)['email'];
     if (e.errno == mozillaErrnoWrongEmailCase && own is String && own.isNotEmpty && own != email && originalEmail == null) {
       return signIn(own, password, unblockCode: unblockCode, originalEmail: email);
@@ -376,7 +454,7 @@ class MozillaClient {
   /// Gives the code that was e-mailed at the sign-in.
   Future<void> verifyCode(String sessionToken, String code) async {
     final r = await _signed('POST', '$mozillaAccountApi/session/verify_code', sessionToken,
-        body: {'code': code.replaceAll(RegExp(r'\s'), '')});
+        body: {'code': mozillaNormalizeCode(code)});
     if (r.status != 200) throw _error(r);
   }
 
@@ -388,14 +466,56 @@ class MozillaClient {
 
   /// Turns a signed-in session into the tokens of the VPN service.
   Future<MozillaTokens> tokensOfSession(String sessionToken) async {
-    final r = await _signed('POST', '$mozillaAccountApi/oauth/token', sessionToken, body: {
-      'client_id': mozillaClientId,
-      'grant_type': 'fxa-credentials',
-      'scope': mozillaScope,
-      'access_type': 'offline',
-    });
+    final r = await _signed('POST', '$mozillaAccountApi/oauth/token', sessionToken,
+        body: {
+          'client_id': mozillaClientId,
+          'grant_type': 'fxa-credentials',
+          'scope': mozillaScope,
+          'access_type': 'offline',
+        },
+        headers: _oauthProfile,
+        on406: (_) => _codeGrantOfSession(sessionToken));
     if (r.status != 200) throw _error(r);
     return _tokens(r.body, null);
+  }
+
+  // The session-authenticated code grant (PKCE), for when the edge refuses the direct exchange of the session for tokens: an
+  // authorization code is asked for with the session, and the OAuth host gives the tokens for it. Null when that is refused (406) too.
+  Future<MozillaResponse?> _codeGrantOfSession(String sessionToken) async {
+    final random = Random.secure();
+    String b64url(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
+    final verifier = b64url(List<int>.generate(32, (_) => random.nextInt(256)));
+    final challenge = b64url(sha256Of(Uint8List.fromList(utf8.encode(verifier))));
+    final state = hexOf(List<int>.generate(16, (_) => random.nextInt(256)));
+    final auth = await _signedOnce('POST', '$mozillaAccountApi/oauth/authorization', sessionToken,
+        body: {
+          'client_id': mozillaClientId,
+          'response_type': 'code',
+          'scope': mozillaScope,
+          'state': state,
+          'access_type': 'offline',
+          'code_challenge': challenge,
+          'code_challenge_method': 'S256',
+        },
+        headers: _oauthProfile);
+    if (auth.status == 406) return null;
+    if (auth.status != 200) throw _error(auth);
+    final answer = _json(auth.body);
+    final code = (answer['code'] ?? '').toString();
+    if (code.isEmpty || answer['state'] != state) throw const MozillaException('The authorization answer is not valid');
+    final tokens = await _send(
+        'POST',
+        Uri.parse(mozillaOAuthTokenUrl),
+        _accountHeaders({..._jsonHeaders, ..._oauthProfile}),
+        jsonEncode({
+          'client_id': mozillaClientId,
+          'grant_type': 'authorization_code',
+          'code': code,
+          'code_verifier': verifier,
+        }));
+    if (tokens.status == 406) return null;
+    if (tokens.status != 200) throw _error(tokens);
+    return tokens;
   }
 
   /// Ends the session once its tokens are taken, so that it does not stay in the account's list of devices.
@@ -405,26 +525,49 @@ class MozillaClient {
   }
 
   Future<MozillaTokens> refresh(String refreshToken) async {
-    final r = await _plain('POST', '$mozillaAccountApi/oauth/token', body: {
+    final body = {
       'client_id': mozillaClientId,
       'grant_type': 'refresh_token',
       'refresh_token': refreshToken,
       'scope': mozillaScope,
-    });
+    };
+    final r = await _plain('POST', '$mozillaAccountApi/oauth/token',
+        body: body, headers: _oauthProfile, on406: (solved) => _refreshAtOAuthHost(solved, body));
     if (r.status != 200) throw _error(r);
     return _tokens(r.body, refreshToken);
+  }
+
+  // Both token endpoints share the refresh tokens: when the account host refuses with 406 the OAuth host is asked once before the
+  // challenge is solved. Null leaves the solving.
+  Future<MozillaResponse?> _refreshAtOAuthHost(int solved, Map<String, String> body) async {
+    if (solved != 0) return null;
+    final MozillaResponse r;
+    try {
+      r = await _send('POST', Uri.parse(mozillaOAuthTokenUrl), _accountHeaders({..._jsonHeaders, ..._oauthProfile}), jsonEncode(body));
+    } on MozillaNetworkException {
+      return null;
+    }
+    if (r.status == 200) return r;
+    if (r.status == 406) return null;
+    if (r.status == 400) {
+      final e = _error(r);
+      if (e.errno == _errnoInvalidToken) throw e;
+    }
+    throw MozillaException('The OAuth host answered HTTP ${r.status}', status: r.status);
   }
 
   /// Gives the code that a sign-in on Mozilla's page ended in, with the verifier of that sign-in, for the tokens
   /// (see mozilla_browser.dart). The account server takes no scope here: it is the one the code was asked for with.
   Future<MozillaTokens> exchangeCode(String code, String verifier, String? redirectUri) async {
-    final r = await _plain('POST', '$mozillaAccountApi/oauth/token', body: {
-      'client_id': mozillaClientId,
-      'grant_type': 'authorization_code',
-      'code': code,
-      'code_verifier': verifier,
-      if (redirectUri != null) 'redirect_uri': redirectUri,
-    });
+    final r = await _plain('POST', '$mozillaAccountApi/oauth/token',
+        body: {
+          'client_id': mozillaClientId,
+          'grant_type': 'authorization_code',
+          'code': code,
+          'code_verifier': verifier,
+          if (redirectUri != null) 'redirect_uri': redirectUri,
+        },
+        headers: _oauthProfile);
     if (r.status != 200) throw _error(r);
     return _tokens(r.body, null);
   }

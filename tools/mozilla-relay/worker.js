@@ -1,5 +1,5 @@
-// A relay for the calls the Kumo app makes to Mozilla (the Firefox account, the VPN service and the list of servers), for a
-// network that blocks Mozilla's addresses but not a Cloudflare one. It carries those three hosts and nothing else.
+// A relay for the calls the Kumo app makes to Mozilla (the Firefox account and its OAuth host, the VPN service and the list of
+// servers), for a network that blocks Mozilla's addresses but not a Cloudflare one. It carries those hosts and nothing else.
 //
 // The app sends  https://<this worker>/<host><path>  and the worker sends  https://<host><path>  on, with the same headers
 // (the signature of an account call is made over the address Mozilla sees, so nothing is changed on the way).
@@ -9,6 +9,8 @@
 
 const HOSTS = new Set([
   'api.accounts.firefox.com',
+  'oauth.accounts.firefox.com',
+  'accounts.firefox.com',
   'vpn.mozilla.org',
   'firefox.settings.services.mozilla.com',
 ]);

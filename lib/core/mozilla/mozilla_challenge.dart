@@ -32,14 +32,23 @@ Future<Map<String, Cookie>> solveFastlyChallenge(
   MozillaSend send, {
   FastlyCaptchaSolver? captchaSolver,
 }) async {
+  // The host that refused the call is tried first, then the site's: the API host usually serves no challenge page at all, and
+  // the cookie it needs is issued for the whole firefox.com.
+  Object? last;
   for (final base in const ['https://api.accounts.firefox.com', 'https://accounts.firefox.com']) {
     try {
       return await _solveOnHost(send, base, captchaSolver: captchaSolver);
     } on _NoChallengePage {
-      continue;
+      last ??= const MozillaBlockedException();
+    } on MozillaNetworkException {
+      rethrow;
+    } on MozillaCaptchaRequired {
+      rethrow;
+    } on MozillaException catch (e) {
+      last = e;
     }
   }
-  throw const MozillaBlockedException();
+  throw last!;
 }
 
 class _NoChallengePage implements Exception {
@@ -68,7 +77,7 @@ Future<Map<String, Cookie>> _solveOnHost(
   final jar = <String, Cookie>{};
   final send = _withCookies(rawSend, jar);
 
-  final pageText = await _fetchText(send, '$base/', html: true);
+  final pageText = await _fetchText(send, '$base/');
   if (!pageText.contains('/_fs-ch-') || !pageText.contains('Client Challenge')) {
     throw const _NoChallengePage();
   }
@@ -77,7 +86,7 @@ Future<Map<String, Cookie>> _solveOnHost(
   if (prefixMatch == null) throw const MozillaException('Challenge page has no asset prefix');
   final prefix = prefixMatch.group(0)!;
 
-  final script = await _fetchText(send, '$base$prefix/script.js?reload=true', html: false, script: true);
+  final script = await _fetchText(send, '$base$prefix/script.js?reload=true');
 
   final (challenges, token) = _parseChallengeInit(script, prefix);
   if (challenges.isEmpty || token.isEmpty) throw const MozillaException('Challenge init call not found in script');
@@ -96,18 +105,18 @@ Future<Map<String, Cookie>> _solveOnHost(
     final pbResponse = await send(
       'POST',
       Uri.parse('$base$prefix/fst-post-back'),
-      _headers(origin: origin, json: true, secSite: 'same-origin', secMode: 'cors', secDest: 'empty'),
+      _headers(accept: 'application/json', origin: origin, json: true),
       pbBody,
     );
 
     if (pbResponse.status != 200) {
-      throw MozillaException('Challenge post-back returned HTTP ${pbResponse.status}');
+      throw MozillaException('Challenge post-back returned HTTP ${pbResponse.status}', status: pbResponse.status);
     }
 
     final pbJson = _parseJson(pbResponse.body);
     if (pbJson['status'] == 'success') {
       // Verify the challenge page cleared: a successful solve should serve a real page now.
-      final verify = await _fetchText(send, '$base/', html: true);
+      final verify = await _fetchText(send, '$base/');
       if (verify.contains('Client Challenge') && verify.contains('/_fs-ch-')) {
         throw const MozillaException('Challenge cookie not accepted on this connection');
       }
@@ -126,39 +135,25 @@ Future<Map<String, Cookie>> _solveOnHost(
   throw MozillaException('Fastly challenge did not complete within $_maxPostBackRounds rounds');
 }
 
-Future<String> _fetchText(MozillaSend send, String url, {required bool html, bool script = false}) async {
+Future<String> _fetchText(MozillaSend send, String url) async {
   final r = await send(
     'GET',
     Uri.parse(url),
-    html
-        ? _headers(secDest: 'document', secMode: 'navigate', secSite: 'none', secUser: '?1')
-        : script
-            ? _headers(secDest: 'script', secMode: 'no-cors', secSite: 'same-origin')
-            : _headers(),
+    _headers(accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'),
     null,
   );
-  if (r.status != 200) throw MozillaException('GET $url returned HTTP ${r.status}');
+  if (r.status != 200) throw MozillaException('GET $url returned HTTP ${r.status}', status: r.status);
   return r.body;
 }
 
-Map<String, String> _headers({
-  String? origin,
-  bool json = false,
-  String? secSite,
-  String? secMode,
-  String? secDest,
-  String? secUser,
-}) =>
-    {
+// The headers the API calls carry (the same program name), with nothing a page's own script would add: the client that earns the
+// cookie is the one that presents it.
+Map<String, String> _headers({String accept = '*/*', String? origin, bool json = false}) => {
       'User-Agent': mozillaUserAgent,
-      'Accept-Language': 'en-US, en;q=0.5',
+      'Accept': accept,
+      'Accept-Encoding': 'identity',
       if (json) 'Content-Type': 'application/json',
-      if (json) 'Accept': 'application/json' else 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       if (origin != null) 'Origin': origin,
-      if (secSite != null) 'Sec-Fetch-Site': secSite,
-      if (secMode != null) 'Sec-Fetch-Mode': secMode,
-      if (secDest != null) 'Sec-Fetch-Dest': secDest,
-      if (secUser != null) 'Sec-Fetch-User': secUser,
     };
 
 // Parses the first valid init([challenges], "token", "prefix") call found (from the last match, to prefer
@@ -330,14 +325,14 @@ Future<String> _fetchPat(MozillaSend send, String prefixUrl, String token, Strin
   final r = await send(
     'POST',
     Uri.parse('$prefixUrl/pat?token=${Uri.encodeQueryComponent(token)}'),
-    _headers(origin: origin, secSite: 'same-origin', secMode: 'cors', secDest: 'empty')
-      ..['Accept'] = 'text/plain',
+    _headers(accept: 'text/plain', origin: origin, json: true),
     null,
   );
   if (r.status == 401 || r.status == 400) return '';
-  if (r.status != 200) throw MozillaException('PAT request returned HTTP ${r.status}');
-  final j = _parseJson(r.body);
-  return (j['auth'] as String?) ?? '';
+  if (r.status != 200) throw MozillaException('PAT request returned HTTP ${r.status}', status: r.status);
+  final auth = (_parseJson(r.body)['auth'] as String?) ?? '';
+  if (auth.isEmpty) throw const MozillaException('The PAT answer has no auth token');
+  return auth;
 }
 
 Map<String, dynamic> _parseJson(String text) {

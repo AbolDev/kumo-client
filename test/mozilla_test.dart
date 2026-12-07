@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -216,6 +217,57 @@ void main() {
     test('an incomplete token answer is an error', () async {
       final fake = _Fake([_ok({'refresh_token': 'x'})]);
       await expectLater(MozillaClient(fake.send).refresh('old'), throwsA(isA<MozillaException>()));
+    });
+
+    test('a login the server calls an invalid parameter is asked again without the verification method', () async {
+      final fake = _Fake([
+        _fail(400, {'errno': 107, 'message': 'Invalid parameter in request body'}),
+        _ok({'sessionToken': _sessionToken, 'verified': true}),
+      ]);
+      final session = await MozillaClient(fake.send).signIn('user@example.com', 'secret');
+      expect(session.verified, isTrue);
+      expect((jsonDecode(fake.calls[0].body!) as Map<String, dynamic>)['verificationMethod'], 'email-2fa');
+      expect((jsonDecode(fake.calls[1].body!) as Map<String, dynamic>).containsKey('verificationMethod'), isFalse);
+    });
+
+    test('codes and e-mails that were typed or pasted are cleaned', () {
+      expect(mozillaNormalizeCode('۱۲۳ ۴۵۶'), '123456');
+      expect(mozillaNormalizeCode('١٢‌3‏'), '123');
+      expect(mozillaNormalizeEmail(' User@Example.com‌ '), 'User@Example.com');
+    });
+
+    test('a call asks for no compression and the OAuth calls carry the profile of Firefox', () async {
+      final fake = _Fake([_ok({'access_token': 'a', 'refresh_token': 'r'})]);
+      await MozillaClient(fake.send).refresh('old');
+      final h = fake.calls.single.headers;
+      expect(h['Content-Type'], 'application/json; charset=utf-8');
+      expect(h['Accept'], 'application/json;q=0.9,*/*;q=0.2');
+      expect(h['Sec-Fetch-Mode'], 'no-cors');
+    });
+
+    test('the challenge is solved on the way of the client, and its cookie goes to the account hosts only', () async {
+      // The token call is refused, so is the code grant tried before the solving, then the call goes through with the cookie.
+      final fake = _Fake([
+        const MozillaResponse(406, ''),
+        const MozillaResponse(406, ''),
+        _ok({'access_token': 'acc', 'refresh_token': 'ref'}),
+      ]);
+      var solved = 0;
+      final client = MozillaClient(fake.send, onChallenge: (send) async {
+        expect(send, isNotNull);
+        solved++;
+        return {'_fs': Cookie('_fs', 'v')};
+      });
+      final tokens = await client.tokensOfSession(_sessionToken);
+      expect(tokens.accessToken, 'acc');
+      expect(solved, 1);
+      expect(fake.calls[1].url.path, '/v1/oauth/authorization');
+      expect(fake.calls.last.url.path, '/v1/oauth/token');
+      expect(fake.calls.last.headers['Cookie'], '_fs=v');
+      final pass = _ok({'token': 'a.b.c'});
+      final more = _Fake([pass]);
+      await MozillaClient(more.send, onChallenge: (_) async => {'_fs': Cookie('_fs', 'v')}).proxyPass('acc');
+      expect(more.calls.single.headers.containsKey('Cookie'), isFalse);
     });
 
     test('the session can be ended', () async {
