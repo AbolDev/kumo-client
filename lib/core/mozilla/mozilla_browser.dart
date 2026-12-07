@@ -72,7 +72,10 @@ class MozillaBrowserFlow {
 
   static String challengeOf(String verifier) => _b64url(sha256Of(Uint8List.fromList(utf8.encode(verifier))));
 
-  String get redirectUri => mode == MozillaBrowserMode.redirect ? mozillaSuccessRedirect : mozillaWebChannelRedirect;
+  /// The redirect address the request names, or null when it names none: the page's own check of the query takes only an address
+  /// of the kind of a web page (it refuses the web channel's `urn:` one, seen on a phone as Invalid Query Parameters), and the
+  /// browser itself sends none, so the server falls back to the first address the client is registered with, which is that one.
+  String? get redirectUri => mode == MozillaBrowserMode.redirect ? mozillaSuccessRedirect : null;
 
   /// The page to open.
   Uri get authorizeUri => Uri.parse(mozillaAuthorizeUrl).replace(queryParameters: {
@@ -83,7 +86,7 @@ class MozillaBrowserFlow {
         'access_type': 'offline',
         'code_challenge': challenge,
         'code_challenge_method': 'S256',
-        'redirect_uri': redirectUri,
+        if (redirectUri != null) 'redirect_uri': redirectUri!,
         // The page treats a flow with no service as the sign-in of Sync (and asks for keys); this one is the VPN's.
         'service': 'vpn',
         if (mode == MozillaBrowserMode.webChannel) 'context': 'oauth_webchannel_v1',

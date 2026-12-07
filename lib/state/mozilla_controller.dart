@@ -628,7 +628,7 @@ class MozillaController extends ChangeNotifier {
           'client_id': mozillaClientId,
           'grant_type': 'authorization_code',
           'code_verifier': flow.verifier,
-          'redirect_uri': flow.redirectUri,
+          if (flow.redirectUri != null) 'redirect_uri': flow.redirectUri,
         }),
       );
       final status = r?['status'];

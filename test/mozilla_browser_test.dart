@@ -50,7 +50,9 @@ void main() {
       expect(q['code_challenge'], f.challenge);
       expect(q['code_challenge_method'], 'S256');
       expect(q['state'], f.state);
-      expect(q['redirect_uri'], mozillaWebChannelRedirect);
+      // The page refuses a redirect that is not the address of a web page, and the browser names none: so the request names none.
+      expect(q.containsKey('redirect_uri'), isFalse);
+      expect(f.redirectUri, isNull);
       expect(q['context'], 'oauth_webchannel_v1');
       expect(q['service'], 'vpn');
       // The secret never goes out; only its hash does.
@@ -131,6 +133,16 @@ void main() {
       });
       expect(t.refreshToken, 'r');
       expect(t.accessToken, 'a');
+    });
+
+    test('names no redirect when the request named none', () async {
+      late Map<String, dynamic> sent;
+      final client = MozillaClient((m, u, h, b) async {
+        sent = jsonDecode(b!) as Map<String, dynamic>;
+        return MozillaResponse(200, jsonEncode({'access_token': 'a', 'refresh_token': 'r'}));
+      });
+      await client.exchangeCode(good, 'v' * 43, null);
+      expect(sent.containsKey('redirect_uri'), isFalse);
     });
 
     test('an answer without a refresh token is no sign-in, and a 406 is the edge\'s refusal', () async {

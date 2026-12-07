@@ -387,13 +387,13 @@ class MozillaClient {
 
   /// Gives the code that a sign-in on Mozilla's page ended in, with the verifier of that sign-in, for the tokens
   /// (see mozilla_browser.dart). The account server takes no scope here: it is the one the code was asked for with.
-  Future<MozillaTokens> exchangeCode(String code, String verifier, String redirectUri) async {
+  Future<MozillaTokens> exchangeCode(String code, String verifier, String? redirectUri) async {
     final r = await _plain('POST', '$mozillaAccountApi/oauth/token', body: {
       'client_id': mozillaClientId,
       'grant_type': 'authorization_code',
       'code': code,
       'code_verifier': verifier,
-      'redirect_uri': redirectUri,
+      if (redirectUri != null) 'redirect_uri': redirectUri,
     });
     if (r.status != 200) throw _error(r);
     return _tokens(r.body, null);
