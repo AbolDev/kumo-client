@@ -363,7 +363,7 @@ ProxyConfig? _wireguard(String link) {
       outbound: out, xray: xray);
 }
 
-/// The name of the server in the TLS hello of a MASQUE link that names none (see `masqueSniFor`).
+/// The name of the server in the TLS hello of a MASQUE link that names none (the one Kumo's own links carry).
 const masqueSni = 'cloudflareaccess.com';
 
 /// `warp-masque://host:443?priv=BASE64&pub=BASE64&address=172.16.0.2/32,2606:..::2/128&alpn=h2#name`: the WARP

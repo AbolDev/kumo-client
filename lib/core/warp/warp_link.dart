@@ -13,7 +13,7 @@ String masqueLink(WarpMasqueAccount account, WarpMethod method,
     'pub': account.edgeKey,
     'address': '${account.v4}/32,${account.v6}/128',
     'alpn': h3 ? 'h3' : 'h2',
-    'sni': masqueSniFor(method),
+    'sni': masqueSniDefault,
     if (fingerprint.isNotEmpty) 'fp': fingerprint,
   };
   final text = query.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}').join('&');

@@ -237,7 +237,7 @@ void main() {
         v6: '2606:4700:110:8a36::2');
 
     test('the MASQUE ways are known and come with the kinds', () {
-      expect(masqueMethods.map((m) => m.id), ['masque-h2', 'masque-h2-alt', 'masque-h3', 'masque-h3-alt']);
+      expect(masqueMethods.map((m) => m.id), ['masque-h2', 'masque-h3']);
       expect(masqueMethods.every((m) => isMasqueKind(m.kind)), isTrue);
       expect(isMasqueKind('wg-plain'), isFalse);
       expect(isMasqueKind('wg-noise'), isFalse);
@@ -281,21 +281,11 @@ void main() {
       }
 
       expect(tlsOf('masque-h2', 'firefox')['fingerprint'], 'firefox');
-      expect(tlsOf('masque-h2-alt', 'chrome')['fingerprint'], 'chrome');
+      expect(tlsOf('masque-h2', 'chrome')['fingerprint'], 'chrome');
       expect(tlsOf('masque-h2', '').containsKey('fingerprint'), isFalse);
       expect(tlsOf('masque-h2', 'nonsense').containsKey('fingerprint'), isFalse);
       // Xray does not use it over HTTP/3.
       expect(tlsOf('masque-h3', 'firefox').containsKey('fingerprint'), isFalse);
-    });
-
-    test('the -alt ways use the name of Cloudflare\'s own MASQUE service', () {
-      for (final id in ['masque-h2-alt', 'masque-h3-alt']) {
-        final m = masqueMethods.firstWhere((m) => m.id == id);
-        final c = parseLink(masqueLink(account, m))!;
-        final tls = (c.xrayOutbound!['streamSettings'] as Map)['tlsSettings'] as Map;
-        expect(tls['serverName'], 'consumer-masque.cloudflareclient.com');
-        expect(tls['alpn'], [id.contains('h3') ? 'h3' : 'h2']);
-      }
     });
 
     test('a link without a key or an address is not a server', () {
