@@ -18,12 +18,15 @@ const mozillaScope = 'profile https://identity.mozilla.com/apps/vpn';
 const mozillaUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
 
 class MozillaResponse {
-  const MozillaResponse(this.status, this.body, [this.headers = const {}]);
+  const MozillaResponse(this.status, this.body, [this.headers = const {}, this.cookies = const []]);
   final int status;
   final String body;
 
   /// The headers, with their names in lower case.
   final Map<String, String> headers;
+
+  /// The cookies the server set, for the challenge solver's jar.
+  final List<Cookie> cookies;
 }
 
 /// One request; the real one is [mozillaHttpSend], the tests give their own.
@@ -59,7 +62,7 @@ MozillaSend mozillaHttpSend({
       final text = await utf8.decodeStream(response.transform(_Limit(1 << 20))).timeout(timeout);
       final out = <String, String>{};
       response.headers.forEach((name, values) => out[name.toLowerCase()] = values.join(', '));
-      return MozillaResponse(response.statusCode, text, out);
+      return MozillaResponse(response.statusCode, text, out, response.cookies.toList());
     } finally {
       client.close(force: true);
     }
@@ -264,33 +267,57 @@ MozillaQuota? mozillaQuotaOf(Map<String, String> headers) {
   return MozillaQuota(limit: limit, remaining: left, reset: reset);
 }
 
+// Called when the server returns 406 (Fastly anti-bot challenge); returns the cookies earned, to be injected
+// into the retried call. Throws [MozillaBlockedException] or [MozillaCaptchaRequired] on failure.
+typedef MozillaChallengeFn = Future<Map<String, Cookie>> Function();
+
 class MozillaClient {
-  MozillaClient(MozillaSend send, {HawkEncoding hawk = HawkEncoding.base64})
+  MozillaClient(MozillaSend send, {HawkEncoding hawk = HawkEncoding.base64, MozillaChallengeFn? onChallenge})
       : _send = _classified(send),
-        _hawk = hawk;
+        _hawk = hawk,
+        _onChallenge = onChallenge;
 
   final MozillaSend _send;
+  final MozillaChallengeFn? _onChallenge;
   HawkEncoding _hawk;
   bool _hawkSettled = false;
+  Map<String, Cookie> _challengeCookies = const {};
 
   /// How the signatures are written, once one has been accepted.
   HawkEncoding get hawkEncoding => _hawk;
 
   static const _jsonHeaders = {'Content-Type': 'application/json', 'Accept': 'application/json'};
 
-  Map<String, String> _headers([Map<String, String> extra = const {}]) =>
-      {'User-Agent': mozillaUserAgent, 'Accept-Language': 'en-US, en', ...extra};
+  Map<String, String> _headers([Map<String, String> extra = const {}]) => {
+        'User-Agent': mozillaUserAgent,
+        'Accept-Language': 'en-US, en',
+        if (_challengeCookies.isNotEmpty)
+          'Cookie': _challengeCookies.values.map((c) => '${c.name}=${c.value}').join('; '),
+        ...extra,
+      };
 
-  Future<MozillaResponse> _plain(String method, String url, {Object? body, Map<String, String> headers = const {}}) async {
-    final r = await _send(method, Uri.parse(url), _headers({if (body != null) ..._jsonHeaders, ...headers}),
-        body == null ? null : jsonEncode(body));
-    if (r.status == 406) throw const MozillaBlockedException();
-    return r;
+  // Runs [req] and, on HTTP 406, solves the Fastly anti-bot challenge and retries up to five times.
+  Future<MozillaResponse> _withChallenge(Future<MozillaResponse> Function() req) async {
+    for (var attempt = 0; ; attempt++) {
+      final r = await req();
+      if (r.status != 406) return r;
+      if (attempt >= 4 || _onChallenge == null) throw const MozillaBlockedException();
+      _challengeCookies = await _onChallenge!();
+    }
   }
+
+  Future<MozillaResponse> _plain(String method, String url, {Object? body, Map<String, String> headers = const {}}) =>
+      _withChallenge(() async {
+        return _send(method, Uri.parse(url), _headers({if (body != null) ..._jsonHeaders, ...headers}),
+            body == null ? null : jsonEncode(body));
+      });
 
   /// A call signed with the session token. A server that does not take the first way of writing the signature (401) is asked
   /// once more the other way; the way that works is kept.
-  Future<MozillaResponse> _signed(String method, String url, String sessionToken, {Object? body}) async {
+  Future<MozillaResponse> _signed(String method, String url, String sessionToken, {Object? body}) =>
+      _withChallenge(() => _signedOnce(method, url, sessionToken, body: body));
+
+  Future<MozillaResponse> _signedOnce(String method, String url, String sessionToken, {Object? body}) async {
     final cred = mozillaHawkCredentials(sessionToken, 'sessionToken');
     final text = body == null ? '' : jsonEncode(body);
     Future<MozillaResponse> go(HawkEncoding e) {
@@ -309,7 +336,6 @@ class MozillaClient {
       }
     }
     if (r.status != 401) _hawkSettled = true;
-    if (r.status == 406) throw const MozillaBlockedException();
     return r;
   }
 

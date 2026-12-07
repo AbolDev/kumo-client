@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../core/mozilla/mozilla_browser.dart';
+import '../core/mozilla/mozilla_challenge.dart';
 import '../core/mozilla/mozilla_client.dart';
 import '../core/mozilla/mozilla_crypto.dart' show HawkEncoding;
 import '../core/mozilla/mozilla_route.dart';
@@ -169,7 +170,10 @@ class MozillaController extends ChangeNotifier {
     final proxy = _proxy;
     final base = _sendOverride ?? (proxy != null ? mozillaHttpSend(proxy: proxy) : _router.send);
     final through = mozillaRelayAddress(relay);
-    return MozillaClient(through == null ? base : mozillaRelayed(base, through), hawk: _hawk);
+    final send = through == null ? base : mozillaRelayed(base, through);
+    // Challenge solving uses the same transport so the solved cookie is accepted on the same exit IP.
+    final onChallenge = _sendOverride == null ? () => solveFastlyChallenge(send) : null;
+    return MozillaClient(send, hawk: _hawk, onChallenge: onChallenge);
   }
 
   void _noteClient(MozillaClient c) => _hawk = c.hawkEncoding;
@@ -198,7 +202,7 @@ class MozillaController extends ChangeNotifier {
       };
       return (key, cause is MozillaNoRouteException ? '' : cause.runtimeType.toString());
     }
-    if (e is MozillaBlockedException) return ('mozBlocked', '');
+    if (e is MozillaBlockedException || e is MozillaCaptchaRequired) return ('mozBlocked', '');
     if (e is MozillaBrowserException) {
       return (e.failure == MozillaBrowserFailure.refused ? 'mozBrowserRefused' : 'mozBrowserFailed', '');
     }
