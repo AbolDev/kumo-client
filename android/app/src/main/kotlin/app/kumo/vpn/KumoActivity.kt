@@ -510,6 +510,19 @@ class KumoActivity : FlutterActivity() {
                     @Suppress("DEPRECATION")
                     startActivityForResult(intent, REQUEST_MOZILLA)
                 }
+                // The calls of the Firefox account sign-in made by a hidden WebView (see MozillaFetchHost).
+                "mozillaWebOpen" -> MozillaFetchHost.open(this, call.argument<Int>("proxyPort") ?: 0, result)
+                "mozillaWebFetch" -> MozillaFetchHost.fetch(
+                    call.argument<String>("method") ?: "GET",
+                    call.argument<String>("url") ?: "",
+                    call.argument<Map<String, String>>("headers") ?: emptyMap(),
+                    call.argument<String>("body"),
+                    result,
+                )
+                "mozillaWebClose" -> {
+                    MozillaFetchHost.close(this)
+                    result.success(null)
+                }
                 // Opens a link in whatever app handles it (tg:// proxy links open Telegram).
                 "openUrl" -> {
                     val ok = try {

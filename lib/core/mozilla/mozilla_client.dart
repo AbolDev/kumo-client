@@ -331,14 +331,23 @@ const _oauthProfile = {
 const _errnoInvalidParameter = 107;
 const _errnoInvalidToken = 108;
 
+/// Called when the edge's check of the client cannot be solved from the app's own transport (a CAPTCHA, or a client the edge
+/// takes for a program whatever it answers): gives another transport for the calls, one that is a browser's (the system's web
+/// view, which the edge lets through and whose page solves the check by itself), or null for none.
+typedef MozillaBlockedFn = Future<MozillaSend?> Function();
+
 class MozillaClient {
-  MozillaClient(MozillaSend send, {HawkEncoding hawk = HawkEncoding.base64, MozillaChallengeFn? onChallenge})
+  MozillaClient(MozillaSend send,
+      {HawkEncoding hawk = HawkEncoding.base64, MozillaChallengeFn? onChallenge, MozillaBlockedFn? onBlocked})
       : _send = _classified(send),
         _hawk = hawk,
-        _onChallenge = onChallenge;
+        _onChallenge = onChallenge,
+        _onBlocked = onBlocked;
 
-  final MozillaSend _send;
+  MozillaSend _send;
   final MozillaChallengeFn? _onChallenge;
+  final MozillaBlockedFn? _onBlocked;
+  bool _inBrowser = false;
   HawkEncoding _hawk;
   bool _hawkSettled = false;
   Map<String, Cookie> _challengeCookies = const {};
@@ -373,9 +382,36 @@ class MozillaClient {
         final other = await on406(solved);
         if (other != null) return other;
       }
-      if (solved >= _maxChallengeSolves || _onChallenge == null) throw const MozillaBlockedException();
-      _challengeCookies = await _onChallenge(_send);
+      // Through the browser's transport the check is the page's own: nothing is solved here.
+      if (_inBrowser || solved >= _maxChallengeSolves || _onChallenge == null) {
+        if (!_inBrowser && await _moveToBrowser()) {
+          solved = -1;
+          continue;
+        }
+        throw const MozillaBlockedException();
+      }
+      try {
+        _challengeCookies = await _onChallenge(_send);
+      } on MozillaBlockedException {
+        if (!await _moveToBrowser()) rethrow;
+        solved = -1;
+      } on MozillaCaptchaRequired {
+        if (!await _moveToBrowser()) rethrow;
+        solved = -1;
+      }
     }
+  }
+
+  /// Takes the browser's transport for this client's calls from now on, when there is one. Whether it was taken.
+  Future<bool> _moveToBrowser() async {
+    final get = _onBlocked;
+    if (get == null || _inBrowser) return false;
+    final alt = await get();
+    if (alt == null) return false;
+    _send = _classified(alt);
+    _inBrowser = true;
+    _challengeCookies = const {};
+    return true;
   }
 
   Future<MozillaResponse> _plain(String method, String url,

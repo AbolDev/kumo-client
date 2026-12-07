@@ -487,6 +487,40 @@ class VpnChannel {
     }
   }
 
+  /// Android: opens the account site's page in a hidden WebView (see MozillaFetchHost.kt) and waits until the edge's check of the
+  /// client is passed. False when it was not (or where there is no WebView).
+  static Future<bool> mozillaWebOpen(int proxyPort) async {
+    if (_win) return false;
+    try {
+      return await _control.invokeMethod<bool>('mozillaWebOpen', {'proxyPort': proxyPort}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Android: one call to the account server made by that page. `status` 0 when it did not finish; null where there is no WebView.
+  static Future<({int status, String body})?> mozillaWebFetch(
+      String method, String url, Map<String, String> headers, String? body) async {
+    if (_win) return null;
+    try {
+      final r = await _control.invokeMethod<Map<Object?, Object?>>(
+          'mozillaWebFetch', {'method': method, 'url': url, 'headers': headers, 'body': body});
+      if (r == null) return null;
+      final status = r['status'];
+      return (status: status is int ? status : 0, body: (r['body'] ?? '').toString());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Android: closes that page and forgets its cookies and the proxy it went through.
+  static Future<void> mozillaWebClose() async {
+    if (_win) return;
+    try {
+      await _control.invokeMethod('mozillaWebClose');
+    } catch (_) {}
+  }
+
   /// Android: the name and icon of the app's card in the list of recent apps (an empty [name] puts Kumo's back).
   static Future<void> taskLook(String name, Uint8List? icon) async {
     if (_win) return;

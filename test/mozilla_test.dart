@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kumo/core/mozilla/mozilla_challenge.dart' show MozillaCaptchaRequired;
 import 'package:kumo/core/mozilla/mozilla_client.dart';
 import 'package:kumo/core/mozilla/mozilla_crypto.dart';
 
@@ -268,6 +269,49 @@ void main() {
       final more = _Fake([pass]);
       await MozillaClient(more.send, onChallenge: (_) async => {'_fs': Cookie('_fs', 'v')}).proxyPass('acc');
       expect(more.calls.single.headers.containsKey('Cookie'), isFalse);
+    });
+
+    test('a challenge that cannot be solved moves the calls to the browser transport, once', () async {
+      final first = _Fake([const MozillaResponse(406, '')]);
+      final browser = _Fake([
+        _ok({'sessionToken': _sessionToken, 'verified': true}),
+        _ok(const <String, dynamic>{}),
+      ]);
+      var asked = 0;
+      final client = MozillaClient(first.send,
+          onChallenge: (_) async => throw const MozillaCaptchaRequired(),
+          onBlocked: () async {
+            asked++;
+            return browser.send;
+          });
+      final session = await client.signIn('user@example.com', 'secret');
+      expect(session.verified, isTrue);
+      await client.endSession(_sessionToken);
+      expect(asked, 1);
+      expect(first.calls.length, 1);
+      expect(browser.calls.length, 2);
+      // No cookie of the app's own solving goes with the page's calls.
+      expect(browser.calls.first.headers.containsKey('Cookie'), isFalse);
+    });
+
+    test('with no browser transport the unsolved challenge stays a block', () async {
+      final fake = _Fake([const MozillaResponse(406, '')]);
+      final client = MozillaClient(fake.send, onChallenge: (_) async => throw const MozillaBlockedException());
+      await expectLater(client.signIn('user@example.com', 'secret'), throwsA(isA<MozillaBlockedException>()));
+    });
+
+    test('a browser transport that is refused too is a block, and nothing is solved in it', () async {
+      final first = _Fake([const MozillaResponse(406, '')]);
+      final browser = _Fake([const MozillaResponse(406, '')]);
+      var solved = 0;
+      final client = MozillaClient(first.send,
+          onChallenge: (_) async {
+            solved++;
+            throw const MozillaBlockedException();
+          },
+          onBlocked: () async => browser.send);
+      await expectLater(client.signIn('user@example.com', 'secret'), throwsA(isA<MozillaBlockedException>()));
+      expect(solved, 1);
     });
 
     test('the session can be ended', () async {

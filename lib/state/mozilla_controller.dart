@@ -10,6 +10,7 @@ import '../core/mozilla/mozilla_client.dart';
 import '../core/mozilla/mozilla_crypto.dart' show HawkEncoding;
 import '../core/mozilla/mozilla_route.dart';
 import '../core/mozilla/mozilla_tunnel.dart';
+import '../core/mozilla/mozilla_webview.dart';
 import '../core/proxy_config.dart';
 import '../core/vpn_channel.dart';
 import 'app_state.dart';
@@ -73,13 +74,24 @@ class MozillaAccount {
 /// and, when one of them is the connection in use, connects again so that the core has the new pass. With more than one account
 /// the one in use can change by itself when its quota is used up.
 class MozillaController extends ChangeNotifier {
-  MozillaController(this._state, {MozillaSend? send, MozillaBrowserRun? browser})
+  MozillaController(this._state, {MozillaSend? send, MozillaBrowserRun? browser, MozillaWebHost? webHost})
       : _sendOverride = send,
-        _browser = browser;
+        _browser = browser,
+        _webHost = webHost ?? (send == null && Platform.isAndroid ? AndroidMozillaWebHost() : null);
 
   final AppState _state;
   final MozillaSend? _sendOverride;
   final MozillaBrowserRun? _browser;
+
+  /// A browser engine that makes the calls to the account server when the edge takes the app's own client for a program (Android).
+  final MozillaWebHost? _webHost;
+  bool _webOpen = false;
+  Future<bool>? _webOpening;
+  Timer? _webIdle;
+  MozillaTunnelProxy? _webTunnel;
+
+  /// How long the page stays open after the last call made from it.
+  static const _webKeep = Duration(minutes: 3);
 
   static const _file = 'mozilla_account.json';
   static const _serversEvery = Duration(days: 1);
@@ -180,7 +192,58 @@ class MozillaController extends ChangeNotifier {
     // Challenge solving goes the same way as the calls (the client hands its own transport over), so the cookie it earns is
     // accepted on the same exit.
     final MozillaChallengeFn? onChallenge = _sendOverride == null ? (s) => solveFastlyChallenge(s) : null;
-    return MozillaClient(send, hawk: _hawk, onChallenge: onChallenge);
+    return MozillaClient(send,
+        hawk: _hawk, onChallenge: onChallenge, onBlocked: _webHost == null ? null : () => _browserSend(send));
+  }
+
+  /// The transport of the browser engine: the page of the account site is opened in it (it solves the edge's check by itself, as a
+  /// browser's page does, and the engine's own hello is a browser's) and the calls to the account's hosts are made from the page.
+  /// Null when there is no engine or the page did not get through. The page stays open a while for the calls that follow.
+  Future<MozillaSend?> _browserSend(MozillaSend rest) async {
+    final host = _webHost;
+    if (host == null) return null;
+    if (!_webOpen) {
+      final opening = _webOpening ??= _openWeb(host).whenComplete(() => _webOpening = null);
+      if (!await opening) return null;
+    }
+    final through = mozillaWebSend(host, rest);
+    return (method, url, headers, body) {
+      _webIdle?.cancel();
+      _webIdle = Timer(_webKeep, () => unawaited(_closeWeb()));
+      return through(method, url, headers, body);
+    };
+  }
+
+  Future<bool> _openWeb(MozillaWebHost host) async {
+    // The engine reaches Mozilla the way the sign-in page does: through the app's own proxy while it is the connection, by itself
+    // when a tunnel of the whole device carries it, and otherwise through a local proxy that cuts the hello.
+    var port = 0;
+    if (_proxy != null) {
+      port = _state.net.proxyPort;
+    } else if (!_state.connected) {
+      final tunnel = MozillaTunnelProxy(_router);
+      await tunnel.start();
+      _webTunnel = tunnel;
+      port = tunnel.port;
+    }
+    final ok = await host.open(proxyPort: port);
+    if (!ok) {
+      await _closeWeb();
+      return false;
+    }
+    _webOpen = true;
+    return true;
+  }
+
+  Future<void> _closeWeb() async {
+    _webIdle?.cancel();
+    _webIdle = null;
+    final was = _webOpen || _webTunnel != null;
+    _webOpen = false;
+    if (was) await _webHost?.close();
+    final tunnel = _webTunnel;
+    _webTunnel = null;
+    await tunnel?.close();
   }
 
   void _noteClient(MozillaClient c) => _hawk = c.hawkEncoding;
@@ -644,6 +707,8 @@ class MozillaController extends ChangeNotifier {
     notifyListeners();
     final c = _client();
     MozillaTunnelProxy? tunnel;
+    // The sign-in page sets the engine's proxy for itself (it is the whole app's): the hidden page is closed first.
+    await _closeWeb();
     try {
       final flow = MozillaBrowserFlow.start(mode: other ? MozillaBrowserMode.redirect : MozillaBrowserMode.webChannel);
       // The page reaches Mozilla the way the calls do: through the app's own proxy while it is the connection, by itself when a
@@ -1138,6 +1203,7 @@ class MozillaController extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    unawaited(_closeWeb());
     unawaited(_router.close());
     super.dispose();
   }
