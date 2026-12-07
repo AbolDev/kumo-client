@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../widgets/option_tile.dart' show SwitchOption;
+import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold, SwitchOption;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -281,6 +281,9 @@ class _SyncPageState extends State<SyncPage> {
     final sends = code.mode == SyncMode.send;
     return Card(
       key: const ValueKey('sync-code-card'),
+      elevation: 0,
+      color: scheme.surfaceContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       margin: const EdgeInsets.only(bottom: 16),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -346,42 +349,50 @@ class _SyncPageState extends State<SyncPage> {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final camera = widget.camera ?? !isDesktop;
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'syncTitle'))),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-        children: [
-          Text(tr(context, 'syncDesc'), style: text.bodyMedium),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Icon(Icons.lock_outline, size: 18),
-              const SizedBox(width: 8),
-              Expanded(child: Text(tr(context, 'syncSecurity'), key: const ValueKey('sync-security'), style: text.bodySmall)),
+    return SettingsScaffold(
+      title: tr(context, 'syncTitle'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+          child: Text(tr(context, 'syncDesc'), style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: scheme.secondaryContainer, borderRadius: BorderRadius.circular(20)),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.lock_outline, size: 20, color: scheme.onSecondaryContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(tr(context, 'syncSecurity'),
+                  key: const ValueKey('sync-security'),
+                  style: text.bodySmall?.copyWith(color: scheme.onSecondaryContainer)),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 16),
+        if (_code != null) _codeCard(),
+        if (_busy != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(children: [
+              const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+              const SizedBox(width: 12),
+              Expanded(child: Text(_busy!)),
             ]),
           ),
-          const SizedBox(height: 12),
-          if (_code != null) _codeCard(),
-          if (_busy != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Row(children: [
-                const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
-                const SizedBox(width: 12),
-                Expanded(child: Text(_busy!)),
-              ]),
-            ),
+        SettingsCard(children: [
           SwitchOption(
             key: const ValueKey('sync-settings'),
-            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(Icons.tune),
             value: _settings,
             onChanged: (v) => setState(() => _settings = v),
             title: Text(tr(context, 'syncSettings')),
             subtitle: Text(tr(context, 'syncSettingsDesc')),
           ),
-          const Divider(),
+        ]),
+        const SettingsHeading(null),
+        SettingsCard(children: [
           ListTile(
             key: const ValueKey('sync-send'),
             leading: const Icon(Icons.upload_outlined),
@@ -410,8 +421,8 @@ class _SyncPageState extends State<SyncPage> {
             title: Text(tr(context, 'syncEnter')),
             onTap: _enter,
           ),
-        ],
-      ),
+        ]),
+      ],
     );
   }
 }

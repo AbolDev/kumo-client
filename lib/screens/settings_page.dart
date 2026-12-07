@@ -325,6 +325,10 @@ class _SettingsPageState extends State<SettingsPage> {
   /// A heading that splits a long list of rows into groups, each group in a card of its own.
   Widget _heading(BuildContext context, String key) => SettingsHeading(tr(context, key));
 
+  /// The arrow at the end of a row that opens a page of its own.
+  Widget _chevron(BuildContext context) =>
+      Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurfaceVariant);
+
   /// A row of the Settings list; tapping it opens the section on its own page.
   _Section _section(IconData icon, String title, List<Widget> children) =>
       _Section(icon, title, children);
@@ -340,29 +344,8 @@ class _SettingsPageState extends State<SettingsPage> {
     return s;
   }
 
-  /// Rows of one kind in a single rounded card, with thin lines between them.
-  // The colours are read inside a Builder so the card follows a theme change (the theme fades
-  // over a few frames, and the State's own context would keep the first of them).
-  Widget _group(List<Widget> children) => Builder(builder: (context) {
-        final scheme = Theme.of(context).colorScheme;
-        return Card(
-          elevation: 0,
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          color: scheme.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: scheme.outlineVariant),
-          ),
-          child: Column(children: [
-            for (final (i, c) in children.indexed) ...[
-              if (i > 0)
-                Divider(height: 1, indent: 16, endIndent: 16, color: scheme.outlineVariant),
-              c,
-            ],
-          ]),
-        );
-      });
+  /// Rows of one kind in a single rounded card, with thin lines between them (the lines begin at [indent]).
+  Widget _group(List<Widget> children, {double indent = 56}) => SettingsCard(dividerIndent: indent, children: children);
 
   /// The rows in groups: each [SettingsHeading] among them starts a new card under its title; rows before the first one
   /// have no title.
@@ -411,28 +394,14 @@ class _SettingsPageState extends State<SettingsPage> {
     return null;
   }
 
-  /// Keeps the lists a comfortable width on a wide desktop window.
-  Widget _page(List<Widget> children) => Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            children: children,
-          ),
-        ),
-      );
-
   Widget _tile(List<int> path, _Section s) => Builder(builder: (tileContext) {
         final scheme = Theme.of(tileContext).colorScheme;
         final line = _describe(tileContext, s.icon);
+        // The colour of a row follows its place in the menu (the pages inside a page go on from the colours of the menu).
+        final tone = path.length == 1 ? path.first : path.last + 2 * (path.length - 1);
         return ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          leading: CircleAvatar(
-            radius: 20,
-            backgroundColor: scheme.primaryContainer,
-            child: Icon(s.icon, size: 22, color: scheme.onPrimaryContainer),
-          ),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: SettingsBadge(s.icon, index: tone),
           title: Text(s.title, style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: line == null ? null : Text(line),
           trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
@@ -446,18 +415,30 @@ class _SettingsPageState extends State<SettingsPage> {
                 listenable: Listenable.merge([state, _refresh]),
                 builder: (context, _) {
                   final cur = _resolve(context, path);
-                  return Scaffold(
-                    appBar: AppBar(title: Text(cur.title)),
-                    // The pages inside come first: they are the menu of the section, and below them the section's
-                    // own options stand in groups.
-                    body: _page([
+                  final intro = _describe(context, cur.icon);
+                  // The pages inside come first: they are the menu of the section, and below them the section's
+                  // own options stand in groups.
+                  return SettingsScaffold(
+                    title: cur.title,
+                    children: [
+                      if (intro != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                          child: Text(intro,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                        ),
                       if (cur.subs.isNotEmpty)
-                        _group([
-                          for (final (i, sub) in cur.subs.indexed) _tile([...path, i], sub),
-                        ]),
-                      if (cur.children.isNotEmpty && cur.subs.isNotEmpty) const SizedBox(height: 8),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: _group([
+                            for (final (i, sub) in cur.subs.indexed) _tile([...path, i], sub),
+                          ], indent: 72),
+                        ),
                       ..._groups(cur.children),
-                    ]),
+                    ],
                   );
                 },
               ),
@@ -681,6 +662,7 @@ class _SettingsPageState extends State<SettingsPage> {
           leading: const Icon(Icons.swap_vert),
           title: Text(tr(context, 'liveConnections')),
           subtitle: Text(tr(context, 'liveConnectionsDesc')),
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/ConnectionsPage'), builder: (_) => ConnectionsPage(state: state)),
@@ -690,6 +672,7 @@ class _SettingsPageState extends State<SettingsPage> {
           leading: const Icon(Icons.bar_chart),
           title: Text(tr(context, 'usage')),
           subtitle: Text(tr(context, 'usageDesc')),
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/UsagePage'), builder: (_) => UsagePage(state: state)),
@@ -701,6 +684,7 @@ class _SettingsPageState extends State<SettingsPage> {
           leading: const Icon(Icons.volunteer_activism_outlined),
           title: Text(tr(context, 'freeConnections')),
           subtitle: Text(tr(context, 'freeConnectionsDesc')),
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/FreeConnectionsPage'), builder: (_) => FreeConnectionsPage(state: state)),
@@ -734,6 +718,7 @@ class _SettingsPageState extends State<SettingsPage> {
           title: Text(t.logs),
           subtitle: Text(t.logsDesc),
           value: '${state.logs.length}',
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/LogsPage'), builder: (_) => LogsPage(state: state)),
@@ -756,6 +741,7 @@ class _SettingsPageState extends State<SettingsPage> {
           leading: const Icon(Icons.share_outlined),
           title: Text(tr(context, 'shareTitle')),
           subtitle: Text(tr(context, 'shareDesc')),
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/ShareAppPage'), builder: (_) => const ShareAppPage()),
@@ -914,22 +900,23 @@ class _SettingsPageState extends State<SettingsPage> {
     final sections = _sections(context);
     return [
       SettingsHeading(tr(context, 'setHomeConnection')),
-      _group([for (var i = 0; i < 3; i++) _tile([i], sections[i])]),
+      _group([for (var i = 0; i < 3; i++) _tile([i], sections[i])], indent: 72),
       SettingsHeading(tr(context, 'setHomeApp')),
-      _group([for (var i = 3; i < sections.length; i++) _tile([i], sections[i])]),
+      _group([for (var i = 3; i < sections.length; i++) _tile([i], sections[i])], indent: 72),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
     final t = S.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(t.settings)),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) => _page([
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) => SettingsScaffold(
+        title: t.settings,
+        large: true,
+        children: [
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.only(bottom: 4),
             // A plain text field: the search bar of the toolkit gave a screen reader a node without a name
             // and a tap target of 24 dp.
             child: TextField(
@@ -950,6 +937,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         }),
                       ),
                 filled: true,
+                fillColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+                contentPadding: const EdgeInsets.symmetric(vertical: 16),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
               ),
               onChanged: (v) => setState(() {
@@ -962,7 +951,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ..._homeGroups(context)
           else
             ..._results(context),
-        ]),
+        ],
       ),
     );
   }
@@ -1033,14 +1022,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ];
         if (hits.isNotEmpty) {
           out
-            ..add(Padding(
-              padding: const EdgeInsets.fromLTRB(8, 12, 8, 6),
-              child: Text(s.title,
-                  style: Theme.of(context)
-                      .textTheme
-                      .labelLarge
-                      ?.copyWith(color: Theme.of(context).colorScheme.primary)),
-            ))
+            ..add(SettingsHeading(s.title))
             ..addAll(_groups(hits));
         }
         walk(s.subs, [for (final t in twins) t.subs]);

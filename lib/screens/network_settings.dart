@@ -117,6 +117,7 @@ List<Widget> networkSections(
         title: Text(tr(context, 'appRouting')),
         subtitle: Text(modeText),
         value: o.apps.isEmpty ? null : '${o.apps.length}',
+        trailing: const Icon(Icons.chevron_right),
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute<void>(
@@ -157,6 +158,7 @@ List<Widget> networkSections(
         value: o.directRules.length + o.proxyRules.length + o.blockRules.length == 0
             ? null
             : '${o.directRules.length + o.proxyRules.length + o.blockRules.length}',
+        trailing: const Icon(Icons.chevron_right),
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute<void>(settings: const RouteSettings(name: '/RoutingRulesPage'), builder: (_) => RoutingRulesPage(state: state)),

@@ -3,7 +3,7 @@ import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/material.dart';
 
-import '../widgets/option_tile.dart' show SwitchOption;
+import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold, SwitchOption;
 
 import '../core/app_icon.dart';
 import '../core/vpn_channel.dart';
@@ -201,67 +201,81 @@ class _PrivacyPageState extends State<PrivacyPage> {
     final text = Theme.of(context).textTheme;
     final kumoLook = AppIcon.isPicture(state.appIcon) && state.disguiseName.isEmpty;
     final customLook = !AppIcon.disguises.contains(state.appIcon) && !state.iconHidden && state.disguiseName.isNotEmpty;
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'privacyTools'))),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-        children: [
-          Text(tr(context, 'disguiseTitle'), style: text.titleMedium),
-          const SizedBox(height: 6),
+    // Two cards, each under its own title: the disguise, and the erasing.
+    const inner = EdgeInsets.fromLTRB(16, 16, 16, 12);
+    return SettingsScaffold(
+      title: tr(context, 'privacyTools'),
+      children: [
+        SettingsHeading(tr(context, 'disguiseTitle')),
+        SettingsCard(children: [
           if (!_android)
-            Text(tr(context, 'disguiseAndroidOnly'), key: const ValueKey('disguise-android-only'), style: text.bodyMedium)
+            Padding(
+              padding: inner,
+              child: Text(tr(context, 'disguiseAndroidOnly'),
+                  key: const ValueKey('disguise-android-only'), style: text.bodyMedium),
+            )
           else ...[
-            Text(tr(context, 'disguiseDesc'), style: text.bodyMedium),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                _look('look:kumo', ClipRRect(borderRadius: BorderRadius.circular(13), child: Image.asset(AppIcon.preview(AppIcon.defaultId), width: 50, height: 50)),
-                    tr(context, 'disguiseKumo'), kumoLook, () => state.setAppIcon(AppIcon.defaultId)),
-                for (final e in _looks.entries)
-                  _look('look:${e.key}', _symbol(e.value.$1, e.value.$2), tr(context, 'disguise_${e.key.substring(2)}'),
-                      state.appIcon == e.key, () => _pickLook(e.key)),
-                _look('look:custom', _symbol(Icons.edit, scheme.secondary), tr(context, 'disguiseCustom'), customLook, _custom),
-              ],
+            Padding(
+              padding: inner,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(tr(context, 'disguiseDesc'), style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    _look('look:kumo', ClipRRect(borderRadius: BorderRadius.circular(13), child: Image.asset(AppIcon.preview(AppIcon.defaultId), width: 50, height: 50)),
+                        tr(context, 'disguiseKumo'), kumoLook, () => state.setAppIcon(AppIcon.defaultId)),
+                    for (final e in _looks.entries)
+                      _look('look:${e.key}', _symbol(e.value.$1, e.value.$2), tr(context, 'disguise_${e.key.substring(2)}'),
+                          state.appIcon == e.key, () => _pickLook(e.key)),
+                    _look('look:custom', _symbol(Icons.edit, scheme.secondary), tr(context, 'disguiseCustom'), customLook, _custom),
+                  ],
+                ),
+              ]),
             ),
-            const SizedBox(height: 8),
             SwitchOption(
               key: const ValueKey('hide-switch'),
-              contentPadding: EdgeInsets.zero,
               value: state.iconHidden,
               onChanged: _hide,
               title: Text(tr(context, 'disguiseHide')),
               subtitle: Text(tr(context, 'disguiseHideDesc')),
             ),
-            const SizedBox(height: 4),
-            Text(tr(context, 'disguiseNote'), style: text.bodySmall?.copyWith(color: scheme.outline)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+              child: Text(tr(context, 'disguiseNote'), style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+            ),
           ],
-          const SizedBox(height: 28),
-          const Divider(),
-          const SizedBox(height: 16),
-          Text(tr(context, 'eraseTitle'), style: text.titleMedium),
-          const SizedBox(height: 6),
-          Text(tr(context, 'eraseDesc'), style: text.bodyMedium),
+        ]),
+        SettingsHeading(tr(context, 'eraseTitle')),
+        SettingsCard(children: [
+          Padding(
+            padding: inner,
+            child: Text(tr(context, 'eraseDesc'), style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+          ),
           if (_android)
             SwitchOption(
               key: const ValueKey('code-switch'),
-              contentPadding: EdgeInsets.zero,
               value: state.panicCode,
               onChanged: _panicCode,
               title: Text(tr(context, 'eraseCode')),
               subtitle: Text(tr(context, 'eraseCodeDesc')),
             ),
-          const SizedBox(height: 14),
-          FilledButton.tonalIcon(
-            key: const ValueKey('erase-button'),
-            style: FilledButton.styleFrom(foregroundColor: scheme.error),
-            onPressed: _askErase,
-            icon: const Icon(Icons.delete_forever_outlined),
-            label: Text(tr(context, 'eraseButton')),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FilledButton.tonalIcon(
+                key: const ValueKey('erase-button'),
+                style: FilledButton.styleFrom(foregroundColor: scheme.error),
+                onPressed: _askErase,
+                icon: const Icon(Icons.delete_forever_outlined),
+                label: Text(tr(context, 'eraseButton')),
+              ),
+            ),
           ),
-        ],
-      ),
+        ]),
+      ],
     );
   }
 }

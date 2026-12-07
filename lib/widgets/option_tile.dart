@@ -16,10 +16,117 @@ class SettingsHeading extends StatelessWidget {
     if (text == null) return const SizedBox(height: 12);
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(8, 20, 8, 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 24, 16, 8),
       child: Semantics(
         header: true,
-        child: Text(text, style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
+        child: Text(text,
+            style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.w700)),
+      ),
+    );
+  }
+}
+
+/// Rows of one kind in a single rounded card with thin lines between them. Inside it every row (a [ListTile] as well as
+/// the rows of this file) starts its text at the same place, and its icon is in the colour of the app. [dividerIndent] is
+/// where the lines begin: under the text, not under the icon (a row with a larger icon, as in the menu, passes 72).
+class SettingsCard extends StatelessWidget {
+  const SettingsCard({super.key, required this.children, this.dividerIndent = 56});
+
+  final List<Widget> children;
+  final double dividerIndent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Theme(
+      data: theme.copyWith(
+        listTileTheme: theme.listTileTheme.copyWith(
+          minLeadingWidth: 24,
+          horizontalTitleGap: 16,
+          iconColor: scheme.primary,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        ),
+      ),
+      child: Material(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: [
+          for (final (i, c) in children.indexed) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: dividerIndent,
+                color: scheme.outlineVariant.withValues(alpha: 0.6),
+              ),
+            c,
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// The icon of a row of the Settings menu: a rounded square in a colour of the theme. [index] picks the colour, so that
+/// neighbouring rows differ and a row keeps its colour.
+class SettingsBadge extends StatelessWidget {
+  const SettingsBadge(this.icon, {super.key, this.index = 0});
+
+  final IconData icon;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = Theme.of(context).colorScheme;
+    final (back, front) = switch (index % 6) {
+      0 => (s.primary, s.onPrimary),
+      1 => (s.tertiary, s.onTertiary),
+      2 => (s.secondary, s.onSecondary),
+      3 => (s.primaryContainer, s.onPrimaryContainer),
+      4 => (s.tertiaryContainer, s.onTertiaryContainer),
+      _ => (s.secondaryContainer, s.onSecondaryContainer),
+    };
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(color: back, borderRadius: BorderRadius.circular(12)),
+      child: Icon(icon, size: 22, color: front),
+    );
+  }
+}
+
+/// A page of Settings: a title that is large at the top and shrinks into the bar as the page is scrolled, and the content
+/// kept to a comfortable width on a wide window.
+class SettingsScaffold extends StatelessWidget {
+  const SettingsScaffold({super.key, required this.title, required this.children, this.large = false});
+
+  final String title;
+  final List<Widget> children;
+
+  /// The tall title of the first page; the pages inside have a shorter one.
+  final bool large;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: CustomScrollView(
+        slivers: [
+          if (large) SliverAppBar.large(title: Text(title)) else SliverAppBar.medium(title: Text(title)),
+          SliverToBoxAdapter(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -104,7 +211,7 @@ class SwitchOption extends StatelessWidget {
             if (secondary != null)
               Padding(
                 padding: const EdgeInsetsDirectional.only(end: 16),
-                child: IconTheme.merge(data: IconThemeData(color: faded(scheme.onSurfaceVariant)), child: secondary!),
+                child: IconTheme.merge(data: IconThemeData(color: faded(scheme.primary)), child: secondary!),
               ),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -172,7 +279,7 @@ class ValueOption extends StatelessWidget {
           child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             Padding(
               padding: const EdgeInsetsDirectional.only(end: 16),
-              child: IconTheme.merge(data: IconThemeData(color: faded(scheme.onSurfaceVariant)), child: icon),
+              child: IconTheme.merge(data: IconThemeData(color: faded(scheme.primary)), child: icon),
             ),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
