@@ -15,20 +15,21 @@ import 'mozilla_crypto.dart' show sha256Of;
 /// The page that starts an authorization.
 const mozillaAuthorizeUrl = 'https://accounts.firefox.com/authorization';
 
-/// The redirect address a browser sign-in ends in: a page of the account server itself, one of the addresses registered for the
-/// client of Firefox (the way the browser's own sign-in on a phone ends). The engine of the app stops at it and reads the code.
+/// A redirect address of the kind other clients of the account server use: a page of the account server itself. It is NOT registered
+/// for this client (the server answers Incorrect redirect_uri, seen on a phone), so it is only the second way, kept for when the first
+/// is refused; the engine of the app stops at it and reads the code.
 const mozillaSuccessRedirect = 'https://accounts.firefox.com/oauth/success/$mozillaClientId';
 
-/// The other registered address: the account server's page hands the code over by a message of the web channel, which the engine of
-/// the app listens for, instead of redirecting.
+/// The address that the client of Firefox is registered with (the first of its list in the server's own configuration): the page hands
+/// the code over by a message of the web channel, as it does to the browser, which the engine of the app listens for.
 const mozillaWebChannelRedirect = 'urn:ietf:wg:oauth:2.0:oob:oauth-redirect-webchannel';
 
 /// How the page returns the code.
 enum MozillaBrowserMode {
-  /// A redirect to [mozillaSuccessRedirect].
+  /// A redirect to [mozillaSuccessRedirect] (not registered for this client as far as seen: the second way).
   redirect,
 
-  /// A message of the web channel (redirect address [mozillaWebChannelRedirect]).
+  /// A message of the web channel (redirect address [mozillaWebChannelRedirect]): the first way.
   webChannel,
 }
 
@@ -52,7 +53,7 @@ class MozillaBrowserFlow {
   MozillaBrowserFlow._(this.mode, this.verifier, this.state);
 
   /// A new flow with fresh random values (from the system's secure source unless [random] is given).
-  factory MozillaBrowserFlow.start({MozillaBrowserMode mode = MozillaBrowserMode.redirect, Random? random}) {
+  factory MozillaBrowserFlow.start({MozillaBrowserMode mode = MozillaBrowserMode.webChannel, Random? random}) {
     final r = random ?? Random.secure();
     Uint8List bytes(int n) => Uint8List.fromList([for (var i = 0; i < n; i++) r.nextInt(256)]);
     return MozillaBrowserFlow._(mode, _b64url(bytes(32)), _b64url(bytes(16)));
@@ -83,6 +84,8 @@ class MozillaBrowserFlow {
         'code_challenge': challenge,
         'code_challenge_method': 'S256',
         'redirect_uri': redirectUri,
+        // The page treats a flow with no service as the sign-in of Sync (and asks for keys); this one is the VPN's.
+        'service': 'vpn',
         if (mode == MozillaBrowserMode.webChannel) 'context': 'oauth_webchannel_v1',
         'action': 'email',
       });

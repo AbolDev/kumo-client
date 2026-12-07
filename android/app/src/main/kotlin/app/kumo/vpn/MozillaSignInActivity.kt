@@ -91,7 +91,7 @@ class MozillaSignInActivity : Activity() {
               var m = d.message || {};
               if (m.command === 'fxaccounts:oauth_login') KumoSignIn.channel(JSON.stringify(m.data || {}));
               else if (m.command === 'fxaccounts:can_link_account') reply(d.id, m, {ok: true});
-              else if (m.command === 'fxaccounts:fxa_status') reply(d.id, m, {signedInUser: null, clientId: null, capabilities: {engines: []}});
+              else if (m.command === 'fxaccounts:fxa_status') reply(d.id, m, {signedInUser: null, clientId: '5882386c6d801776', capabilities: {engines: []}});
             } catch (x) {}
           });
         })();

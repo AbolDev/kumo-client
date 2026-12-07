@@ -162,6 +162,12 @@ void main() {
     group('the sign-in in the browser', () {
       final goodCode = 'ab12' * 16;
 
+      /// What the page ends with: the message of the web channel when it has no redirect address, the redirect otherwise.
+      String back(String redirect, String st) =>
+          redirect.isEmpty ? jsonEncode({'code': goodCode, 'state': st}) : '$redirect?code=$goodCode&state=$st';
+      String backError(String redirect, String st) =>
+          redirect.isEmpty ? jsonEncode({'error': 'access_denied', 'state': st}) : '$redirect?error=access_denied&state=$st';
+
       /// A browser that opens the page, and answers with what [answer] makes of the page's address and the state.
       MozillaBrowserRun page(Map<String, dynamic>? Function(Uri url, String redirect, String state) answer, {List<Map<String, dynamic>>? seen}) {
         return ({
@@ -184,7 +190,7 @@ void main() {
 
       test('gives the code with the verifier of the same flow, and the account is added', () async {
         final seen = <Map<String, dynamic>>[];
-        final b = with_(page((url, redirect, st) => {'status': 'ok', 'url': '$redirect?code=$goodCode&state=$st', 'exchangeStatus': -1}, seen: seen));
+        final b = with_(page((url, redirect, st) => {'status': 'ok', 'url': back(redirect, st), 'exchangeStatus': -1}, seen: seen));
         addTearDown(b.dispose);
         expect(b.canSignInInBrowser, isTrue);
         expect(await b.signInWithBrowser(title: 'Firefox', close: 'Close'), isTrue);
@@ -198,7 +204,10 @@ void main() {
         expect(page0.queryParameters['code_challenge_method'], 'S256');
         expect(page0.queryParameters['access_type'], 'offline');
         expect(page0.queryParameters['client_id'], mozillaClientId);
-        expect(seen.single['mode'], 'redirect');
+        expect(seen.single['mode'], 'webChannel');
+        expect(seen.single['redirect'], '');
+        expect(page0.queryParameters['service'], 'vpn');
+        expect(page0.queryParameters['context'], 'oauth_webchannel_v1');
         expect(seen.single['proxyPort'], 0);
         final call = moz.codes.single;
         expect(call['code'], goodCode);
@@ -209,7 +218,7 @@ void main() {
       test('takes the tokens that the page itself got, and makes no call of its own', () async {
         final b = with_(page((url, redirect, st) => {
               'status': 'ok',
-              'url': '$redirect?code=$goodCode&state=$st',
+              'url': back(redirect, st),
               'exchangeStatus': 200,
               'exchangeBody': jsonEncode({'access_token': 'acc-page', 'refresh_token': 'page-refresh-0123456789', 'expires_in': 3600}),
             }));
@@ -222,7 +231,7 @@ void main() {
       test('an answer of the server to the page\'s own call ends it, since the code is spent', () async {
         final b = with_(page((url, redirect, st) => {
               'status': 'ok',
-              'url': '$redirect?code=$goodCode&state=$st',
+              'url': back(redirect, st),
               'exchangeStatus': 400,
               'exchangeBody': '{"code":400,"errno":117,"message":"Invalid code"}',
             }));
@@ -234,7 +243,7 @@ void main() {
       });
 
       test('a page call that did not finish is made again by the app', () async {
-        final b = with_(page((url, redirect, st) => {'status': 'ok', 'url': '$redirect?code=$goodCode&state=$st', 'exchangeStatus': 0, 'exchangeBody': ''}));
+        final b = with_(page((url, redirect, st) => {'status': 'ok', 'url': back(redirect, st), 'exchangeStatus': 0, 'exchangeBody': ''}));
         addTearDown(b.dispose);
         expect(await b.signInWithBrowser(title: 't', close: 'c'), isTrue);
         expect(moz.codes.length, 1);
@@ -250,12 +259,12 @@ void main() {
       });
 
       test('an answer that is not this flow\'s, an error of the page and a device without the screen are said apart', () async {
-        final wrong = with_(page((url, redirect, st) => {'status': 'ok', 'url': '$redirect?code=$goodCode&state=another'}));
+        final wrong = with_(page((url, redirect, st) => {'status': 'ok', 'url': back(redirect, 'another')}));
         addTearDown(wrong.dispose);
         expect(await wrong.signInWithBrowser(title: 't', close: 'c'), isFalse);
         expect(wrong.errorKey, 'mozBrowserFailed');
 
-        final refused = with_(page((url, redirect, st) => {'status': 'ok', 'url': '$redirect?error=access_denied&state=$st'}));
+        final refused = with_(page((url, redirect, st) => {'status': 'ok', 'url': backError(redirect, st)}));
         addTearDown(refused.dispose);
         expect(await refused.signInWithBrowser(title: 't', close: 'c'), isFalse);
         expect(refused.errorKey, 'mozBrowserRefused');
@@ -272,22 +281,21 @@ void main() {
         expect(moz.codes, isEmpty);
       });
 
-      test('the other way hands the code over by the web channel', () async {
+      test('the other way is the redirect to the success page', () async {
         final seen = <Map<String, dynamic>>[];
-        final b = with_(page((url, redirect, st) => {'status': 'ok', 'url': jsonEncode({'code': goodCode, 'state': st}), 'exchangeStatus': -1}, seen: seen));
+        final b = with_(page((url, redirect, st) => {'status': 'ok', 'url': back(redirect, st), 'exchangeStatus': -1}, seen: seen));
         addTearDown(b.dispose);
         expect(await b.signInWithBrowser(title: 't', close: 'c', other: true), isTrue);
-        expect(seen.single['mode'], 'webChannel');
-        expect(seen.single['redirect'], '');
+        expect(seen.single['mode'], 'redirect');
+        expect(seen.single['redirect'], mozillaSuccessRedirect);
         final page0 = Uri.parse(seen.single['url'] as String);
-        expect(page0.queryParameters['redirect_uri'], mozillaWebChannelRedirect);
-        expect(page0.queryParameters['context'], 'oauth_webchannel_v1');
-        expect(moz.codes.single['redirect_uri'], mozillaWebChannelRedirect);
+        expect(page0.queryParameters['redirect_uri'], mozillaSuccessRedirect);
+        expect(page0.queryParameters.containsKey('context'), isFalse);
+        expect(moz.codes.single['redirect_uri'], mozillaSuccessRedirect);
       });
-
       test('a program\'s call that the edge refuses names both ways out', () async {
         moz.blockCode = true;
-        final b = with_(page((url, redirect, st) => {'status': 'ok', 'url': '$redirect?code=$goodCode&state=$st', 'exchangeStatus': -1}));
+        final b = with_(page((url, redirect, st) => {'status': 'ok', 'url': back(redirect, st), 'exchangeStatus': -1}));
         addTearDown(b.dispose);
         expect(await b.signInWithBrowser(title: 't', close: 'c'), isFalse);
         expect(b.errorKey, 'mozBlocked');

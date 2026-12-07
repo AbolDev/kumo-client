@@ -36,7 +36,7 @@ void main() {
   });
 
   group('the address of the page', () {
-    test('asks for the VPN scope with PKCE, offline access and the redirect of the page', () {
+    test('asks for the VPN scope with PKCE, offline access and the address the client is registered with', () {
       final f = MozillaBrowserFlow.start();
       final u = f.authorizeUri;
       expect(u.scheme, 'https');
@@ -50,8 +50,9 @@ void main() {
       expect(q['code_challenge'], f.challenge);
       expect(q['code_challenge_method'], 'S256');
       expect(q['state'], f.state);
-      expect(q['redirect_uri'], mozillaSuccessRedirect);
-      expect(q.containsKey('context'), isFalse);
+      expect(q['redirect_uri'], mozillaWebChannelRedirect);
+      expect(q['context'], 'oauth_webchannel_v1');
+      expect(q['service'], 'vpn');
       // The secret never goes out; only its hash does.
       expect(u.toString().contains(f.verifier), isFalse);
     });
@@ -63,22 +64,23 @@ void main() {
       expect(mozillaSuccessRedirect, 'https://accounts.firefox.com/oauth/success/$mozillaClientId');
     });
 
-    test('the other way names the web channel and its context', () {
-      final f = MozillaBrowserFlow.start(mode: MozillaBrowserMode.webChannel);
-      expect(f.redirectUri, mozillaWebChannelRedirect);
-      expect(f.authorizeUri.queryParameters['context'], 'oauth_webchannel_v1');
-      expect(f.authorizeUri.queryParameters['redirect_uri'], mozillaWebChannelRedirect);
+    test('the second way names the success page and has no web channel context', () {
+      final f = MozillaBrowserFlow.start(mode: MozillaBrowserMode.redirect);
+      expect(f.redirectUri, mozillaSuccessRedirect);
+      expect(f.authorizeUri.queryParameters.containsKey('context'), isFalse);
+      expect(f.authorizeUri.queryParameters['redirect_uri'], mozillaSuccessRedirect);
+      expect(f.authorizeUri.queryParameters['service'], 'vpn');
     });
   });
 
   group('what the page ended with', () {
     test('a redirect to the success page gives its code', () {
-      final f = MozillaBrowserFlow.start();
+      final f = MozillaBrowserFlow.start(mode: MozillaBrowserMode.redirect);
       expect(f.codeOf('$mozillaSuccessRedirect?code=$good&state=${f.state}'), good);
     });
 
     test('another state, no code, a code of another shape, an error, or another address are refused', () {
-      final f = MozillaBrowserFlow.start();
+      final f = MozillaBrowserFlow.start(mode: MozillaBrowserMode.redirect);
       MozillaBrowserFailure why(String text) {
         try {
           f.codeOf(text);

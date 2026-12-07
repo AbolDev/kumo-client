@@ -592,7 +592,7 @@ class MozillaController extends ChangeNotifier {
   /// Signs in on Mozilla's own page in a browser engine of the app: the page shows the check of the client, the CAPTCHA and the
   /// e-mailed code to the user itself, and ends in an authorization code (PKCE, see mozilla_browser.dart), which is given for the
   /// tokens. The password never reaches the app. Returns whether an account was added; a user who closes the page is no error.
-  /// [other] picks the other way the page hands the code over (the web channel), for when the first one is refused.
+  /// [other] picks the second way the page hands the code over (a redirect instead of the web channel's message), for when the first one is refused.
   Future<bool> signInWithBrowser({required String title, required String close, bool other = false}) async {
     if (busy) return false;
     busy = true;
@@ -601,7 +601,7 @@ class MozillaController extends ChangeNotifier {
     final c = _client();
     MozillaTunnelProxy? tunnel;
     try {
-      final flow = MozillaBrowserFlow.start(mode: other ? MozillaBrowserMode.webChannel : MozillaBrowserMode.redirect);
+      final flow = MozillaBrowserFlow.start(mode: other ? MozillaBrowserMode.redirect : MozillaBrowserMode.webChannel);
       // The page reaches Mozilla the way the calls do: through the app's own proxy while it is the connection, by itself when a
       // tunnel of the whole device carries it, and otherwise through a local proxy that cuts the hello (not where the calls are faked).
       var port = 0;
