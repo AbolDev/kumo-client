@@ -34,21 +34,22 @@ Future<Map<String, Cookie>> solveFastlyChallenge(
 }) async {
   // The host that refused the call is tried first, then the site's: the API host usually serves no challenge page at all, and
   // the cookie it needs is issued for the whole firefox.com.
-  Object? last;
   for (final base in const ['https://api.accounts.firefox.com', 'https://accounts.firefox.com']) {
     try {
       return await _solveOnHost(send, base, captchaSolver: captchaSolver);
     } on _NoChallengePage {
-      last ??= const MozillaBlockedException();
+      continue;
     } on MozillaNetworkException {
       rethrow;
     } on MozillaCaptchaRequired {
       rethrow;
-    } on MozillaException catch (e) {
-      last = e;
+    } on MozillaException {
+      // A step the edge refused (the script or the post-back of a challenge: that is what it does to a request that reaches it
+      // from a relay's address, as the cookie is tied to the address it was issued to) is a block, not a bad request of the app.
+      continue;
     }
   }
-  throw last!;
+  throw const MozillaBlockedException();
 }
 
 class _NoChallengePage implements Exception {
