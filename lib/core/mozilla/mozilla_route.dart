@@ -90,8 +90,10 @@ class MozillaRouter {
     }
   }
 
-  Future<MozillaWay> _find(String host) =>
-      _finding.putIfAbsent(host, () => _search(host).whenComplete(() => _finding.remove(host)));
+  // The callback of whenComplete must not return what remove() gives (this very future): it would wait for it, and so for itself.
+  Future<MozillaWay> _find(String host) => _finding.putIfAbsent(host, () => _search(host).whenComplete(() {
+        _finding.remove(host);
+      }));
 
   Future<MozillaWay> _search(String host) async {
     final ips = await _resolveFn(host);

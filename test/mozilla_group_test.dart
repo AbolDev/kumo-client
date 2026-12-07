@@ -79,7 +79,7 @@ void main() {
 
     test('is an HTTPS proxy with the pass as its proof and the hello of Firefox', () {
       final c = parseLink('mozilla://edge.example.net:8443?pass=$pass&cc=DE#Firefox%20VPN%20%C2%B7%20Germany')!;
-      expect(c.name, 'Firefox VPN Â· Germany');
+      expect(c.name, 'Firefox VPN · Germany');
       expect(c.host, 'edge.example.net');
       expect(c.port, 8443);
       final config = jsonDecode(buildSingBoxConfig([c])) as Map<String, dynamic>;
@@ -143,7 +143,7 @@ void main() {
       expect(c.enabled, isTrue);
       expect(c.errorKey, isNull);
       final names = state.mozillaGroup.configs.map((s) => s.name).toList();
-      expect(names, ['Firefox VPN', 'Firefox VPN Â· Germany', 'Firefox VPN Â· Japan']);
+      expect(names, ['Firefox VPN', 'Firefox VPN · Germany', 'Firefox VPN · Japan']);
       expect(state.mozillaGroup.configs.every((s) => s.link.startsWith('mozilla://')), isTrue);
       expect(identical(state.selected, state.mozillaGroup.configs.first), isTrue);
       expect(c.pass!.quota!.remaining, 40000000000);
@@ -315,7 +315,7 @@ void main() {
       await c.useToken('refresh-token-0123456789');
       await c.setCountry('JP');
       expect(c.country, 'JP');
-      expect(state.selected!.name, 'Firefox VPN Â· Japan');
+      expect(state.selected!.name, 'Firefox VPN · Japan');
       expect(state.selected!.port, 8443);
       expect(state.mozillaGroup.configs.length, 3);
     });
@@ -483,7 +483,7 @@ void main() {
       expect(other.hasAccount, isTrue);
       expect(other.country, 'DE');
       expect(again.mozillaGroup.configs.length, 3);
-      expect(other.config!.name, 'Firefox VPN Â· Germany');
+      expect(other.config!.name, 'Firefox VPN · Germany');
       expect(moz.asked, isEmpty);
       // The refresh token is kept; the password never is.
       final saved = File('${dir.path}${Platform.pathSeparator}mozilla_account.json').readAsStringSync();
