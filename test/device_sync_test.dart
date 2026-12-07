@@ -405,20 +405,25 @@ void main() {
     });
 
     testWidgets('showing a code lists a QR code and the time left, and cancelling ends the listening', (tester) async {
+      // The page is taller than the default test screen, with a code on it.
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(app(SyncPage(state: AppState(), camera: false, bind: '127.0.0.1', allowLoopback: true)));
       await tester.tap(find.byKey(const ValueKey('sync-receive')));
       await _letIoRun(tester);
       expect(find.byKey(const ValueKey('sync-qr')), findsOneWidget);
       expect(find.byKey(const ValueKey('sync-left')), findsOneWidget);
       expect(find.textContaining('Valid for'), findsOneWidget);
-      // The page scrolls: the button is below the code on a screen this small.
-      await tester.scrollUntilVisible(find.byKey(const ValueKey('sync-cancel')), 100);
       await tester.tap(find.byKey(const ValueKey('sync-cancel')));
       await _letIoRun(tester);
       expect(find.byKey(const ValueKey('sync-code-card')), findsNothing);
     });
 
     testWidgets('a code scanned from a sender: first a question, then what came, then it is added', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await HttpOverrides.runWithHttpOverrides(() async {
         // Real files and sockets only get their turn inside runAsync: awaited outside it, this never ends.
         await tester.runAsync(() => DesktopVpn.instance.writeFile('servers.json', jsonEncode(_servers(manual: [_a]))));
@@ -433,7 +438,6 @@ void main() {
         late SyncCode code;
         await tester.runAsync(() async => code = (await server.start())!);
         await tester.pumpWidget(app(SyncPage(state: state, camera: true, allowLoopback: true, scan: () async => code.text)));
-        await tester.scrollUntilVisible(find.byKey(const ValueKey('sync-scan')), 100);
         await tester.tap(find.byKey(const ValueKey('sync-scan')));
         await _letIoRun(tester);
         // Nothing is fetched before the question is answered.
