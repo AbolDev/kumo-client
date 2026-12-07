@@ -215,8 +215,8 @@ Map<String, String> _headers({
         if (ch == '\\') { i++; continue; }
         if (ch == '"') inString = false;
       } else {
-        if (ch == '"') inString = true;
-        else if (ch == '[' || ch == '{') depth++;
+        if (ch == '"') { inString = true; }
+        else if (ch == '[' || ch == '{') { depth++; }
         else if (ch == ']' || ch == '}') {
           depth--;
           if (depth == 0) return (jsonDecode(src.substring(0, i + 1)), src.substring(i + 1));

@@ -302,7 +302,7 @@ class MozillaClient {
       final r = await req();
       if (r.status != 406) return r;
       if (attempt >= 4 || _onChallenge == null) throw const MozillaBlockedException();
-      _challengeCookies = await _onChallenge!();
+      _challengeCookies = await _onChallenge();
     }
   }
 
