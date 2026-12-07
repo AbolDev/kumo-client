@@ -104,6 +104,9 @@ class MozillaController extends ChangeNotifier {
   /// for a network that blocks them. Empty: the calls go straight to Mozilla.
   String relay = '';
 
+  // True when a direct attempt failed with a network error and the built-in relay is now being used as a fallback.
+  bool _useBuiltInRelay = false;
+
   /// Whether the servers are in the list. Off by default.
   bool enabled = false;
 
@@ -169,7 +172,10 @@ class MozillaController extends ChangeNotifier {
   MozillaClient _client() {
     final proxy = _proxy;
     final base = _sendOverride ?? (proxy != null ? mozillaHttpSend(proxy: proxy) : _router.send);
-    final through = mozillaRelayAddress(relay);
+    final effectiveRelay = relay.isNotEmpty ? relay
+        : (_useBuiltInRelay && mozillaBuiltInRelay.isNotEmpty) ? mozillaBuiltInRelay
+        : null;
+    final through = effectiveRelay != null ? mozillaRelayAddress(effectiveRelay) : null;
     final send = through == null ? base : mozillaRelayed(base, through);
     // Challenge solving uses the same transport so the solved cookie is accepted on the same exit IP.
     final onChallenge = _sendOverride == null ? () => solveFastlyChallenge(send) : null;
@@ -466,6 +472,7 @@ class MozillaController extends ChangeNotifier {
     final clean = text.isEmpty ? '' : mozillaRelayAddress(text);
     if (clean == null) return false;
     relay = clean;
+    if (relay.isNotEmpty) _useBuiltInRelay = false;
     await _save();
     notifyListeners();
     return true;
@@ -480,6 +487,27 @@ class MozillaController extends ChangeNotifier {
     busy = true;
     _clearError();
     notifyListeners();
+    try {
+      try {
+        return await _signInOnce(address, password, unblockCode: unblockCode);
+      } on MozillaNetworkException catch (e) {
+        if (_useBuiltInRelay || relay.isNotEmpty || mozillaBuiltInRelay.isEmpty) {
+          _explain(e);
+          return null;
+        }
+        _useBuiltInRelay = true;
+        return await _signInOnce(address, password, unblockCode: unblockCode);
+      }
+    } catch (e) {
+      _explain(e);
+      return null;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<MozillaStep?> _signInOnce(String address, String password, {String unblockCode = ''}) async {
     final c = _client();
     try {
       MozillaSession session;
@@ -500,13 +528,8 @@ class MozillaController extends ChangeNotifier {
       }
       await _finishSignIn(c, session);
       return MozillaStep.signedIn;
-    } catch (e) {
-      _explain(e);
-      return null;
     } finally {
       _noteClient(c);
-      busy = false;
-      notifyListeners();
     }
   }
 
@@ -575,18 +598,34 @@ class MozillaController extends ChangeNotifier {
     busy = true;
     _clearError();
     notifyListeners();
+    try {
+      try {
+        return await _useTokenOnce(t);
+      } on MozillaNetworkException catch (e) {
+        if (_useBuiltInRelay || relay.isNotEmpty || mozillaBuiltInRelay.isEmpty) {
+          _explain(e);
+          return false;
+        }
+        _useBuiltInRelay = true;
+        return await _useTokenOnce(t);
+      }
+    } catch (e) {
+      _explain(e);
+      return false;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> _useTokenOnce(String t) async {
     final c = _client();
     try {
       final tokens = await c.refresh(t);
       await _start(c, tokens, '');
       return true;
-    } catch (e) {
-      _explain(e);
-      return false;
     } finally {
       _noteClient(c);
-      busy = false;
-      notifyListeners();
     }
   }
 

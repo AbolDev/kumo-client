@@ -17,6 +17,10 @@ const mozillaScope = 'profile https://identity.mozilla.com/apps/vpn';
 /// The name the program gives itself to the servers.
 const mozillaUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
 
+/// The URL of Kumo's own relay (see tools/mozilla-relay), used as a silent fallback when the
+/// network blocks Mozilla's servers directly. Set this to the Worker address after deploying.
+const mozillaBuiltInRelay = '';
+
 class MozillaResponse {
   const MozillaResponse(this.status, this.body, [this.headers = const {}, this.cookies = const []]);
   final int status;
