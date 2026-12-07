@@ -19,7 +19,7 @@ const mozillaUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Ge
 
 /// The URL of Kumo's own relay (see tools/mozilla-relay), used as a silent fallback when the
 /// network blocks Mozilla's servers directly. Set this to the Worker address after deploying.
-const mozillaBuiltInRelay = '';
+const mozillaBuiltInRelay = 'https://kumo-mozilla-relay.kumoapp.workers.dev';
 
 class MozillaResponse {
   const MozillaResponse(this.status, this.body, [this.headers = const {}, this.cookies = const []]);
