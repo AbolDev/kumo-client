@@ -335,6 +335,8 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             startCore(server, content)
             proxyMode = true
             VpnBridge.setStandby(true)
+            // The speed and the totals of the proxy that is kept up go to the app too (shown on its home screen).
+            startStatsClient()
         } catch (e: Throwable) {
             Log.e(TAG, "proxy start failed", e)
             teardown()
@@ -572,6 +574,9 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 // is using now, else the only server, else "Automatic"
                 currentName ?: (if (serverNames.size == 1) serverNames[0] else "Automatic"),
             )
+            // The proxy that is kept up with no tunnel: the app shows its numbers, but the limits (of a
+            // connection) and the notification of a connection are not for it.
+            if (proxyMode) return
             checkLimits(message.uplinkTotal + message.downlinkTotal)
             if (!showSpeed && !showVolume) return
             val parts = ArrayList<String>()

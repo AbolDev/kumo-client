@@ -588,6 +588,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         _switch(Icons.contrast, 'blackTheme', state.blackTheme, tr(context, 'blackTheme'), tr(context, 'blackThemeDesc')),
+        _switch(Icons.show_chart, 'showSpeedGraph', state.showSpeedGraph, tr(context, 'speedGraph'),
+            tr(context, 'speedGraphDesc')),
         if (AppIcon.supported)
           ValueOption(
             icon: _iconImage(state.appIcon, 28),

@@ -344,6 +344,7 @@ const syncSettingsKeys = [
   'language',
   'themeColor',
   'blackTheme',
+  'showSpeedGraph',
   'showSpeed',
   'showVolume',
   'showName',
