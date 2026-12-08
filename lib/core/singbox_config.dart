@@ -724,7 +724,8 @@ String buildSingBoxConfig(
     // blocked names fail at once
     ...block.rules({'action': 'reject'}, domainsOnly: true),
     // A server that cannot carry IPv6: no names have an IPv6 address, so that apps do not try one (an empty answer).
-    if (noIpv6) {'query_type': ['AAAA'], 'action': 'predefined', 'rcode': 'NOERROR'},
+    // (The proxy of Mozilla is asked for names, not addresses, and an app that is given an IPv6 one tries it first.)
+    if (noIpv6 || tcpOnly) {'query_type': ['AAAA'], 'action': 'predefined', 'rcode': 'NOERROR'},
     // The name of an ad server does not exist: the app gives up at once instead of trying again.
     if (builtIn.isNotEmpty) ...[
       adRule({'domain_suffix': builtIn}, {'action': 'predefined', 'rcode': 'NXDOMAIN'}),

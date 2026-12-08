@@ -514,6 +514,9 @@ void main() {
       expect(servers.any((s) => s['type'] == 'fakeip'), isTrue);
       final rules = ((cfg['route'] as Map)['rules'] as List).cast<Map>();
       expect(rules.any((r) => r['network'] == 'udp' && r['action'] == 'reject'), isTrue);
+      final dnsRules = (((cfg['dns'] as Map)['rules']) as List).cast<Map>();
+      expect(dnsRules.any((r) => r['query_type'] is List && (r['query_type'] as List).contains('AAAA') && r['action'] == 'predefined'),
+          isTrue);
     });
 
     test('a server that carries UDP keeps its own way', () {
