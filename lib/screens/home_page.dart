@@ -22,7 +22,6 @@ import '../core/tv.dart';
 import '../core/sources.dart' show SubInfo, cleanUserAgent, headerLines, parseHeaderLines;
 import '../core/config_decryptor.dart';
 import '../core/error_hint.dart';
-import '../core/mozilla/mozilla_client.dart' show mozillaFlag, mozillaRecommendedCode;
 import '../core/proxy_config.dart';
 import '../core/sub_formats.dart';
 import '../core/vpn_channel.dart';
@@ -1980,20 +1979,12 @@ class _GroupHeader extends StatelessWidget {
             ? _freeSubtitle(context, t, scheme)
             : null);
     final testing = state.tests[group.id]?.running ?? false;
-    // The Firefox VPN has the place picked here, in one dropdown under its name (its page has no place to pick).
-    final Widget? shown = group.kind == GroupKind.mozilla
-        ? Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [if (info != null) info, _MozillaPlace(state: state)],
-          )
-        : info;
     final Widget? under = !testing
-        ? shown
+        ? info
         : Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
-            children: [if (shown != null) shown, _TestProgress(state: state, group: group)],
+            children: [if (info != null) info, _TestProgress(state: state, group: group)],
           );
     return Semantics(
       expanded: open,
@@ -2556,54 +2547,5 @@ Future<void> _editSubscription(
     final n = values[0].trim();
     await state.editSubscription(group, n.isEmpty ? group.name : n, values[1].trim(),
         userAgent: cleanUserAgent(values[2]), headers: parsedHeaders);
-  }
-}
-
-/// The place of the Firefox VPN server in use, picked from one dropdown under the name of the group (the servers of the group
-/// are its places). The page of the Firefox VPN has no place to pick.
-class _MozillaPlace extends StatelessWidget {
-  const _MozillaPlace({required this.state});
-
-  final AppState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final moz = state.mozilla;
-    return ListenableBuilder(
-      listenable: moz,
-      builder: (context, _) {
-        final places = moz.locations;
-        if (places.isEmpty) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsetsDirectional.only(top: 8, end: 12, bottom: 4),
-          child: DropdownButtonFormField<String>(
-            isExpanded: true,
-            isDense: true,
-            value: places.any((p) => p.code == moz.country) ? moz.country : null,
-            borderRadius: BorderRadius.circular(16),
-            menuMaxHeight: 420,
-            decoration: InputDecoration(
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-            items: [
-              for (final p in places)
-                DropdownMenuItem(
-                  value: p.code,
-                  child: FlagName(p.code == mozillaRecommendedCode
-                      ? tr(context, 'mozRecommended')
-                      : '${mozillaFlag(p.code)} ${p.name}'.trim()),
-                ),
-            ],
-            onChanged: moz.busy
-                ? null
-                : (v) {
-                    if (v != null) unawaited(moz.setCountry(v));
-                  },
-          ),
-        );
-      },
-    );
   }
 }
