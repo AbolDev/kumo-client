@@ -413,6 +413,7 @@ class MozillaController extends ChangeNotifier {
       // nothing saved yet, or damaged: signed out
     }
     loaded = true;
+    await _writePassFile();
     notifyListeners();
   }
 
@@ -509,8 +510,41 @@ class MozillaController extends ChangeNotifier {
     if (list.isEmpty) throw StateError('no server can be made yet');
     final inUse = list.where((c) => _codes[c] == country).firstOrNull ?? list.first;
     _active = inUse;
+    await _writePassFile();
     _state.setMozillaServers(list, active: inUse, choose: choose);
     await _save();
+  }
+
+  static const _passFileName = 'mozilla_pass.txt';
+
+  /// Writes the pass in use to a file that kumo-dns (which carries the connection where it runs) reads again when it changes, so
+  /// that a renewed pass reaches a connection that is up without making it again.
+  Future<void> _writePassFile() async {
+    final p = pass;
+    if (p == null || !mozillaHelper) return;
+    try {
+      if (mozillaPassFile.isEmpty) {
+        final dir = await VpnChannel.dataDir();
+        mozillaPassFile = '$dir${Platform.pathSeparator}$_passFileName';
+      }
+      await VpnChannel.writeFile(_passFileName, p.token);
+    } catch (_) {
+      // Without the file the helper keeps the pass it started with, and the connection is made again when it is renewed (below).
+      mozillaPassFile = '';
+    }
+  }
+
+  /// Whether the connection that is up is carried by the helper, which takes a renewed pass from the file: such a connection
+  /// is not made again when the pass is renewed.
+  bool get _helperCarries {
+    final s = _state.selected;
+    return mozillaPassFile.isNotEmpty && s != null && s.isMozilla && s.canXray && s.useXray(_state.net.core);
+  }
+
+  /// After the pass of the place in use was renewed: the connection is made again unless the helper took the new pass from the file.
+  Future<void> _afterRenew() async {
+    if (_helperCarries) return;
+    await _state.reconnectIfConnected();
   }
 
   /// The server of the place in use, when it is in the list.
@@ -943,7 +977,7 @@ class MozillaController extends ChangeNotifier {
         final inUse = isChosen;
         await _apply();
         _schedule();
-        if (inUse) await _state.reconnectIfConnected();
+        if (inUse) await _afterRenew();
       } else {
         await _save();
       }
@@ -984,7 +1018,7 @@ class MozillaController extends ChangeNotifier {
           final inUse = isChosen;
           await _apply();
           _schedule();
-          if (inUse) await _state.reconnectIfConnected();
+          if (inUse) await _afterRenew();
         } catch (e) {
           _explain(e);
         } finally {
@@ -1035,7 +1069,7 @@ class MozillaController extends ChangeNotifier {
       _failures = 0;
       final inUse = isChosen;
       await _apply();
-      if (inUse) await _state.reconnectIfConnected();
+      if (inUse) await _afterRenew();
     } catch (e) {
       _failures++;
       _explain(e);

@@ -142,7 +142,33 @@ ProxyConfig? _mozillaServer(String link) {
       if (u.queryParameters['frag'] != '0') ...{'fragment': true, 'record_fragment': true},
     },
   };
-  return _make(link, 'mozilla', _name(u, 'Mozilla ${u.host}'), u.host, port, outbound: out);
+  // Where kumo-dns can run (Android, Windows) it carries the proxy: one connection of HTTP/2 shared by many streams, UDP for real
+  // (CONNECT-UDP), and the pass read again from a file when it is renewed (so that no connection is cut for it). The outbound above
+  // stays for the group, the delay tests and the computers without the helper. `engine=http` in the link keeps it to the outbound.
+  final helper = mozillaHelper && u.queryParameters['engine'] != 'http';
+  return _make(
+    link,
+    'mozilla',
+    _name(u, 'Mozilla ${u.host}'),
+    u.host,
+    port,
+    outbound: out,
+    xray: helper
+        ? {
+            dnsTunnelKey: {
+              'mode': 'mozilla',
+              'mozilla': {
+                'host': u.host,
+                'port': port,
+                'pass': pass,
+                'ua': mozillaUserAgent,
+                'frag': u.queryParameters['frag'] != '0',
+              },
+            },
+          }
+        : null,
+    xrayNote: 'mozilla',
+  );
 }
 
 ProxyConfig? _anytls(String link) {

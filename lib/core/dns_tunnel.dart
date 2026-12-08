@@ -8,6 +8,17 @@ part of 'proxy_config.dart';
 /// The key of the helper's configuration in the [ProxyConfig.xrayOutbound] of a server of these.
 const dnsTunnelKey = '_kumoDns';
 
+/// Whether the proxy of Mozilla is carried by kumo-dns (where that program runs). Settable for the tests.
+bool mozillaHelper = Platform.isAndroid || Platform.isWindows;
+
+/// The file the app writes the pass of Mozilla in (an absolute path), which kumo-dns reads again when it changes. Empty until the
+/// controller has set it.
+String mozillaPassFile = '';
+
+/// The UDP ports the proxy of Mozilla does not carry (CONNECT-UDP takes 80, 443, 3478, 8080, 8443 and 49152-65534; port 53 is
+/// answered by the helper itself), as ranges for the rule that refuses the rest at once.
+const mozillaUdpRefused = ['1:79', '81:442', '444:3477', '3479:8079', '8081:8442', '8444:49151', '65535:65535'];
+
 /// The schemes of the DNS tunnels.
 const dnsTunnelSchemes = {'dnstt', 'vaydns', 'noizdns', 'slipstream', 'soar'};
 
@@ -180,6 +191,11 @@ ProxyConfig _dnsConfig(String link, String protocol, String name, String host, M
 /// given, and the tunnel.
 String dnsTunnelHelperConfig(ProxyConfig server, int port, {String? user, String? pass}) {
   final spec = Map<String, dynamic>.from(server.xrayOutbound![dnsTunnelKey] as Map);
+  final moz = spec['mozilla'];
+  if (moz is Map && mozillaPassFile.isNotEmpty) {
+    // The proxy of Mozilla: the pass is read again from this file when it changes (the app writes each renewed pass there).
+    spec['mozilla'] = {...moz, 'pass_file': mozillaPassFile};
+  }
   return jsonEncode({
     ...spec,
     'listen': '127.0.0.1:$port',

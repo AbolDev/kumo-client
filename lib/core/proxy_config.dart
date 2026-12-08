@@ -129,7 +129,10 @@ class ProxyConfig {
   /// Whether this server, used alone, runs on Xray: it must, or the user wants Xray (the setting) or it
   /// needs something only Xray does, and Xray can do it.
   bool useXray(String core) =>
-      canXray && (needsXray || ((preferXray || core == 'xray') && !xrayCannotSkipCheck));
+      canXray && (needsXray || isMozilla || ((preferXray || core == 'xray') && !xrayCannotSkipCheck));
+
+  /// A server of the proxy of Mozilla's. When it has a helper (see `mozillaHelper`), kumo-dns carries it.
+  bool get isMozilla => protocol == 'mozilla';
 
   /// The same server under another link text (the one it was saved with).
   ProxyConfig withLink(String original) => ProxyConfig(

@@ -519,6 +519,57 @@ void main() {
           isTrue);
     });
 
+    group('with the helper', () {
+      final saved = mozillaHelper;
+      final savedFile = mozillaPassFile;
+      tearDown(() {
+        mozillaHelper = saved;
+        mozillaPassFile = savedFile;
+      });
+
+      test('kumo-dns is told the server, the pass and the file the renewed pass is written to', () {
+        mozillaHelper = true;
+        mozillaPassFile = '/data/mozilla_pass.txt';
+        final c = parseLink('mozilla://edge.example.net:443?pass=$pass&cc=DE')!;
+        expect(c.isMozilla && c.canXray && c.canSingBox, isTrue);
+        expect(c.useXray('singbox'), isTrue);
+        final j = jsonDecode(buildXrayConfig(c, 1080)) as Map<String, dynamic>;
+        expect(j['mode'], 'mozilla');
+        expect(j['listen'], '127.0.0.1:1080');
+        final m = j['mozilla'] as Map;
+        expect(m['host'], 'edge.example.net');
+        expect(m['port'], 443);
+        expect(m['pass'], pass);
+        expect(m['pass_file'], '/data/mozilla_pass.txt');
+        expect(m['frag'], isTrue);
+      });
+
+      test('engine=http and the computers without the helper keep the outbound of the core', () {
+        mozillaHelper = true;
+        final a = parseLink('mozilla://edge.example.net:443?pass=$pass&engine=http')!;
+        expect(a.canXray, isFalse);
+        expect(a.useXray('singbox'), isFalse);
+        mozillaHelper = false;
+        final b = parseLink('mozilla://edge.example.net:443?pass=$pass')!;
+        expect(b.canXray, isFalse);
+        expect(b.canSingBox, isTrue);
+      });
+
+      test('only the UDP ports the proxy does not carry are refused', () {
+        mozillaHelper = true;
+        final c = parseLink('mozilla://edge.example.net:443?pass=$pass&cc=DE')!;
+        final cfg = jsonDecode(buildSingBoxConfig([c], viaXray: true, xrayPort: 1080, options: NetOptions()..tun = true))
+            as Map<String, dynamic>;
+        final rules = ((cfg['route'] as Map)['rules'] as List).cast<Map>();
+        final refuse = rules.where((r) => r['network'] == 'udp' && r['action'] == 'reject').toList();
+        expect(refuse, hasLength(1));
+        final ranges = (refuse.single['port_range'] as List).cast<String>();
+        expect(ranges, isNot(contains('443:443')));
+        expect(ranges.first, '1:79');
+        expect(ranges.last, '65535:65535');
+      });
+    });
+
     test('a server that carries UDP keeps its own way', () {
       final cfg = build(['trojan://pw@edge.example.net:443#t']);
       final servers = ((cfg['dns'] as Map)['servers'] as List).cast<Map>();

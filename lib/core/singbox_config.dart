@@ -712,7 +712,12 @@ String buildSingBoxConfig(
   }
   // A server that carries TCP only cannot take the UDP that is left (QUIC of YouTube and Instagram, calls): it is refused at once,
   // so that the app falls back to TCP in the moment instead of waiting for a timeout (and some never do).
-  if (tcpOnly && o.tun) rules.add({'network': 'udp', 'action': 'reject'});
+  // (With the helper, kumo-dns carries the UDP of the ports Mozilla's proxy takes, so only the other ports are refused.)
+  if (tcpOnly && o.tun) {
+    rules.add(useXray
+        ? {'network': 'udp', 'port_range': mozillaUdpRefused, 'action': 'reject'}
+        : {'network': 'udp', 'action': 'reject'});
+  }
   // Through OpenVPN the names are not looked up at a server: they are looked up here, last of all
   // (after the rules that go by name), through the tunnel, so that the network's own resolver is not
   // asked, and with no IPv6 (the adapter has no IPv6 route).
