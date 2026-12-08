@@ -868,7 +868,7 @@ class AppState extends ChangeNotifier {
     warp.addListener(notifyListeners);
     unawaited(warp.startup().catchError((Object _) {}));
     mozilla.addListener(notifyListeners);
-    unawaited(mozilla.startup().catchError((Object _) {}));
+    if (mozillaAvailable) unawaited(mozilla.startup().catchError((Object _) {}));
   }
 
   /// Uses what the background job downloaded while the app was closed.
@@ -1532,7 +1532,7 @@ class AppState extends ChangeNotifier {
     final j = read.data;
     // The WARP server is made before the choice of server is read, so that it can be the chosen one.
     await warp.restoreServer();
-    await mozilla.restoreServer();
+    if (mozillaAvailable) await mozilla.restoreServer();
     if (j == null) return;
     // One damaged entry must not take the others down with it (the next save would drop them).
     try {

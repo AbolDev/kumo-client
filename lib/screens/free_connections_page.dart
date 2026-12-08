@@ -8,6 +8,7 @@ import '../widgets/kumo_mark.dart';
 import '../l10n/extra.dart';
 import '../l10n/strings.dart';
 import '../state/app_state.dart';
+import '../state/mozilla_controller.dart' show mozillaAvailable;
 import 'collector_info_page.dart';
 import 'share_sheet.dart' show ToastKind, toast;
 import 'mozilla_page.dart' show MozillaPage;
@@ -118,6 +119,7 @@ class FreeConnectionsPage extends StatelessWidget {
                   MaterialPageRoute<void>(settings: const RouteSettings(name: '/WarpPage'), builder: (_) => WarpPage(state: state)),
                 ),
               ),
+              if (mozillaAvailable)
               _card(
                 context: context,
                 icon: Icons.local_fire_department_outlined,

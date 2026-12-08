@@ -15,6 +15,11 @@ import '../core/proxy_config.dart';
 import '../core/vpn_channel.dart';
 import 'app_state.dart';
 
+/// Whether the Firefox VPN (the Mozilla proxy) is offered to people. It is off in this release while it is made faster:
+/// no card in *Free connections*, nothing started or restored at the app's start. The code stays, and turning this on
+/// brings it all back.
+bool mozillaAvailable = false;
+
 /// Where a sign-in stands after a step.
 enum MozillaStep {
   /// The account is signed in and its servers are in the list.

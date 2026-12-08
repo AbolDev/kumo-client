@@ -76,6 +76,11 @@ class _Mozilla {
 }
 
 void main() {
+  // The Firefox VPN is switched off for people in this release; these tests are of the code that stays.
+  final wasAvailable = mozillaAvailable;
+  setUpAll(() => mozillaAvailable = true);
+  tearDownAll(() => mozillaAvailable = wasAvailable);
+
   group('the link of a server', () {
     const pass = 'aaaaaaaaaaaa.bbbbbbbbbbbbbbbb.cccccccccccc';
 
