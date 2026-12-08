@@ -734,11 +734,6 @@ class _ConnectCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     _PingChip(ping: ping, t: t),
                   ],
-                  // A tap on the card finds the server in the list: the icon says so.
-                  if (shown != null) ...[
-                    const SizedBox(width: 8),
-                    ExcludeSemantics(child: Icon(Icons.my_location, size: 16, color: scheme.onSurfaceVariant)),
-                  ],
                 ],
               ),
               if (shown != null)
@@ -1159,10 +1154,11 @@ class _TrafficBox extends StatelessWidget {
       child: Stack(fit: StackFit.passthrough, children: [
       if (history.length > 1)
         PositionedDirectional(
-          top: 0,
-          end: 0,
-          width: 64,
-          height: 30,
+          // Its foot is near the line of the totals, and it keeps a little apart from the words on the left.
+          top: 8,
+          end: 2,
+          width: 54,
+          height: 44,
           child: ExcludeSemantics(
             child: IgnorePointer(
               child: CustomPaint(key: ValueKey('spark-$label'), painter: _SparkPainter(history, color)),
@@ -1280,6 +1276,21 @@ class _ServerListState extends State<_ServerList> {
   bool get _selecting => _picked.isNotEmpty;
 
   AppState get state => widget.state;
+
+  /// How far (in pixels) the list has been pulled past its top in the drag that is going on.
+  var _pulled = 0.0;
+
+  /// The pull to update is not felt until the list has been pulled a good way: a short pull at the top (the end of a scroll back up)
+  /// does nothing, and a long one starts it.
+  bool _deliberatePull(ScrollNotification n) {
+    if (n.depth != 0) return false;
+    if (n is ScrollStartNotification) _pulled = 0;
+    if (n is OverscrollNotification) {
+      if (n.overscroll < 0) _pulled -= n.overscroll;
+      return _pulled >= 110;
+    }
+    return true;
+  }
 
   void _pick(ProxyConfig c) => setState(() {
         if (!_picked.remove(c)) _picked.add(c);
@@ -1524,6 +1535,7 @@ class _ServerListState extends State<_ServerList> {
         ? reorderable
         : RefreshIndicator(
             key: const ValueKey('pull-to-update'),
+            notificationPredicate: _deliberatePull,
             onRefresh: state.updateAllSubscriptions,
             child: reorderable);
     // Above the list only while servers are picked: what can be done with them.

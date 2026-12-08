@@ -78,11 +78,11 @@ void main() {
       expect(find.byKey(const ValueKey('pull-to-update')), findsOneWidget);
     });
 
-    testWidgets('the server card shows the locate icon when a server is in use', (tester) async {
+    testWidgets('the server card has no locate icon', (tester) async {
       final s = _state();
       s.selected = s.collector.configs.first;
       await _show(tester, s);
-      expect(find.byIcon(Icons.my_location), findsOneWidget);
+      expect(find.byIcon(Icons.my_location), findsNothing);
     });
   });
 }
