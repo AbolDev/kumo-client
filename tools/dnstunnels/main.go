@@ -56,7 +56,7 @@ type sshConfig struct {
 }
 
 type config struct {
-	Mode   string `json:"mode"` // dnstt, vaydns, noizdns, slipstream, soar or ssh
+	Mode   string `json:"mode"` // dnstt, vaydns, noizdns, slipstream, soar, ssh or mozilla
 	Listen string `json:"listen"`
 	User   string `json:"user"` // the login of the local SOCKS5 port
 	Pass   string `json:"pass"`
@@ -97,6 +97,9 @@ type config struct {
 	SocksUser string     `json:"socks_user"`
 	SocksPass string     `json:"socks_pass"`
 	SSH       *sshConfig `json:"ssh"`
+
+	// mozilla: the proxy of Mozilla's Firefox VPN (see mozilla_glue.go)
+	Mozilla *mozillaSpec `json:"mozilla"`
 }
 
 // On Android Go's resolver cannot read the phone's DNS settings (there is no /etc/resolv.conf): the names this program looks up
@@ -180,6 +183,8 @@ func start(c *config) (dialFunc, func(), error) {
 			return sendPayload(conn, c.SSH)
 		})
 		return sshDial, func() { closeSSH(); closeFn() }, nil
+	case "mozilla":
+		return startMozilla(c)
 	case "ssh":
 		d, closeFn := sshDialer(c.SSH, func(ctx context.Context) (net.Conn, error) { return dialSSHBase(ctx, c.SSH) })
 		return d, closeFn, nil
@@ -869,6 +874,12 @@ func serveUDP(c net.Conn, dial dialFunc) {
 		return
 	}
 	defer pc.Close()
+	// With the proxy of Mozilla, every datagram but a DNS query is a flow of CONNECT-UDP (see mozilla_glue.go).
+	var assoc *mozAssoc
+	if mozClient != nil {
+		assoc = newMozAssoc(pc)
+		defer close(assoc.done)
+	}
 	addr := pc.LocalAddr().(*net.UDPAddr)
 	reply := append([]byte{5, 0, 0, 1}, addr.IP.To4()...)
 	reply = append(reply, byte(addr.Port>>8), byte(addr.Port))
@@ -887,6 +898,9 @@ func serveUDP(c net.Conn, dial dialFunc) {
 			return
 		}
 		pkt := append([]byte(nil), buf[:n]...)
+		if assoc != nil && assoc.handle(pkt, from) {
+			continue
+		}
 		go answerDatagram(pc, from, pkt, dial)
 	}
 }
