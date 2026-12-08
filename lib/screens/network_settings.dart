@@ -713,7 +713,7 @@ Future<void> _leakCheck(BuildContext context, AppState state) async {
 Future<void> pickChain(BuildContext context, AppState state) async {
   final choices = [
     for (final g in state.groups)
-      if (g.kind != GroupKind.collector && g.kind != GroupKind.warp)
+      if (g.kind != GroupKind.collector && g.kind != GroupKind.warp && g.kind != GroupKind.mozilla)
         for (final c in g.configs)
           if (c.canSingBox && c.outbound['type'] != 'wireguard') c,
   ];

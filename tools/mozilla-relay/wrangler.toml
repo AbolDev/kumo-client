@@ -1,0 +1,3 @@
+name = "kumo-mozilla-relay"
+main = "worker.js"
+compatibility_date = "2025-01-01"

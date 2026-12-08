@@ -47,6 +47,10 @@ work="$src/build-$goos-$goarch"
 rm -rf "$work"
 mkdir -p "$work"
 cp "$root"/tools/dnstunnels/*.go "$work/"
+# The proxy of Mozilla (mode "mozilla"): a package of its own (it is tested by itself, see .github/workflows/check.yml).
+mkdir -p "$work/mozilla"
+cp "$root"/tools/dnstunnels/mozilla/*.go "$work/mozilla/"
+rm -f "$work"/mozilla/*_test.go
 cd "$work"
 cat > go.mod <<EOF
 module kumodns

@@ -37,6 +37,7 @@ import '../core/updater.dart' show includePrerelease;
 import '../core/vpngate.dart';
 import '../core/ovpn/ovpn_profile.dart' show ovpnLink;
 import '../core/ovpn/ovpn_runner.dart';
+import 'mozilla_controller.dart';
 import 'warp_controller.dart';
 import 'usage_controller.dart';
 import '../core/usage/usage_transport.dart' show defaultFragment;
@@ -59,7 +60,7 @@ const _settingsFile = 'settings.json';
 /// A status line that is turned into text with the current language when it is shown.
 typedef Message = String Function(S s);
 
-enum GroupKind { collector, subscription, manual, warp, cleanIp }
+enum GroupKind { collector, subscription, manual, warp, mozilla, cleanIp }
 
 /// Configs that come from the same place: the free collector, one subscription link,
 /// or links added by hand.
@@ -139,6 +140,9 @@ class AppState extends ChangeNotifier {
   /// Cloudflare WARP (see warp_controller.dart).
   late final warp = WarpController(this);
 
+  /// The proxy of Mozilla's with a Firefox account (see mozilla_controller.dart).
+  late final mozilla = MozillaController(this);
+
   /// The anonymous usage numbers (see core/usage): once a day, on by default, off in Settings.
   late final usage = UsageController(
     // Desktop in proxy mode: the app's own traffic does not go through the VPN.
@@ -189,6 +193,9 @@ class AppState extends ChangeNotifier {
   /// The WARP server, in a group of its own while WARP is on. It is not saved with the servers: the
   /// controller makes it from the account it keeps.
   final warpGroup = ServerGroup('warp', GroupKind.warp);
+
+  /// The Firefox VPN servers (one per place), in a group of their own while they are on; made by the controller like the WARP ones.
+  final mozillaGroup = ServerGroup('mozilla', GroupKind.mozilla);
   final manual = ServerGroup('manual', GroupKind.manual);
 
   /// The copies of configs that *Find a clean IP* made: kept apart from the configs added by hand, shown
@@ -667,6 +674,7 @@ class AppState extends ChangeNotifier {
     final base = [
       if (showCollector) collector,
       if (warp.enabled && warpGroup.configs.isNotEmpty) warpGroup,
+      if (mozilla.enabled && mozillaGroup.configs.isNotEmpty) mozillaGroup,
       ...subscriptions,
       if (cleanGroup.configs.isNotEmpty) cleanGroup,
       manual,
@@ -859,6 +867,8 @@ class AppState extends ChangeNotifier {
     if (updateOnStartup) await _updateSubscriptionsOnStartup();
     warp.addListener(notifyListeners);
     unawaited(warp.startup().catchError((Object _) {}));
+    mozilla.addListener(notifyListeners);
+    unawaited(mozilla.startup().catchError((Object _) {}));
   }
 
   /// Uses what the background job downloaded while the app was closed.
@@ -1029,6 +1039,8 @@ class AppState extends ChangeNotifier {
     // A WARP server picked from its group is the way of connecting in use from now on.
     final pick = selected;
     if (pick != null && warpGroup.configs.any((c) => identical(c, pick))) warp.follow(pick);
+    // The same for the Firefox VPN: the place of the server picked is the one in use from now on.
+    if (pick != null && mozillaGroup.configs.any((c) => identical(c, pick))) mozilla.follow(pick);
     _save();
     notifyListeners();
     if (connected) await _reconnect();
@@ -1520,6 +1532,7 @@ class AppState extends ChangeNotifier {
     final j = read.data;
     // The WARP server is made before the choice of server is read, so that it can be the chosen one.
     await warp.restoreServer();
+    await mozilla.restoreServer();
     if (j == null) return;
     // One damaged entry must not take the others down with it (the next save would drop them).
     try {
@@ -1593,13 +1606,15 @@ class AppState extends ChangeNotifier {
       final inGroup = j['selectedGroup'] as String?;
       // The same link can be in two groups: the one that was picked is the one that comes back.
       selected = [
-        for (final g in [collector, warpGroup, manual, cleanGroup, ...subscriptions])
+        for (final g in [collector, warpGroup, mozillaGroup, manual, cleanGroup, ...subscriptions])
           if (g.id == inGroup) ...g.configs,
       ].where((c) => c.link == link).firstOrNull ??
           all.where((c) => c.link == link).firstOrNull;
       // A WARP server whose link changed (one server per way of connecting now, with the way in its name):
       // the way in use is the chosen one.
       if (selected == null && inGroup == warpGroup.id) selected = warp.config;
+      // A Firefox VPN server's link holds its pass, which was renewed since: the place in use is the chosen one.
+      if (selected == null && inGroup == mozillaGroup.id) selected = mozilla.config;
     } catch (_) {
       // missing or corrupt store: start fresh
     }
@@ -1637,6 +1652,9 @@ class AppState extends ChangeNotifier {
   /// The same for WARP, [down, up].
   final warpUsage = <int>[0, 0];
 
+  /// The same for the Firefox VPN, [down, up].
+  final mozillaUsage = <int>[0, 0];
+
   /// Whether the server that carried the traffic is from the public list: the one the user picked, or
   /// (in automatic mode) a server whose name is in that list and in no other.
   bool _isPublic(String name) {
@@ -1652,6 +1670,16 @@ class AppState extends ChangeNotifier {
     final pick = selected;
     if (pick != null) return warpGroup.configs.any((c) => identical(c, pick));
     return warpGroup.configs.any((c) => c.name == name) &&
+        !manual.configs.any((c) => c.name == name) &&
+        !collector.configs.any((c) => c.name == name) &&
+        !subscriptions.any((g) => g.configs.any((c) => c.name == name));
+  }
+
+  /// Whether the server that carried the traffic is a Firefox VPN one (see [_isPublic]).
+  bool _isMozilla(String name) {
+    final pick = selected;
+    if (pick != null) return mozillaGroup.configs.any((c) => identical(c, pick));
+    return mozillaGroup.configs.any((c) => c.name == name) &&
         !manual.configs.any((c) => c.name == name) &&
         !collector.configs.any((c) => c.name == name) &&
         !subscriptions.any((g) => g.configs.any((c) => c.name == name));
@@ -1734,6 +1762,9 @@ class AppState extends ChangeNotifier {
       } else if (_isWarp(name)) {
         warpUsage[0] += dd;
         warpUsage[1] += du;
+      } else if (_isMozilla(name)) {
+        mozillaUsage[0] += dd;
+        mozillaUsage[1] += du;
       }
     }
     if (serverUsage.length > _maxServers) _pruneServers();
@@ -1760,6 +1791,7 @@ class AppState extends ChangeNotifier {
               'servers': serverUsage,
               'public': publicUsage,
               'warp': warpUsage,
+              'mozilla': mozillaUsage,
               'peak': [peakDown, peakUp],
             }))
         .catchError((_) {});
@@ -1804,6 +1836,9 @@ class AppState extends ChangeNotifier {
       } else if (_isWarp('$k')) {
         warpUsage[0] += add[0];
         warpUsage[1] += add[1];
+      } else if (_isMozilla('$k')) {
+        mozillaUsage[0] += add[0];
+        mozillaUsage[1] += add[1];
       }
     });
     _usageDirty = true;
@@ -1868,6 +1903,7 @@ class AppState extends ChangeNotifier {
 
     pair(j['public'], publicUsage);
     pair(j['warp'], warpUsage);
+    pair(j['mozilla'], mozillaUsage);
     final days = j['days'];
     if (days is Map) {
       days.forEach((k, v) {
@@ -1904,6 +1940,7 @@ class AppState extends ChangeNotifier {
     serverUsage.clear();
     publicUsage[0] = publicUsage[1] = 0;
     warpUsage[0] = warpUsage[1] = 0;
+    mozillaUsage[0] = mozillaUsage[1] = 0;
     peakDown = peakUp = 0;
     _writeUsage();
     notifyListeners();
@@ -1988,7 +2025,7 @@ class AppState extends ChangeNotifier {
           },
       ],
       'selected': selected?.link,
-      'selectedGroup': [collector, warpGroup, manual, cleanGroup, ...subscriptions]
+      'selectedGroup': [collector, warpGroup, mozillaGroup, manual, cleanGroup, ...subscriptions]
           .where((g) => g.configs.any((c) => identical(c, selected)))
           .firstOrNull
           ?.id,
@@ -2105,6 +2142,7 @@ class AppState extends ChangeNotifier {
         GroupKind.collector => 'Public servers',
         GroupKind.manual => 'Manual configs',
         GroupKind.warp => 'WARP',
+        GroupKind.mozilla => 'Firefox VPN',
         GroupKind.cleanIp => 'Clean IPs',
         GroupKind.subscription => g.name,
       };
@@ -2409,6 +2447,34 @@ class AppState extends ChangeNotifier {
       changed = true;
     }
     if (changed) _save();
+  }
+
+  /// Puts [configs] in the Firefox VPN group (empty empties it). [active] is the server in use: it becomes the
+  /// chosen one when a Firefox VPN server was the chosen one, or with [choose]. The delay measured of a server
+  /// stays with the new one of the same name, so a renewed pass does not wipe the pings.
+  void setMozillaServers(List<ProxyConfig> configs, {ProxyConfig? active, bool choose = false}) {
+    final old = mozillaGroup.configs.toList();
+    final wasChosen = old.any((c) => identical(selected, c));
+    final delays = {for (final c in old) c.name: c.latencyMs};
+    mozillaGroup.configs
+      ..clear()
+      ..addAll(configs);
+    for (final c in configs) {
+      c.latencyMs ??= delays[c.name];
+    }
+    if (configs.isEmpty) {
+      if (wasChosen) selected = null;
+    } else if (choose || wasChosen) {
+      selected = active ?? configs.first;
+    }
+    _save();
+    notifyListeners();
+  }
+
+  /// Puts the Firefox VPN servers in their group at the start of the app.
+  void restoreMozillaServers(List<ProxyConfig> configs) {
+    if (configs.isEmpty || mozillaGroup.configs.isNotEmpty) return;
+    mozillaGroup.configs.addAll(configs);
   }
 
   /// True while the VPN Gate list is being downloaded.
@@ -3135,6 +3201,12 @@ class AppState extends ChangeNotifier {
     _preparing = true;
     _show(VpnStatus.starting);
     bool cancelled() => id != _startId;
+    // A Firefox VPN server carries a pass that runs out: a fresh one is taken before the link is read.
+    final pick = selected;
+    if (pick != null && mozillaGroup.configs.any((c) => identical(c, pick))) {
+      await mozilla.ensureFresh();
+      if (cancelled()) return;
+    }
     if (all.isEmpty) {
       if (showCollector) await refreshCollector();
       if (cancelled()) return;
@@ -3619,6 +3691,7 @@ class AppState extends ChangeNotifier {
       serverUsage.clear();
       publicUsage[0] = publicUsage[1] = 0;
       warpUsage[0] = warpUsage[1] = 0;
+      mozillaUsage[0] = mozillaUsage[1] = 0;
       peakDown = peakUp = 0;
       await _loadSettings();
       await _loadServers();

@@ -3,6 +3,7 @@ import 'dart:io' show File, InternetAddress, Platform;
 import 'dart:isolate';
 
 import 'awg.dart';
+import 'mozilla/mozilla_client.dart' show mozillaUserAgent;
 import 'ovpn/ovpn_profile.dart';
 import 'warp/warp_profile.dart' show WarpNoise, parseWarpNoise;
 import 'xray_learned.dart';
@@ -128,7 +129,10 @@ class ProxyConfig {
   /// Whether this server, used alone, runs on Xray: it must, or the user wants Xray (the setting) or it
   /// needs something only Xray does, and Xray can do it.
   bool useXray(String core) =>
-      canXray && (needsXray || ((preferXray || core == 'xray') && !xrayCannotSkipCheck));
+      canXray && (needsXray || isMozilla || ((preferXray || core == 'xray') && !xrayCannotSkipCheck));
+
+  /// A server of the proxy of Mozilla's. When it has a helper (see `mozillaHelper`), kumo-dns carries it.
+  bool get isMozilla => protocol == 'mozilla';
 
   /// The same server under another link text (the one it was saved with).
   ProxyConfig withLink(String original) => ProxyConfig(
@@ -376,6 +380,7 @@ ProxyConfig? parseLink(String link) {
       return _wireguard(link);
     }
     if (link.startsWith('warp-masque://')) return _masque(link);
+    if (link.startsWith('mozilla://')) return _mozillaServer(link);
     if (link.startsWith('masque://')) return _masqueServer(link);
     if (link.startsWith('naive+')) return _naive(link);
     if (link.startsWith('openvpn://')) return _openvpn(link);

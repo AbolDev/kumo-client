@@ -28,9 +28,11 @@ class KumoActivity : FlutterActivity() {
     private companion object {
         const val REQUEST_VPN = 1001
         const val REQUEST_NOTIFICATIONS = 1002
+        const val REQUEST_MOZILLA = 1003
     }
 
     private var pendingPrepare: MethodChannel.Result? = null
+    private var pendingMozilla: MethodChannel.Result? = null
     private var control: MethodChannel? = null
 
     /** A link or file was handed to the app while it was running: the Dart side is told to ask for it. */
@@ -491,6 +493,36 @@ class KumoActivity : FlutterActivity() {
                         runOnUiThread { result.success(png) }
                     }.start()
                 }
+                // Mozilla's sign-in page in a WebView: gives back what the page ended with (see MozillaSignInActivity).
+                "mozillaSignIn" -> {
+                    pendingMozilla?.success(MozillaSignInResult.take())
+                    pendingMozilla = result
+                    val intent = Intent(this, MozillaSignInActivity::class.java)
+                        .putExtra("url", call.argument<String>("url") ?: "")
+                        .putExtra("redirect", call.argument<String>("redirect") ?: "")
+                        .putExtra("mode", call.argument<String>("mode") ?: "")
+                        .putExtra("state", call.argument<String>("state") ?: "")
+                        .putExtra("title", call.argument<String>("title") ?: "")
+                        .putExtra("close", call.argument<String>("close") ?: "")
+                        .putExtra("proxyPort", call.argument<Int>("proxyPort") ?: 0)
+                        .putExtra("exchangeUrl", call.argument<String>("exchangeUrl") ?: "")
+                        .putExtra("exchangeBody", call.argument<String>("exchangeBody") ?: "")
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQUEST_MOZILLA)
+                }
+                // The calls of the Firefox account sign-in made by a hidden WebView (see MozillaFetchHost).
+                "mozillaWebOpen" -> MozillaFetchHost.open(this, call.argument<Int>("proxyPort") ?: 0, result)
+                "mozillaWebFetch" -> MozillaFetchHost.fetch(
+                    call.argument<String>("method") ?: "GET",
+                    call.argument<String>("url") ?: "",
+                    call.argument<Map<String, String>>("headers") ?: emptyMap<String, String>(),
+                    call.argument<String>("body"),
+                    result,
+                )
+                "mozillaWebClose" -> {
+                    MozillaFetchHost.close(this)
+                    result.success(null)
+                }
                 // Opens a link in whatever app handles it (tg:// proxy links open Telegram).
                 "openUrl" -> {
                     val ok = try {
@@ -706,6 +738,11 @@ class KumoActivity : FlutterActivity() {
         if (requestCode == REQUEST_VPN) {
             pendingPrepare?.success(resultCode == Activity.RESULT_OK)
             pendingPrepare = null
+            return
+        }
+        if (requestCode == REQUEST_MOZILLA) {
+            pendingMozilla?.success(MozillaSignInResult.take())
+            pendingMozilla = null
             return
         }
         @Suppress("DEPRECATION")

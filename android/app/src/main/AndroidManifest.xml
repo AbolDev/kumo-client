@@ -55,6 +55,13 @@
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
 
+        <!-- Mozilla's own sign-in page in the system's WebView (Free connections, Firefox VPN). Started only by the app. -->
+        <activity
+            android:name=".MozillaSignInActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar"/>
+
         <!-- Links of servers and subscriptions, shared text and files that other apps open with Kumo.
              It has no screen: it passes them on to KumoActivity, which asks the user first. -->
         <activity

@@ -454,6 +454,73 @@ class VpnChannel {
     }
   }
 
+  /// Android: Mozilla's sign-in page in the system's WebView (see MozillaSignInActivity.kt). Answers a map with `status` (`ok`,
+  /// `cancel` or `error`), `url` (what the page ended with) and, when [exchangeUrl] was given, `exchangeStatus` and
+  /// `exchangeBody` (the answer of the token call the page made: 0 when it did not finish, -1 when none was made). Null where there is no such screen.
+  static Future<Map<String, dynamic>?> mozillaSignIn({
+    required String url,
+    required String redirect,
+    required String mode,
+    required String state,
+    required int proxyPort,
+    required String title,
+    required String close,
+    String exchangeUrl = '',
+    String exchangeBody = '',
+  }) async {
+    if (_win) return null;
+    try {
+      final r = await _control.invokeMethod<Map<Object?, Object?>>('mozillaSignIn', {
+        'url': url,
+        'redirect': redirect,
+        'mode': mode,
+        'state': state,
+        'proxyPort': proxyPort,
+        'title': title,
+        'close': close,
+        'exchangeUrl': exchangeUrl,
+        'exchangeBody': exchangeBody,
+      });
+      return r?.map((k, v) => MapEntry(k.toString(), v));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Android: opens the account site's page in a hidden WebView (see MozillaFetchHost.kt) and waits until the edge's check of the
+  /// client is passed. False when it was not (or where there is no WebView).
+  static Future<bool> mozillaWebOpen(int proxyPort) async {
+    if (_win) return false;
+    try {
+      return await _control.invokeMethod<bool>('mozillaWebOpen', {'proxyPort': proxyPort}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Android: one call to the account server made by that page. `status` 0 when it did not finish; null where there is no WebView.
+  static Future<({int status, String body})?> mozillaWebFetch(
+      String method, String url, Map<String, String> headers, String? body) async {
+    if (_win) return null;
+    try {
+      final r = await _control.invokeMethod<Map<Object?, Object?>>(
+          'mozillaWebFetch', {'method': method, 'url': url, 'headers': headers, 'body': body});
+      if (r == null) return null;
+      final status = r['status'];
+      return (status: status is int ? status : 0, body: (r['body'] ?? '').toString());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Android: closes that page and forgets its cookies and the proxy it went through.
+  static Future<void> mozillaWebClose() async {
+    if (_win) return;
+    try {
+      await _control.invokeMethod('mozillaWebClose');
+    } catch (_) {}
+  }
+
   /// Android: the name and icon of the app's card in the list of recent apps (an empty [name] puts Kumo's back).
   static Future<void> taskLook(String name, Uint8List? icon) async {
     if (_win) return;

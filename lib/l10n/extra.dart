@@ -8,6 +8,7 @@ import 'extra_langs.dart';
 import 'extra_settings_ui.dart';
 import 'extra_sync.dart';
 import 'extra_more.dart';
+import 'extra_mozilla.dart';
 import 'extra_port.dart';
 import 'extra_privacy.dart';
 import 'extra_speedpath.dart';
@@ -34,15 +35,16 @@ String trFor(String lang, String key, [Map<String, Object>? args]) {
 }
 
 const _extra = <String, Map<String, String>>{
-  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu, ...extraSettingsUiRu, ...extraCopyRu},
-  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi, ...extraSettingsUiVi, ...extraCopyVi},
-  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh, ...extraSettingsUiZh, ...extraCopyZh},
-  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr, ...extraSettingsUiAr, ...extraCopyAr},
+  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraMozillaRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu, ...extraSettingsUiRu, ...extraCopyRu},
+  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraMozillaVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi, ...extraSettingsUiVi, ...extraCopyVi},
+  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraMozillaZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh, ...extraSettingsUiZh, ...extraCopyZh},
+  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraMozillaAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr, ...extraSettingsUiAr, ...extraCopyAr},
   'en': {
     ...extraSettingsUiEn,
     ...extraCopyEn,
     ...extraAwgEn,
     ...extraWarpOwnEn,
+    ...extraMozillaEn,
     ...extraSpeedPathEn,
     ...extraPortEn,
     ...extraDonateEn,
@@ -169,6 +171,7 @@ const _extra = <String, Map<String, String>>{
     ...extraCopyFa,
     ...extraAwgFa,
     ...extraWarpOwnFa,
+    ...extraMozillaFa,
     ...extraSpeedPathFa,
     ...extraPortFa,
     ...extraDonateFa,

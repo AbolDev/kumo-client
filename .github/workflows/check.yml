@@ -46,3 +46,30 @@ jobs:
 
       - run: flutter pub get
       - run: flutter test test/win_registry_test.dart test/win_dpapi_test.dart test/win_capture_test.dart test/safe_storage_test.dart test/ovpn_runner_test.dart
+
+  # The Go package that carries the Firefox VPN (tools/dnstunnels/mozilla): HTTP/2 streams and CONNECT-UDP, tested against a proxy
+  # of its own on the framer. It has no module of its own, so one is made here.
+  mozilla-go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Test the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/mozilla"
+          mkdir -p "$work/mozilla"
+          cp tools/dnstunnels/mozilla/*.go "$work/mozilla/"
+          cd "$work"
+          printf 'module kumodns\n\ngo 1.24\n' > go.mod
+          export GOTOOLCHAIN=auto
+          go mod tidy
+          go vet ./...
+          go test -race -count=1 -v ./...
