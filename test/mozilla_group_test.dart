@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kumo/core/desktop_vpn.dart' show DesktopVpn;
 import 'package:kumo/core/mozilla/mozilla_browser.dart';
 import 'package:kumo/core/mozilla/mozilla_client.dart';
+import 'package:kumo/core/net_options.dart';
 import 'package:kumo/core/proxy_config.dart';
 import 'package:kumo/core/singbox_config.dart';
 import 'package:kumo/state/app_state.dart';
@@ -499,6 +500,28 @@ void main() {
       // The refresh token is kept; the password never is.
       final saved = File('${dir.path}${Platform.pathSeparator}mozilla_account.json').readAsStringSync();
       expect(saved.contains('refresh-token-0123456789'), isTrue);
+    });
+  });
+  group('the configuration of the core', () {
+    Map<String, dynamic> build(List<String> links) =>
+        jsonDecode(buildSingBoxConfig([for (final l in links) parseLink(l)!], options: NetOptions()..tun = true))
+            as Map<String, dynamic>;
+    final pass = _pass(30);
+
+    test('a Mozilla server gets made-up addresses and no UDP, so that names open and QUIC falls back at once', () {
+      final cfg = build(['mozilla://edge.example.net:443?pass=$pass&cc=DE']);
+      final servers = ((cfg['dns'] as Map)['servers'] as List).cast<Map>();
+      expect(servers.any((s) => s['type'] == 'fakeip'), isTrue);
+      final rules = ((cfg['route'] as Map)['rules'] as List).cast<Map>();
+      expect(rules.any((r) => r['network'] == 'udp' && r['action'] == 'reject'), isTrue);
+    });
+
+    test('a server that carries UDP keeps its own way', () {
+      final cfg = build(['trojan://pw@edge.example.net:443#t']);
+      final servers = ((cfg['dns'] as Map)['servers'] as List).cast<Map>();
+      expect(servers.any((s) => s['type'] == 'fakeip'), isFalse);
+      final rules = ((cfg['route'] as Map)['rules'] as List).cast<Map>();
+      expect(rules.any((r) => r['network'] == 'udp' && r['action'] == 'reject'), isFalse);
     });
   });
 }

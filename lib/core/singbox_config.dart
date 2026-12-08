@@ -666,7 +666,11 @@ String buildSingBoxConfig(
   // location permission, which the app no longer asks for.)
   // A tunnel of DNS is slow (a few kilobytes a second, and a second or more for every question), so with one the names are never looked
   // up here: they get made-up addresses, and the server looks them up (the setting of the user is not changed).
-  final fakeIp = (o.fakeIp || (servers.length == 1 && servers.first.isDnsTunnel)) && o.tun;
+  // The proxy of Mozilla is an HTTP proxy that looks the names up itself (and carries TCP only), so the names are not looked up
+  // here either: a lookup through it (DNS over HTTPS to an address) is one more thing that can fail, and when it does nothing
+  // that is reached by name opens, while what is reached by address (Telegram) does.
+  final tcpOnly = servers.isNotEmpty && servers.every((s) => s.protocol == 'mozilla');
+  final fakeIp = (o.fakeIp || tcpOnly || (servers.length == 1 && servers.first.isDnsTunnel)) && o.tun;
   // The user's own rules come before everything else: what is blocked first, then "through the
   // VPN" (which wins over "direct" if a domain is in both lists), then "direct".
   final rules = <Map<String, dynamic>>[
@@ -706,6 +710,9 @@ String buildSingBoxConfig(
       rules.add({'rule_set': sets, 'outbound': 'direct'});
     }
   }
+  // A server that carries TCP only cannot take the UDP that is left (QUIC of YouTube and Instagram, calls): it is refused at once,
+  // so that the app falls back to TCP in the moment instead of waiting for a timeout (and some never do).
+  if (tcpOnly && o.tun) rules.add({'network': 'udp', 'action': 'reject'});
   // Through OpenVPN the names are not looked up at a server: they are looked up here, last of all
   // (after the rules that go by name), through the tunnel, so that the network's own resolver is not
   // asked, and with no IPv6 (the adapter has no IPv6 route).
