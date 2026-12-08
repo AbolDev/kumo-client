@@ -486,7 +486,10 @@ class MozillaController extends ChangeNotifier {
     for (final place in locations) {
       final s = byCode[place.code];
       if (s == null) continue;
-      final name = s.countryCode == mozillaRecommendedCode ? 'Firefox VPN' : 'Firefox VPN · ${s.country}';
+      final flag = mozillaFlag(s.countryCode);
+      final name = s.countryCode == mozillaRecommendedCode
+          ? 'Firefox VPN'
+          : '${flag.isEmpty ? '' : '$flag '}Firefox VPN · ${s.country}';
       final link = 'mozilla://${s.host}:${s.port}?pass=${Uri.encodeQueryComponent(p.token)}&cc=${s.countryCode}#${Uri.encodeComponent(name)}';
       final config = parseLink(link);
       if (config == null) continue;

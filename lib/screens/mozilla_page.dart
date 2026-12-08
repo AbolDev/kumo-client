@@ -3,11 +3,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import '../core/mozilla/mozilla_client.dart' show MozillaQuota, mozillaRecommendedCode, mozillaRelayAddress;
+import '../core/mozilla/mozilla_client.dart' show MozillaQuota, mozillaFlag, mozillaRecommendedCode, mozillaRelayAddress;
 import '../core/usage_stats.dart' show formatBytes;
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
 import '../state/mozilla_controller.dart';
+import '../widgets/flag_name.dart';
 import '../widgets/option_tile.dart' show SwitchOption;
 
 /// What went wrong last in the words of the app (null for nothing), with no technical detail after it: for the places that are
@@ -31,10 +32,6 @@ class MozillaPage extends StatefulWidget {
 class _MozillaPageState extends State<MozillaPage> {
   MozillaController get moz => widget.state.mozilla;
 
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  var _showPassword = false;
-
   @override
   void initState() {
     super.initState();
@@ -55,37 +52,82 @@ class _MozillaPageState extends State<MozillaPage> {
     final answer = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (c) => AlertDialog(
-        title: Text(tr(c, 'mozCaptchaTitle')),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(tr(c, 'mozCaptchaHelp'), style: Theme.of(c).textTheme.bodySmall),
-            const SizedBox(height: 12),
-            if (bytes != null)
-              Center(
-                child: Container(
-                  color: Colors.white,
-                  padding: const EdgeInsets.all(8),
-                  child: Image.memory(bytes, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined)),
+      builder: (c) {
+        final scheme = Theme.of(c).colorScheme;
+        return Dialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  CircleAvatar(
+                    backgroundColor: scheme.primaryContainer,
+                    foregroundColor: scheme.onPrimaryContainer,
+                    child: const Icon(Icons.verified_user_outlined),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(tr(c, 'mozCaptchaTitle'), style: Theme.of(c).textTheme.titleLarge)),
+                ]),
+                const SizedBox(height: 12),
+                Text(tr(c, 'mozCaptchaHelp'), style: Theme.of(c).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                const SizedBox(height: 16),
+                // The picture is drawn as large as the dialog allows (the original is small), on a light ground whatever the theme.
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    color: Colors.white,
+                    constraints: const BoxConstraints(minHeight: 140),
+                    padding: const EdgeInsets.all(12),
+                    alignment: Alignment.center,
+                    child: bytes == null
+                        ? const Icon(Icons.broken_image_outlined, size: 48, color: Colors.black45)
+                        : Image.memory(bytes,
+                            width: double.infinity,
+                            fit: BoxFit.fitWidth,
+                            filterQuality: FilterQuality.medium,
+                            errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, size: 48, color: Colors.black45)),
+                  ),
                 ),
-              ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: input,
-              autofocus: true,
-              textDirection: TextDirection.ltr,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(labelText: tr(c, 'mozCaptchaLabel'), border: const OutlineInputBorder()),
-              onSubmitted: (v) => Navigator.pop(c, v.trim()),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: input,
+                  autofocus: true,
+                  textAlign: TextAlign.center,
+                  textDirection: TextDirection.ltr,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  textInputAction: TextInputAction.done,
+                  style: const TextStyle(fontSize: 26, letterSpacing: 6, fontWeight: FontWeight.w600),
+                  decoration: InputDecoration(
+                    labelText: tr(c, 'mozCaptchaLabel'),
+                    filled: true,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  onSubmitted: (v) => Navigator.pop(c, v.trim()),
+                ),
+                const SizedBox(height: 20),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: Text(MaterialLocalizations.of(c).cancelButtonLabel),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(c, input.text.trim()),
+                      child: Text(tr(c, 'mozConfirm')),
+                    ),
+                  ),
+                ]),
+              ]),
             ),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
-          TextButton(onPressed: () => Navigator.pop(c, input.text.trim()), child: Text(tr(c, 'mozConfirm'))),
-        ],
-      ),
+          ),
+        );
+      },
     );
     input.dispose();
     return answer == null || answer.isEmpty ? null : answer;
@@ -94,13 +136,70 @@ class _MozillaPageState extends State<MozillaPage> {
   @override
   void dispose() {
     if (moz.captchaPrompt == _askCaptcha) moz.captchaPrompt = null;
-    _email.dispose();
-    _password.dispose();
     super.dispose();
   }
 
-  Future<void> _signIn() async {
-    var step = await moz.signIn(_email.text, _password.text);
+  /// Asks for the e-mail and the password of a Firefox account (null when the user gives up). Nothing of them is kept here.
+  Future<(String, String)?> _askEmailPassword() async {
+    final email = TextEditingController();
+    final password = TextEditingController();
+    var show = false;
+    final result = await showDialog<(String, String)>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setState) => AlertDialog(
+          title: Text(tr(c, 'mozWithEmail')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(
+                controller: email,
+                autofocus: true,
+                keyboardType: TextInputType.emailAddress,
+                textDirection: TextDirection.ltr,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: const [AutofillHints.email],
+                decoration: InputDecoration(labelText: tr(c, 'mozEmail'), border: const OutlineInputBorder()),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: password,
+                obscureText: !show,
+                textDirection: TextDirection.ltr,
+                autocorrect: false,
+                enableSuggestions: false,
+                onSubmitted: (_) => Navigator.pop(c, (email.text, password.text)),
+                decoration: InputDecoration(
+                  labelText: tr(c, 'mozPassword'),
+                  border: const OutlineInputBorder(),
+                  suffixIcon: IconButton(
+                    icon: Icon(show ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                    onPressed: () => setState(() => show = !show),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
+            FilledButton(onPressed: () => Navigator.pop(c, (email.text, password.text)), child: Text(tr(c, 'mozSignIn'))),
+          ],
+        ),
+      ),
+    );
+    email.dispose();
+    password.dispose();
+    return result;
+  }
+
+  Future<void> _signInWithEmail() async {
+    final got = await _askEmailPassword();
+    if (got == null || got.$1.trim().isEmpty || got.$2.isEmpty) return;
+    await _signIn(got.$1, got.$2);
+  }
+
+  Future<void> _signIn(String email, String password) async {
+    var step = await moz.signIn(email, password);
     while (mounted && (step == MozillaStep.needsCode || step == MozillaStep.needsUnblock)) {
       final unblock = step == MozillaStep.needsUnblock;
       final code = await _askCode(unblock: unblock);
@@ -112,10 +211,6 @@ class _MozillaPageState extends State<MozillaPage> {
       // A wrong code asks again; any other failure ends here with its message on the page.
       if (next == null && (moz.errorKey == 'mozBadCode' || moz.errorKey == 'mozBadUnblock')) continue;
       step = next;
-    }
-    if (step == MozillaStep.signedIn) {
-      _email.clear();
-      _password.clear();
     }
   }
 
@@ -183,11 +278,7 @@ class _MozillaPageState extends State<MozillaPage> {
   Future<void> _browserSignIn({bool other = false}) async {
     final title = tr(context, 'mozBrowserTitle');
     final close = tr(context, 'mozBrowserClose');
-    final added = await moz.signInWithBrowser(title: title, close: close, other: other);
-    if (added && mounted) {
-      _email.clear();
-      _password.clear();
-    }
+    await moz.signInWithBrowser(title: title, close: close, other: other);
   }
 
   Future<void> _signOut() async {
@@ -304,7 +395,8 @@ class _MozillaPageState extends State<MozillaPage> {
   }
 
   String _quotaText(BuildContext context, MozillaQuota q) {
-    if (q.unlimited) return tr(context, 'mozQuotaUnlimited');
+    // A flag of "no limit" is not taken for the truth: the account has a quota (see the text above), Mozilla just did not give it.
+    if (q.unlimited) return tr(context, 'mozQuotaUnknown');
     final left = tr(context, 'mozQuota', {'left': formatBytes(q.remaining), 'limit': formatBytes(q.limit)});
     final reset = q.reset;
     if (reset == null) return left;
@@ -316,76 +408,79 @@ class _MozillaPageState extends State<MozillaPage> {
     final busy = moz.busy;
     // After a browser sign-in that ended badly, the other way the page can hand the code over is offered.
     final retry = moz.errorKey == 'mozBrowserRefused' || moz.errorKey == 'mozBrowserFailed';
-    return _section(context, tr(context, moz.hasAccount ? 'mozSecAdd' : 'mozSecAccount'), [
-      if (moz.canSignInInBrowser) ...[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Text(tr(context, 'mozBrowserDesc'), style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13)),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: FilledButton.icon(
-            onPressed: busy ? null : _browserSignIn,
-            icon: const Icon(Icons.open_in_browser),
-            label: Text(tr(context, 'mozBrowserSignIn')),
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (!moz.hasAccount)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 12, bottom: 6),
+            child: Text(tr(context, 'mozSecAccount'), style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w600)),
           ),
-        ),
-        if (retry)
-          ListTile(
-            leading: const Icon(Icons.autorenew),
-            title: Text(tr(context, 'mozBrowserOther')),
-            onTap: busy ? null : () => _browserSignIn(other: true),
-          ),
-      ],
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        child: TextField(
-          controller: _email,
-          enabled: !busy,
-          keyboardType: TextInputType.emailAddress,
-          textDirection: TextDirection.ltr,
-          autocorrect: false,
-          enableSuggestions: false,
-          autofillHints: const [AutofillHints.email],
-          decoration: InputDecoration(labelText: tr(context, 'mozEmail'), border: const OutlineInputBorder()),
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-        child: TextField(
-          controller: _password,
-          enabled: !busy,
-          obscureText: !_showPassword,
-          textDirection: TextDirection.ltr,
-          autocorrect: false,
-          enableSuggestions: false,
-          onSubmitted: (_) => busy ? null : _signIn(),
-          decoration: InputDecoration(
-            labelText: tr(context, 'mozPassword'),
-            border: const OutlineInputBorder(),
-            suffixIcon: IconButton(
-              icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-              onPressed: () => setState(() => _showPassword = !_showPassword),
-            ),
-          ),
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: FilledButton.icon(
-          onPressed: busy ? null : _signIn,
+        FilledButton.tonalIcon(
+          onPressed: busy ? null : () => _addAccountSheet(retry: retry),
           icon: busy
               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.login),
-          label: Text(tr(context, 'mozSignIn')),
+              : const Icon(Icons.person_add_alt_1_outlined),
+          label: Text(tr(context, 'mozSecAdd')),
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
         ),
+      ]),
+    );
+  }
+
+  /// The ways to add an account, one tap each: Mozilla's own page, the e-mail and the password, a refresh token.
+  Future<void> _addAccountSheet({required bool retry}) async {
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(tr(c, 'mozSecAdd'), style: Theme.of(c).textTheme.titleLarge),
+            ),
+          ),
+          if (moz.canSignInInBrowser)
+            ListTile(
+              leading: const Icon(Icons.open_in_browser),
+              title: Text(tr(c, 'mozBrowserSignIn')),
+              subtitle: Text(tr(c, 'mozBrowserDesc'), maxLines: 3, overflow: TextOverflow.ellipsis),
+              onTap: () => Navigator.pop(c, 'browser'),
+            ),
+          if (moz.canSignInInBrowser && retry)
+            ListTile(
+              leading: const Icon(Icons.autorenew),
+              title: Text(tr(c, 'mozBrowserOther')),
+              onTap: () => Navigator.pop(c, 'other'),
+            ),
+          ListTile(
+            leading: const Icon(Icons.alternate_email),
+            title: Text(tr(c, 'mozWithEmail')),
+            onTap: () => Navigator.pop(c, 'email'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.key_outlined),
+            title: Text(tr(c, 'mozTokenOption')),
+            onTap: () => Navigator.pop(c, 'token'),
+          ),
+          const SizedBox(height: 8),
+        ]),
       ),
-      ListTile(
-        leading: const Icon(Icons.key_outlined),
-        title: Text(tr(context, 'mozTokenOption')),
-        onTap: busy ? null : _askToken,
-      ),
-    ]);
+    );
+    if (!mounted) return;
+    switch (pick) {
+      case 'browser':
+        await _browserSignIn();
+      case 'other':
+        await _browserSignIn(other: true);
+      case 'email':
+        await _signInWithEmail();
+      case 'token':
+        await _askToken();
+    }
   }
 
   Widget _account(BuildContext context) {
@@ -401,13 +496,18 @@ class _MozillaPageState extends State<MozillaPage> {
             subtitle: a.errorKey != null
                 ? Text(tr(context, a.errorKey!), style: TextStyle(color: scheme.error))
                 : (a.pass?.quota == null ? null : Text(_quotaText(context, a.pass!.quota!))),
-            trailing: moz.accounts.length > 1
-                ? IconButton(
-                    tooltip: tr(context, 'mozRemoveAccount'),
-                    icon: const Icon(Icons.close),
-                    onPressed: moz.busy ? null : () => _removeAccount(a),
-                  )
-                : null,
+            trailing: PopupMenuButton<String>(
+              enabled: !moz.busy,
+              onSelected: (v) {
+                if (v == 'use') moz.setActive(a.id);
+                if (v == 'remove') _removeAccount(a);
+              },
+              itemBuilder: (c) => [
+                if (a.id != moz.active?.id)
+                  PopupMenuItem(value: 'use', child: Text(tr(c, 'mozUseAccount'))),
+                PopupMenuItem(value: 'remove', child: Text(tr(c, 'mozRemoveAccount'), style: TextStyle(color: scheme.error))),
+              ],
+            ),
             onTap: moz.busy ? null : () => moz.setActive(a.id),
           ),
         ListTile(
@@ -433,25 +533,34 @@ class _MozillaPageState extends State<MozillaPage> {
           onChanged: moz.busy ? null : (v) => v ? moz.enable() : moz.disable(),
         ),
       ]),
+      _signInForm(context),
       if (places.isNotEmpty)
+        // The place is one dropdown (the list was long and filled the page).
         _section(context, tr(context, 'mozSecServer'), [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Text(tr(context, 'mozLocationHelp'), style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
-          ),
-          for (final p in places)
-            ListTile(
-              leading: Icon(p.code == moz.country ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                  color: p.code == moz.country ? scheme.primary : null),
-              title: Text(p.code == mozillaRecommendedCode ? tr(context, 'mozRecommended') : p.name),
-              subtitle: p.code == mozillaRecommendedCode ? null : Text(tr(context, 'mozCities', {'n': p.cities})),
-              onTap: moz.busy ? null : () => moz.setCountry(p.code),
+            padding: const EdgeInsets.all(16),
+            child: DropdownButtonFormField<String>(
+              isExpanded: true,
+              value: places.any((p) => p.code == moz.country) ? moz.country : null,
+              decoration: InputDecoration(
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              ),
+              menuMaxHeight: 420,
+              borderRadius: BorderRadius.circular(16),
+              items: [
+                for (final p in places)
+                  DropdownMenuItem(
+                    value: p.code,
+                    child: FlagName(
+                      p.code == mozillaRecommendedCode
+                          ? tr(context, 'mozRecommended')
+                          : '${mozillaFlag(p.code)} ${p.name}'.trim(),
+                    ),
+                  ),
+              ],
+              onChanged: moz.busy ? null : (v) => v == null ? null : moz.setCountry(v),
             ),
-          ListTile(
-            leading: const Icon(Icons.sync),
-            title: Text(tr(context, 'mozRefreshServers')),
-            subtitle: Text(tr(context, 'mozServersCount', {'n': moz.servers.length})),
-            onTap: moz.busy ? null : moz.refreshNow,
           ),
         ]),
       _section(context, tr(context, 'mozUsed'), [
@@ -521,8 +630,7 @@ class _MozillaPageState extends State<MozillaPage> {
                       ),
                   ]),
                 ),
-              if (moz.hasAccount) _account(context),
-              _signInForm(context),
+              if (moz.hasAccount) _account(context) else _signInForm(context),
               _relaySection(context),
               Padding(
                 padding: const EdgeInsets.only(top: 16),

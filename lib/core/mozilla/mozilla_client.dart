@@ -698,6 +698,13 @@ class MozillaServer {
 /// The reserved code of the location that the service picks (it is not a country).
 const mozillaRecommendedCode = 'REC';
 
+/// The flag emoji of a two-letter country [code] (empty for anything else, the recommended place included).
+String mozillaFlag(String code) {
+  final up = code.toUpperCase();
+  if (!RegExp(r'^[A-Z]{2}$').hasMatch(up)) return '';
+  return String.fromCharCodes([for (final c in up.codeUnits) 0x1F1E6 + c - 0x41]);
+}
+
 List<MozillaServer> mozillaServersOf(String body) {
   final out = <MozillaServer>[];
   final data = _json(body)['data'];
