@@ -30,6 +30,7 @@ const _servers = '''
 class _Mozilla {
   var passes = 0;
   var failPass = false;
+  var emptyServers = false;
   var viaRelay = 0;
 
   /// What each account (by its access token) has left; 40 GB for the ones not named.
@@ -68,7 +69,7 @@ class _Mozilla {
         'x-quota-reset': '2030-01-01T00:00:00Z',
       });
     }
-    if (url.host.contains('settings')) return const MozillaResponse(200, _servers);
+    if (url.host.contains('settings')) return MozillaResponse(200, emptyServers ? '{"data":[]}' : _servers);
     return const MozillaResponse(404, '{}');
   }
 }
@@ -135,6 +136,16 @@ void main() {
     test('is not in the list until it is turned on', () {
       expect(state.mozillaGroup.configs, isEmpty);
       expect(state.groups.contains(state.mozillaGroup), isFalse);
+    });
+
+    test('an empty list of servers does not take the place of the one there is', () async {
+      expect(await c.useToken('refresh-token-0123456789'), isTrue);
+      final before = state.mozillaGroup.configs.length;
+      moz.emptyServers = true;
+      await c.refreshNow();
+      expect(c.errorKey, isNull);
+      expect(c.servers, isNotEmpty);
+      expect(state.mozillaGroup.configs.length, before);
     });
 
     test('a token signs in: one server for each place, the recommended one the chosen one, the quota known', () async {

@@ -3,12 +3,11 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import '../core/mozilla/mozilla_client.dart' show MozillaQuota, mozillaFlag, mozillaRecommendedCode, mozillaRelayAddress;
+import '../core/mozilla/mozilla_client.dart' show MozillaQuota, mozillaRelayAddress;
 import '../core/usage_stats.dart' show formatBytes;
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
 import '../state/mozilla_controller.dart';
-import '../widgets/flag_name.dart';
 import '../widgets/option_tile.dart' show SwitchOption;
 
 /// What went wrong last in the words of the app (null for nothing), with no technical detail after it: for the places that are
@@ -485,7 +484,6 @@ class _MozillaPageState extends State<MozillaPage> {
 
   Widget _account(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final places = moz.locations;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _section(context, tr(context, moz.accounts.length > 1 ? 'mozSecAccounts' : 'mozSecAccount'), [
         for (final a in moz.accounts)
@@ -534,35 +532,6 @@ class _MozillaPageState extends State<MozillaPage> {
         ),
       ]),
       _signInForm(context),
-      if (places.isNotEmpty)
-        // The place is one dropdown (the list was long and filled the page).
-        _section(context, tr(context, 'mozSecServer'), [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: DropdownButtonFormField<String>(
-              isExpanded: true,
-              value: places.any((p) => p.code == moz.country) ? moz.country : null,
-              decoration: InputDecoration(
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              ),
-              menuMaxHeight: 420,
-              borderRadius: BorderRadius.circular(16),
-              items: [
-                for (final p in places)
-                  DropdownMenuItem(
-                    value: p.code,
-                    child: FlagName(
-                      p.code == mozillaRecommendedCode
-                          ? tr(context, 'mozRecommended')
-                          : '${mozillaFlag(p.code)} ${p.name}'.trim(),
-                    ),
-                  ),
-              ],
-              onChanged: moz.busy ? null : (v) => v == null ? null : moz.setCountry(v),
-            ),
-          ),
-        ]),
       _section(context, tr(context, 'mozUsed'), [
         ListTile(
           leading: const Icon(Icons.arrow_downward),

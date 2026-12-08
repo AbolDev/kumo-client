@@ -116,8 +116,12 @@ class MozillaController extends ChangeNotifier {
   /// for a network that blocks them. Empty: the calls go straight to Mozilla.
   String relay = '';
 
-  // True when a direct attempt failed with a network error and the built-in relay is now being used as a fallback.
-  bool _useBuiltInRelay = false;
+  // When a direct attempt failed with a network error the built-in relay is used as a fallback, for a while only: the network may
+  // be back, and the relay is the slower way (and one that the edge turns calls away from).
+  var _relayUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _relayFor = Duration(minutes: 10);
+  bool get _useBuiltInRelay => DateTime.now().isBefore(_relayUntil);
+  set _useBuiltInRelay(bool value) => _relayUntil = value ? DateTime.now().add(_relayFor) : DateTime.fromMillisecondsSinceEpoch(0);
 
   /// Whether the servers are in the list. Off by default.
   bool enabled = false;
@@ -842,6 +846,8 @@ class MozillaController extends ChangeNotifier {
       servers = before.$2;
       _serversAt = before.$3;
       _activeId = before.$4;
+      // An account made for this sign-in does not stay when it did not get through.
+      if (known == null) accounts.remove(account);
       rethrow;
     }
   }
@@ -1058,6 +1064,8 @@ class MozillaController extends ChangeNotifier {
         await _apply();
         _schedule();
       }).timeout(wait);
+    } on TimeoutException {
+      // Not an error of the network: the connection goes on with the pass it has, and the renewal that is still running is kept.
     } catch (e) {
       _explain(e);
     } finally {
@@ -1085,8 +1093,12 @@ class MozillaController extends ChangeNotifier {
       }
       if (failed != null) throw failed;
       try {
-        servers = await c.servers();
-        _serversAt = DateTime.now().millisecondsSinceEpoch;
+        // An empty list is not taken in place of the one there is.
+        final fresh = await c.servers();
+        if (fresh.isNotEmpty) {
+          servers = fresh;
+          _serversAt = DateTime.now().millisecondsSinceEpoch;
+        }
       } catch (_) {
         // the list there is stays
       }
