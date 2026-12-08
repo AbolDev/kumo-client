@@ -294,6 +294,28 @@ void main() {
       expect(browser.calls.first.headers.containsKey('Cookie'), isFalse);
     });
 
+    test('an empty-bodied 400 (the edge turning the call away) moves the calls to the browser transport', () async {
+      final first = _Fake([const MozillaResponse(400, '')]);
+      final browser = _Fake([_ok({'sessionToken': _sessionToken, 'verified': true})]);
+      var asked = 0;
+      final client = MozillaClient(first.send, onBlocked: () async {
+        asked++;
+        return browser.send;
+      });
+      final session = await client.signIn('user@example.com', 'secret');
+      expect(session.verified, isTrue);
+      expect(asked, 1);
+      expect(first.calls.length, 1);
+    });
+
+    test('a 400 with no errno says what carried it', () async {
+      final fake = _Fake([const MozillaResponse(400, '<html>bad  request</html>', {'server': 'cloudflare'})]);
+      await expectLater(
+        MozillaClient(fake.send).signIn('user@example.com', 'secret'),
+        throwsA(isA<MozillaException>().having((e) => e.message, 'message', allOf(contains('bad request'), contains('server=cloudflare')))),
+      );
+    });
+
     test('a CAPTCHA the user gives up ends the call and does not move it to the browser', () async {
       final fake = _Fake([const MozillaResponse(406, '')]);
       var asked = 0;

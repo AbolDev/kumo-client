@@ -255,7 +255,15 @@ MozillaException _error(MozillaResponse r) {
   final j = _json(r.body);
   final errno = j['errno'] is int ? j['errno'] as int : 0;
   final said = (j['message'] ?? j['error'] ?? '').toString();
-  return MozillaException('HTTP ${r.status}${errno == 0 ? '' : ' (errno $errno)'}${said.isEmpty ? '' : ': $said'}',
+  // An answer that is not the account server's own (no errno, no message) is told by what it carries, so that the one that sent it
+  // (the edge, a relay, a page) can be known from the text.
+  var detail = '';
+  if (errno == 0 && said.isEmpty) {
+    final body = r.body.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final from = [for (final h in const ['server', 'via', 'x-served-by', 'content-type']) if ((r.headers[h] ?? '').isNotEmpty) '$h=${r.headers[h]}'];
+    detail = ' [${body.isEmpty ? 'empty body' : body.substring(0, body.length > 100 ? 100 : body.length)}${from.isEmpty ? '' : '; ${from.join('; ')}'}]';
+  }
+  return MozillaException('HTTP ${r.status}${errno == 0 ? '' : ' (errno $errno)'}${said.isEmpty ? '' : ': $said'}$detail',
       status: r.status, errno: errno);
 }
 
@@ -388,6 +396,12 @@ class MozillaClient {
       {Future<MozillaResponse?> Function(int solved)? on406}) async {
     for (var solved = 0;; solved++) {
       final r = await req();
+      // The account server's own 400 always says why (an errno); one with an empty body is the edge turning the call away (as it
+      // does to a call that reaches it from a relay's address), which only the browser's transport gets past.
+      if (r.status == 400 && r.body.trim().isEmpty && !_inBrowser && await _moveToBrowser()) {
+        solved = -1;
+        continue;
+      }
       if (r.status != 406) return r;
       if (on406 != null) {
         final other = await on406(solved);
