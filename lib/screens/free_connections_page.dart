@@ -101,8 +101,8 @@ class FreeConnectionsPage extends StatelessWidget {
                 icon: null,
                 title: tr(context, 'warpTitle'),
                 description: tr(context, 'freeWarpDesc'),
-                status: warp.error ??
-                    (!warp.enabled && !warp.hasAccount ? tr(context, 'freeOnWillSetUp') : null),
+                // The technical error text lives on the WARP page; here it stays quiet.
+                status: !warp.enabled && !warp.hasAccount && warp.error == null ? tr(context, 'freeOnWillSetUp') : null,
                 value: warp.enabled,
                 busy: warp.busy,
                 // The first turn-on makes the account, which can take a while.

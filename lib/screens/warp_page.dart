@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold, SwitchOption, TileGuard;
+import '../widgets/option_tile.dart' show ErrorDetail, SettingsCard, SettingsHeading, SettingsScaffold, SwitchOption, TileGuard;
+import '../widgets/prompt_dialog.dart';
+import '../widgets/ways_sheet.dart';
 import '../widgets/kumo_mark.dart';
 
 import '../core/net_options.dart' show fingerprints;
@@ -57,202 +59,128 @@ class _WarpPageState extends State<WarpPage> {
   }
 
   Future<void> _remove() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        content: Text(tr(c, 'warpRemoveAsk')),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(tr(c, 'warpRemove'))),
-        ],
-      ),
-    );
-    if (ok == true) await warp.remove();
+    final ok = await showConfirm(context,
+        title: tr(context, 'warpRemoveAsk'),
+        icon: Icons.delete_outline,
+        confirm: tr(context, 'warpRemove'),
+        destructive: true);
+    if (ok) await warp.remove();
   }
 
   /// Asks for a WARP+ license key; WARP is bound to it when the key has the shape of one.
   Future<void> _askLicense() async {
-    final input = TextEditingController(text: warp.license);
-    String? problem;
-    final key = await showDialog<String>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, setState) => AlertDialog(
-          title: Text(tr(c, 'warpLicense')),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(tr(c, 'warpLicenseHelp'), style: Theme.of(c).textTheme.bodySmall),
-            const SizedBox(height: 12),
-            TextField(
-              controller: input,
-              autofocus: true,
-              textDirection: TextDirection.ltr,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                labelText: tr(c, 'warpLicenseKey'),
-                hintText: 'xxxxxxxx-xxxxxxxx-xxxxxxxx',
-                errorText: problem == null ? null : tr(c, problem!),
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ]),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(c), child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
-            TextButton(
-              onPressed: () {
-                final ok = warpLicenseOf(input.text);
-                if (ok == null) {
-                  setState(() => problem = 'warpLicenseBad');
-                } else {
-                  Navigator.pop(c, ok);
-                }
-              },
-              child: Text(tr(c, 'warpLicenseApply')),
-            ),
-          ],
+    final bad = tr(context, 'warpLicenseBad');
+    final values = await showForm(
+      context,
+      title: tr(context, 'warpLicense'),
+      icon: Icons.workspace_premium_outlined,
+      message: tr(context, 'warpLicenseHelp'),
+      confirm: tr(context, 'warpLicenseApply'),
+      fields: [
+        PromptField(
+          label: tr(context, 'warpLicenseKey'),
+          hint: 'xxxxxxxx-xxxxxxxx-xxxxxxxx',
+          initial: warp.license,
+          ltr: true,
         ),
-      ),
+      ],
+      check: (v) async => warpLicenseOf(v.first) == null ? PromptProblem(bad) : null,
     );
-    input.dispose();
+    final key = values == null ? null : warpLicenseOf(values.first);
     if (key != null) await warp.setLicense(key);
   }
 
   /// Asks for the keys of an account the user has (a WireGuard profile, or JSON) and uses them in place of one made here.
   Future<void> _askImport() async {
-    final input = TextEditingController();
-    final reserved = TextEditingController();
-    String? problem;
-    final keys = await showDialog<WarpAccount>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, setState) => AlertDialog(
-          title: Text(tr(c, 'warpImport')),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(tr(c, 'warpImportHelp'), style: Theme.of(c).textTheme.bodySmall),
-              const SizedBox(height: 12),
-              TextField(
-                controller: input,
-                autofocus: true,
-                minLines: 5,
-                maxLines: 8,
-                textDirection: TextDirection.ltr,
-                autocorrect: false,
-                enableSuggestions: false,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                decoration: InputDecoration(
-                  labelText: tr(c, 'warpImportText'),
-                  hintText: 'PrivateKey = …\nAddress = 172.16.0.2/32, 2606:4700:…/128',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: reserved,
-                textDirection: TextDirection.ltr,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: tr(c, 'warpImportReservedLabel'),
-                  hintText: '12, 34, 56',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              if (problem != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(tr(c, problem!), style: TextStyle(color: Theme.of(c).colorScheme.error)),
-                ),
-            ]),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(c), child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
-            TextButton(
-              onPressed: () {
-                final r = parseWarpAccount(input.text, reserved: reserved.text);
-                if (r.account == null) {
-                  setState(() => problem = r.problem);
-                } else {
-                  Navigator.pop(c, r.account);
-                }
-              },
-              child: Text(tr(c, 'warpImportUse')),
-            ),
-          ],
+    WarpAccount? account;
+    final values = await showForm(
+      context,
+      title: tr(context, 'warpImport'),
+      icon: Icons.vpn_key_outlined,
+      message: tr(context, 'warpImportHelp'),
+      confirm: tr(context, 'warpImportUse'),
+      fields: [
+        PromptField(
+          label: tr(context, 'warpImportText'),
+          hint: 'PrivateKey = …\nAddress = 172.16.0.2/32, 2606:4700:…/128',
+          lines: 5,
+          maxLines: 8,
+          ltr: true,
         ),
-      ),
+        PromptField(label: tr(context, 'warpImportReservedLabel'), hint: '12, 34, 56', ltr: true),
+      ],
+      check: (v) async {
+        final r = parseWarpAccount(v[0], reserved: v[1]);
+        account = r.account;
+        return r.account == null ? PromptProblem(tr(context, r.problem ?? 'warpImportEmpty'), field: 0) : null;
+      },
     );
-    input.dispose();
-    reserved.dispose();
+    final keys = values == null ? null : account;
     if (keys != null) await warp.importAccount(keys);
   }
 
   /// Asks for the team and the Service Token of an organization (Cloudflare One / Zero Trust) and enrols this device in it.
   Future<void> _askOrg() async {
-    final team = TextEditingController(text: warp.org);
-    final id = TextEditingController();
-    final secret = TextEditingController();
-    String? problem;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => StatefulBuilder(
-        builder: (c, setState) => AlertDialog(
-          title: Text(tr(c, 'warpOrg')),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(tr(c, 'warpOrgHelp'), style: Theme.of(c).textTheme.bodySmall),
-              const SizedBox(height: 12),
-              for (final (controller, label, hint, hidden) in [
-                (team, 'warpOrgTeam', 'my-team', false),
-                (id, 'warpOrgId', 'xxxxxxxx.access', false),
-                (secret, 'warpOrgSecret', '', true),
-              ]) ...[
-                TextField(
-                  controller: controller,
-                  obscureText: hidden,
-                  textDirection: TextDirection.ltr,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    labelText: tr(c, label),
-                    hintText: hint.isEmpty ? null : hint,
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (problem != null) Text(tr(c, problem!), style: TextStyle(color: Theme.of(c).colorScheme.error)),
-            ]),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(c), child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
-            TextButton(
-              onPressed: () {
-                if (zeroTrustTeamOf(team.text) == null) {
-                  setState(() => problem = 'warpOrgTeamBad');
-                } else if (id.text.trim().isEmpty || secret.text.trim().isEmpty) {
-                  setState(() => problem = 'warpOrgTokenBad');
-                } else {
-                  Navigator.pop(c, true);
-                }
-              },
-              child: Text(tr(c, 'warpOrgJoin')),
-            ),
-          ],
-        ),
-      ),
+    final teamBad = tr(context, 'warpOrgTeamBad');
+    final tokenBad = tr(context, 'warpOrgTokenBad');
+    final values = await showForm(
+      context,
+      title: tr(context, 'warpOrg'),
+      icon: Icons.business_outlined,
+      message: tr(context, 'warpOrgHelp'),
+      confirm: tr(context, 'warpOrgJoin'),
+      fields: [
+        PromptField(label: tr(context, 'warpOrgTeam'), hint: 'my-team', initial: warp.org, ltr: true),
+        PromptField(label: tr(context, 'warpOrgId'), hint: 'xxxxxxxx.access', ltr: true),
+        PromptField(label: tr(context, 'warpOrgSecret'), secret: true),
+      ],
+      check: (v) async {
+        if (zeroTrustTeamOf(v[0]) == null) return PromptProblem(teamBad, field: 0);
+        if (v[1].trim().isEmpty || v[2].trim().isEmpty) return PromptProblem(tokenBad, field: 2);
+        return null;
+      },
     );
-    final values = (team.text, id.text, secret.text);
-    team.dispose();
-    id.dispose();
-    secret.dispose();
-    if (ok == true) await warp.joinOrganization(values.$1, values.$2, values.$3);
+    if (values != null) await warp.joinOrganization(values[0], values[1], values[2]);
   }
+
+  /// How the account of one's own stands, for the line under its button: what is in use (null when nothing is).
+  String? _ownSummary() {
+    final parts = [
+      if (warp.license.isNotEmpty)
+        tr(context, 'warpLicenseSet', {'key': '••••-${warp.license.substring(warp.license.length - 4)}'}),
+      if (warp.org.isNotEmpty) tr(context, 'warpOrgOn', {'team': warp.org}),
+      if (warp.imported) tr(context, 'warpImportOn'),
+    ];
+    return parts.isEmpty ? null : parts.join('\n');
+  }
+
+  /// The three ways to use an account of one's own, behind one button: each says how it stands now.
+  Future<void> _ownAccount() => showWays(
+        context,
+        title: tr(context, 'warpSecOwn'),
+        ways: [
+          Way(
+            icon: Icons.workspace_premium_outlined,
+            title: tr(context, 'warpLicense'),
+            description: warp.license.isEmpty
+                ? tr(context, 'warpLicenseDesc')
+                : tr(context, 'warpLicenseSet', {'key': '••••-${warp.license.substring(warp.license.length - 4)}'}),
+            onTap: _askLicense,
+          ),
+          Way(
+            icon: Icons.business_outlined,
+            title: tr(context, 'warpOrg'),
+            description: warp.org.isEmpty ? tr(context, 'warpOrgDesc') : tr(context, 'warpOrgOn', {'team': warp.org}),
+            onTap: _askOrg,
+          ),
+          Way(
+            icon: Icons.vpn_key_outlined,
+            title: tr(context, 'warpImport'),
+            description: warp.imported ? tr(context, 'warpImportOn') : tr(context, 'warpImportDesc'),
+            onTap: _askImport,
+          ),
+        ],
+      );
 
   /// The uTLS fingerprint of the MASQUE ways over HTTP/2 (some networks cut one name of client and pass another).
   Future<void> _pickFingerprint() async {
@@ -437,11 +365,7 @@ class _WarpPageState extends State<WarpPage> {
                       ),
                   ]),
                 ]),
-                if (warp.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(warp.error!, style: TextStyle(color: scheme.error)),
-                  ),
+                if (warp.error != null) ErrorDetail(warp.error!),
                 // Finding a way that works: every method is a server of the WARP group on the main screen (tested
                 // and picked there); these move the one in use to another address or port.
                 ..._section(context, tr(context, 'warpSecWays'), [
@@ -525,32 +449,18 @@ class _WarpPageState extends State<WarpPage> {
                   ),
                 ]),
               ],
-              if (!warp.hasAccount && warp.error != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(warp.error!, style: TextStyle(color: scheme.error)),
-                ),
+              if (!warp.hasAccount && warp.error != null) ErrorDetail(warp.error!),
               // An account of the user's own: a WARP+ license key, or the keys of an account made elsewhere.
-              ..._section(context, tr(context, 'warpSecOwn'), [
+              // An account of the user's own: a WARP+ license key, a team of an organization or the keys of an account made
+              // elsewhere: three ways behind one button, each saying how it stands.
+              const SettingsHeading(null),
+              SettingsCard(children: [
                 ListTile(
-                  leading: const Icon(Icons.workspace_premium_outlined),
-                  title: Text(tr(context, 'warpLicense')),
-                  subtitle: Text(warp.license.isEmpty
-                      ? tr(context, 'warpLicenseDesc')
-                      : tr(context, 'warpLicenseSet', {'key': '••••-${warp.license.substring(warp.license.length - 4)}'})),
-                  onTap: warp.busy || warp.scanning ? null : _askLicense,
-                ),
-                ListTile(
-                  leading: const Icon(Icons.business_outlined),
-                  title: Text(tr(context, 'warpOrg')),
-                  subtitle: Text(warp.org.isEmpty ? tr(context, 'warpOrgDesc') : tr(context, 'warpOrgOn', {'team': warp.org})),
-                  onTap: warp.busy || warp.scanning ? null : _askOrg,
-                ),
-                ListTile(
-                  leading: const Icon(Icons.vpn_key_outlined),
-                  title: Text(tr(context, 'warpImport')),
-                  subtitle: Text(warp.imported ? tr(context, 'warpImportOn') : tr(context, 'warpImportDesc')),
-                  onTap: warp.busy || warp.scanning ? null : _askImport,
+                  leading: const Icon(Icons.manage_accounts_outlined),
+                  title: Text(tr(context, 'warpSecOwn')),
+                  subtitle: _ownSummary() == null ? null : Text(_ownSummary()!),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: warp.busy || warp.scanning ? null : _ownAccount,
                 ),
               ]),
               ..._section(context, tr(context, 'warpSecProfile'), [

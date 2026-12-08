@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../l10n/extra.dart';
+import 'prompt_dialog.dart' show PromptShell, showConfirm;
 
 /// The title of a group of rows in Settings: each one among a section's rows starts a new card under its title.
 /// Quiet on purpose: sentence case, the size of a label, in the colour of the app. Without a title it is only
@@ -22,6 +23,25 @@ class SettingsHeading extends StatelessWidget {
         child: Text(text,
             style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary, fontWeight: FontWeight.w700)),
       ),
+    );
+  }
+}
+
+/// The technical text of an error (what the network or a server answered), on the page it belongs to: small, muted,
+/// selectable to be copied, at most three lines. A row or a list shows a sentence instead, never this.
+class ErrorDetail extends StatelessWidget {
+  const ErrorDetail(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: SelectableText(text,
+          maxLines: 3,
+          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
     );
   }
 }
@@ -555,27 +575,18 @@ class InfoSwitchTile extends StatelessWidget {
 /// A dialog with the whole description of an option.
 Future<void> showInfo(BuildContext context, String title, String text) => showDialog<void>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(title),
-        content: SingleChildScrollView(child: Text(text)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: Text(MaterialLocalizations.of(dialog).okButtonLabel)),
-        ],
+      builder: (dialog) => PromptShell(
+        title: title,
+        icon: Icons.info_outline,
+        child: Text(text, style: Theme.of(dialog).textTheme.bodyMedium?.copyWith(height: 1.45)),
+        actions: FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          onPressed: () => Navigator.pop(dialog),
+          child: Text(MaterialLocalizations.of(dialog).okButtonLabel),
+        ),
       ),
     );
 
 /// Asks whether to put a section's options back to their defaults.
-Future<bool> confirmReset(BuildContext context) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        content: Text(tr(dialog, 'resetSectionAsk')),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialog, false),
-              child: Text(MaterialLocalizations.of(dialog).cancelButtonLabel)),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(tr(dialog, 'resetSectionDo'))),
-        ],
-      ),
-    ) ??
-    false;
+Future<bool> confirmReset(BuildContext context) => showConfirm(context,
+    title: tr(context, 'resetSectionAsk'), icon: Icons.restore, confirm: tr(context, 'resetSectionDo'));

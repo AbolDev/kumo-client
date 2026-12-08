@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../widgets/option_tile.dart' show SettingsCard, SwitchOption, TonalCard;
+import '../widgets/prompt_dialog.dart' show PromptField, PromptShell, showForm;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../core/clean_ip.dart';
@@ -496,6 +497,42 @@ class _CleanIpPageState extends State<CleanIpPage> {
     if (mounted) setState(_targets.clear);
   }
 
+  Future<void> _editList() async {
+    final values = await showForm(
+      context,
+      title: tr(context, 'cleanIpList'),
+      icon: Icons.list_alt,
+      fields: [
+        PromptField(
+          label: tr(context, 'cleanIpList'),
+          helper: tr(context, 'cleanIpListHint'),
+          initial: _custom.text,
+          lines: 6,
+          maxLines: 12,
+          ltr: true,
+        ),
+      ],
+    );
+    if (values != null && mounted) setState(() => _custom.text = values.first);
+  }
+
+  Future<void> _editPorts() async {
+    final values = await showForm(
+      context,
+      title: tr(context, 'cleanIpPorts'),
+      icon: Icons.settings_ethernet,
+      fields: [
+        PromptField(label: tr(context, 'cleanIpPorts'), initial: _ports.text, keyboard: TextInputType.number, ltr: true),
+        PromptField(label: tr(context, 'cleanIpSni'), helper: tr(context, 'cleanIpSniHint'), initial: _sni.text, ltr: true),
+      ],
+    );
+    if (values != null && mounted) {
+      setState(() {
+        _ports.text = values[0];
+        _sni.text = values[1];
+      });
+    }
+  }
   Future<void> _loadFile() async {
     try {
       final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['txt', 'csv', 'list'], withData: true);
@@ -903,52 +940,42 @@ class _CleanIpPageState extends State<CleanIpPage> {
         ]),
         if (_cdn == null) ...[
           const SizedBox(height: 12),
-          TextField(
-            controller: _custom,
-            maxLines: 6,
-            minLines: 3,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(
-              labelText: tr(context, 'cleanIpList'),
-              helperText: tr(context, 'cleanIpListHint'),
-              helperMaxLines: 4,
-              errorText: _listError,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(onPressed: _loadFile, icon: const Icon(Icons.file_open_outlined), label: Text(tr(context, 'cleanIpFile'))),
-          ),
-        ],
-        if (!_withServer) ...[
-          const SizedBox(height: 16),
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(
-              child: TextField(
-                controller: _ports,
-                keyboardType: TextInputType.number,
-                textDirection: TextDirection.ltr,
-                decoration: InputDecoration(labelText: tr(context, 'cleanIpPorts'), border: const OutlineInputBorder()),
+          // The addresses of one's own: the list is typed in a dialog, or loaded from a file.
+          SettingsCard(children: [
+            ListTile(
+              leading: const Icon(Icons.list_alt),
+              title: Text(tr(context, 'cleanIpList')),
+              subtitle: Text(
+                _listError ?? (_custom.text.trim().isEmpty ? tr(context, 'cleanIpListHint') : _custom.text.trim()),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textDirection: _listError == null && _custom.text.trim().isNotEmpty ? TextDirection.ltr : null,
+                style: _listError == null ? null : TextStyle(color: scheme.error),
               ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _editList,
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              flex: 2,
-              child: TextField(
-                controller: _sni,
-                textDirection: TextDirection.ltr,
-                decoration: InputDecoration(
-                  labelText: tr(context, 'cleanIpSni'),
-                  helperText: tr(context, 'cleanIpSniHint'),
-                  helperMaxLines: 3,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
+            ListTile(
+              leading: const Icon(Icons.file_open_outlined),
+              title: Text(tr(context, 'cleanIpFile')),
+              onTap: _loadFile,
             ),
           ]),
         ],
-        // A user list sets its own addresses; the number only says how many are drawn from ranges.
+        if (!_withServer) ...[
+          const SizedBox(height: 12),
+          // The ports and the name sent in the handshake: two fields in a dialog, the values shown in the row.
+          SettingsCard(children: [
+            ListTile(
+              leading: const Icon(Icons.settings_ethernet),
+              title: Text(tr(context, 'cleanIpPorts')),
+              subtitle: Text([_ports.text.trim(), _sni.text.trim()].where((s) => s.isNotEmpty).join(' · '),
+                  textDirection: TextDirection.ltr),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _editPorts,
+            ),
+          ]),
+        ],        // A user list sets its own addresses; the number only says how many are drawn from ranges.
         _section(tr(context, 'cleanIpHowMany')),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final n in cleanIpCountChoices)
@@ -1341,23 +1368,25 @@ class _CleanIpPageState extends State<CleanIpPage> {
 
   void _about() => showDialog<void>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: Text(tr(context, 'cleanIpTitle')),
-          content: SingleChildScrollView(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Text(tr(context, 'cleanIpModeServer'), style: Theme.of(context).textTheme.titleSmall),
-              const SizedBox(height: 4),
-              Text(tr(context, 'cleanIpDesc')),
-              const SizedBox(height: 16),
-              Text(tr(context, 'cleanIpModeOnly'), style: Theme.of(context).textTheme.titleSmall),
-              const SizedBox(height: 4),
-              Text(tr(context, 'cleanIpOnlyDesc')),
-            ]),
+        builder: (context) => PromptShell(
+          title: tr(context, 'cleanIpTitle'),
+          icon: Icons.travel_explore,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(tr(context, 'cleanIpModeServer'), style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(tr(context, 'cleanIpDesc')),
+            const SizedBox(height: 16),
+            Text(tr(context, 'cleanIpModeOnly'), style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(tr(context, 'cleanIpOnlyDesc')),
+          ]),
+          actions: FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            onPressed: () => Navigator.pop(context),
+            child: Text(MaterialLocalizations.of(context).okButtonLabel),
           ),
-          actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(MaterialLocalizations.of(context).okButtonLabel))],
         ),
       );
-
   @override
   Widget build(BuildContext context) {
     final results = _found != null && !_running;
