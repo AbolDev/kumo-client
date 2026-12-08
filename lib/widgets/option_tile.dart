@@ -61,11 +61,126 @@ class SettingsCard extends StatelessWidget {
                 indent: dividerIndent,
                 color: scheme.outlineVariant.withValues(alpha: 0.6),
               ),
-            c,
+            // A plain [ListTile] with a long description gets the same cut and information button as the other rows.
+            c is ListTile ? _TileGuard(c) : c,
           ],
         ]),
       ),
     );
+  }
+}
+
+/// The most lines a description takes under an option; a longer one is cut and the whole text is behind an
+/// information button.
+const descriptionLines = 2;
+
+/// The text a widget shows, when it is a [Text] or a row of them (the title of an option, with or without its tag).
+String? plainText(Widget? w) {
+  if (w is Text) return w.data ?? w.textSpan?.toPlainText();
+  if (w is Flexible) return plainText(w.child);
+  if (w is Row) {
+    for (final c in w.children) {
+      final t = plainText(c);
+      if (t != null) return t;
+    }
+  }
+  return null;
+}
+
+/// Whether [text] takes more than [descriptionLines] lines in [width], as it is drawn with [base] and its own style.
+bool _overflows(BuildContext context, Text text, TextStyle? base, double width) {
+  final data = text.data;
+  if (data == null || data.isEmpty || !width.isFinite || width <= 0) return false;
+  // A description the caller has cut itself is left as it is.
+  if (text.maxLines != null) return false;
+  final painter = TextPainter(
+    text: TextSpan(text: data, style: DefaultTextStyle.of(context).style.merge(base).merge(text.style)),
+    textDirection: text.textDirection ?? Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    locale: text.locale ?? Localizations.maybeLocaleOf(context),
+    maxLines: descriptionLines,
+  )..layout(maxWidth: width);
+  final over = painter.didExceedMaxLines;
+  painter.dispose();
+  return over;
+}
+
+/// [text] cut to [descriptionLines] lines with an ellipsis.
+Text _cut(Text text) => Text(text.data!,
+    style: text.style,
+    textAlign: text.textAlign,
+    textDirection: text.textDirection,
+    maxLines: descriptionLines,
+    overflow: TextOverflow.ellipsis);
+
+/// The small button that opens the whole description of an option.
+Widget infoButton(BuildContext context, String title, String text) => IconButton(
+      tooltip: tr(context, 'moreInfo'),
+      icon: const Icon(Icons.info_outline, size: 20),
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      onPressed: () => showInfo(context, title, text),
+    );
+
+/// Gives [builder] the description of an option as it is to be shown: whole when it fits in [descriptionLines] lines at
+/// the width it has, otherwise cut, with the information button for the whole text. Only a plain [Text] is cut.
+class _Folded extends StatelessWidget {
+  const _Folded({required this.title, required this.subtitle, required this.style, required this.builder});
+
+  final Widget title;
+  final Widget? subtitle;
+
+  /// The style the description is drawn in under the option.
+  final TextStyle? style;
+  final Widget Function(Widget? subtitle, Widget? info) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final sub = subtitle;
+      if (sub is Text && _overflows(context, sub, style, constraints.maxWidth)) {
+        return builder(_cut(sub), infoButton(context, plainText(title) ?? '', sub.data!));
+      }
+      return builder(sub, null);
+    });
+  }
+}
+
+/// A [ListTile] in a [SettingsCard]: a description that takes more than [descriptionLines] lines is cut, with the
+/// information button at the end of the row. Tiles with something else than an icon at the end (a value, a menu) are
+/// left as they are: their text has a width that is not known here.
+class _TileGuard extends StatelessWidget {
+  const _TileGuard(this.tile);
+
+  final ListTile tile;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final sub = tile.subtitle;
+      final end = tile.trailing;
+      if (sub is! Text || (end != null && end is! Icon)) return tile;
+      var width = constraints.maxWidth - (tile.contentPadding?.horizontal ?? 32);
+      if (tile.leading != null) width -= 40;
+      if (end != null) width -= 40;
+      final style = Theme.of(context).textTheme.bodyMedium;
+      if (!_overflows(context, sub, style, width)) return tile;
+      return ListTile(
+        key: tile.key,
+        leading: tile.leading,
+        title: tile.title,
+        subtitle: _cut(sub),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          infoButton(context, plainText(tile.title) ?? '', sub.data!),
+          if (end != null) end,
+        ]),
+        onTap: tile.onTap,
+        onLongPress: tile.onLongPress,
+        enabled: tile.enabled,
+        dense: tile.dense,
+        contentPadding: tile.contentPadding,
+      );
+    });
   }
 }
 
@@ -214,23 +329,29 @@ class SwitchOption extends StatelessWidget {
                 child: IconTheme.merge(data: IconThemeData(color: faded(scheme.primary)), child: secondary!),
               ),
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Expanded(child: DefaultTextStyle.merge(style: titleStyle, child: title)),
-                  if (titleTrailing != null) titleTrailing!,
-                  const SizedBox(width: 12),
-                  Switch(
-                    value: value,
-                    onChanged: onChanged,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
+              child: _Folded(
+                title: title,
+                subtitle: subtitle,
+                style: subtitleStyle,
+                builder: (sub, info) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Expanded(child: DefaultTextStyle.merge(style: titleStyle, child: title)),
+                    if (titleTrailing != null) titleTrailing!,
+                    if (info != null) info,
+                    const SizedBox(width: 12),
+                    Switch(
+                      value: value,
+                      onChanged: onChanged,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ]),
+                  if (sub != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: DefaultTextStyle.merge(style: subtitleStyle, child: sub),
+                    ),
                 ]),
-                if (subtitle != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: DefaultTextStyle.merge(style: subtitleStyle, child: subtitle!),
-                  ),
-              ]),
+              ),
             ),
           ]),
         ),
@@ -250,6 +371,7 @@ class ValueOption extends StatelessWidget {
     this.subtitle,
     this.value,
     this.trailing,
+    this.below,
     required this.onTap,
   });
 
@@ -263,6 +385,9 @@ class ValueOption extends StatelessWidget {
 
   /// An arrow or a check mark after the value.
   final Widget? trailing;
+
+  /// Something under the description that is not text to be cut (a code to copy).
+  final Widget? below;
   final VoidCallback? onTap;
 
   @override
@@ -282,32 +407,39 @@ class ValueOption extends StatelessWidget {
               child: IconTheme.merge(data: IconThemeData(color: faded(scheme.primary)), child: icon),
             ),
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 40),
-                  child: Row(children: [
-                    Expanded(
-                      child: DefaultTextStyle.merge(
-                          style: theme.textTheme.bodyLarge?.copyWith(color: faded(scheme.onSurface)), child: title),
-                    ),
-                    if (value != null) ...[
-                      const SizedBox(width: 12),
-                      Text(value!, style: theme.textTheme.bodyMedium?.copyWith(color: faded(scheme.onSurfaceVariant))),
-                    ],
-                    if (trailing != null) ...[
-                      const SizedBox(width: 8),
-                      IconTheme.merge(data: IconThemeData(color: faded(scheme.onSurfaceVariant)), child: trailing!),
-                    ],
-                  ]),
-                ),
-                if (subtitle != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: DefaultTextStyle.merge(
-                        style: theme.textTheme.bodyMedium?.copyWith(color: faded(scheme.onSurfaceVariant)),
-                        child: subtitle!),
+              child: _Folded(
+                title: title,
+                subtitle: subtitle,
+                style: theme.textTheme.bodyMedium?.copyWith(color: faded(scheme.onSurfaceVariant)),
+                builder: (sub, info) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 40),
+                    child: Row(children: [
+                      Expanded(
+                        child: DefaultTextStyle.merge(
+                            style: theme.textTheme.bodyLarge?.copyWith(color: faded(scheme.onSurface)), child: title),
+                      ),
+                      if (info != null) info,
+                      if (value != null) ...[
+                        const SizedBox(width: 12),
+                        Text(value!, style: theme.textTheme.bodyMedium?.copyWith(color: faded(scheme.onSurfaceVariant))),
+                      ],
+                      if (trailing != null) ...[
+                        const SizedBox(width: 8),
+                        IconTheme.merge(data: IconThemeData(color: faded(scheme.onSurfaceVariant)), child: trailing!),
+                      ],
+                    ]),
                   ),
-              ]),
+                  if (sub != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: DefaultTextStyle.merge(
+                          style: theme.textTheme.bodyMedium?.copyWith(color: faded(scheme.onSurfaceVariant)),
+                          child: sub),
+                    ),
+                  if (below != null) Padding(padding: const EdgeInsets.only(top: 4, bottom: 4), child: below!),
+                ]),
+              ),
             ),
           ]),
         ),
@@ -316,12 +448,8 @@ class ValueOption extends StatelessWidget {
   }
 }
 
-/// A description longer than this is cut to two lines under the option, with the whole text behind an
-/// information button.
-const longDescription = 90;
-
-/// A switch with a short line under it: a long description is cut to two lines and the rest is behind
-/// the information button, so that a page of options does not turn into a wall of text.
+/// A switch with a description under it. [SwitchOption] cuts a description of more than two lines and puts the rest
+/// behind the information button, so that a page of options does not turn into a wall of text.
 class InfoSwitchTile extends StatelessWidget {
   const InfoSwitchTile({
     super.key,
@@ -347,23 +475,12 @@ class InfoSwitchTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final long = description.length > longDescription;
     return SwitchOption(
       value: value,
       onChanged: onChanged,
       title: tag || caution ? taggedTitle(title, caution: caution) : Text(title),
-      subtitle: Text(description, maxLines: long ? 2 : null, overflow: long ? TextOverflow.ellipsis : null),
+      subtitle: Text(description),
       secondary: Icon(icon),
-      titleTrailing: long
-          ? IconButton(
-              tooltip: tr(context, 'moreInfo'),
-              icon: const Icon(Icons.info_outline, size: 20),
-              visualDensity: VisualDensity.compact,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              onPressed: () => showInfo(context, title, description),
-            )
-          : null,
     );
   }
 }

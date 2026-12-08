@@ -437,6 +437,10 @@ class _SettingsPageState extends State<SettingsPage> {
                             for (final (i, sub) in cur.subs.indexed) _tile([...path, i], sub),
                           ], indent: 72),
                         ),
+                      // The options after the pages inside start a card of their own: a gap between the two, unless the
+                      // first of them has a title (its own space above it).
+                      if (cur.subs.isNotEmpty && cur.children.isNotEmpty && cur.children.first is! SettingsHeading)
+                        const SizedBox(height: 16),
                       ..._groups(cur.children),
                     ],
                   );
@@ -538,20 +542,14 @@ class _SettingsPageState extends State<SettingsPage> {
           builder: (context, snap) {
             final id = snap.data;
             if (id == null) return const SizedBox.shrink();
-            return ListTile(
-              leading: const Icon(Icons.fingerprint),
+            return ValueOption(
+              icon: const Icon(Icons.fingerprint),
               title: Text(tr(context, 'usageId')),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(tr(context, 'usageIdDesc')),
-                  const SizedBox(height: 4),
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: SelectableText(id,
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
-                  ),
-                ],
+              // The description is cut when it is long; the code under it is not text to cut.
+              subtitle: Text(tr(context, 'usageIdDesc')),
+              below: Directionality(
+                textDirection: TextDirection.ltr,
+                child: SelectableText(id, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
               ),
               onTap: () async {
                 await Clipboard.setData(ClipboardData(text: id));
