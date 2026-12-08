@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/service_check.dart';
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
+import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold;
 
 /// Shows which well-known services open from here (ChatGPT, Netflix, YouTube, Telegram ...). With the VPN on
 /// the requests go through the app's local proxy, so they take the same way out as the user's own traffic;
@@ -116,31 +117,22 @@ class _ServiceTestPageState extends State<ServiceTestPage> {
     final busy = _running.isNotEmpty;
     final open = _results.values.where((r) => r.result != ServiceResult.blocked).length;
     final vpn = _viaVpn ?? _state.connected;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(tr(context, 'svcTitle')),
-        actions: [
-          IconButton(
-            tooltip: tr(context, 'svcRun'),
-            icon: const Icon(Icons.refresh),
-            onPressed: busy ? null : _run,
-          ),
-        ],
-      ),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            children: [
+    return SettingsScaffold(
+      title: tr(context, 'svcTitle'),
+      actions: [
+        IconButton(
+          tooltip: tr(context, 'svcRun'),
+          icon: const Icon(Icons.refresh),
+          onPressed: busy ? null : _run,
+        ),
+      ],
+      children: [
               // The summary: the way it is tested, how many open, and the address the services see.
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerLow,
+                  color: scheme.surfaceContainer,
                   borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: scheme.outlineVariant),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
@@ -194,24 +186,22 @@ class _ServiceTestPageState extends State<ServiceTestPage> {
                   ],
                 ]),
               ),
-              const SizedBox(height: 12),
-              for (final name in _names) _tile(context, name),
-              const SizedBox(height: 4),
-              Center(
-                child: Text(tr(context, 'svcTapRetest'),
-                    style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+              const SettingsHeading(null),
+              SettingsCard(children: [for (final name in _names) _tile(context, name)]),
+              Padding(
+                padding: const EdgeInsets.only(top: 12, bottom: 16),
+                child: Center(
+                  child: Text(tr(context, 'svcTapRetest'),
+                      style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                ),
               ),
-              const SizedBox(height: 16),
               FilledButton.icon(
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
                 onPressed: busy ? null : _run,
                 icon: const Icon(Icons.refresh),
                 label: Text(tr(context, 'svcRun')),
               ),
-            ],
-          ),
-        ),
-      ),
+      ],
     );
   }
 
@@ -226,52 +216,41 @@ class _ServiceTestPageState extends State<ServiceTestPage> {
       null => (scheme.outline, ''),
     };
     final running = _running.contains(name);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(18),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: running ? null : () => _retest(name),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(children: [
-              CircleAvatar(
-                backgroundColor: brand,
-                child: Text(name.characters.first,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
-                  if (text.isNotEmpty)
-                    Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w500)),
-                ]),
-              ),
-              if (running)
-                const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
-              else if (r != null) ...[
-                if (r.result != ServiceResult.blocked)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 10),
-                    child: Text('${r.ms} ms',
-                        textDirection: TextDirection.ltr,
-                        style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
-                  ),
-                Icon(
-                  switch (r.result) {
-                    ServiceResult.works => Icons.check_circle,
-                    ServiceResult.originalsOnly => Icons.warning_amber_rounded,
-                    ServiceResult.blocked => Icons.cancel,
-                  },
-                  color: color,
-                ),
-              ],
+    return InkWell(
+      onTap: running ? null : () => _retest(name),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(children: [
+          CircleAvatar(
+            backgroundColor: brand,
+            child: Text(name.characters.first, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+              if (text.isNotEmpty) Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w500)),
             ]),
           ),
-        ),
+          if (running)
+            const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))
+          else if (r != null) ...[
+            if (r.result != ServiceResult.blocked)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 10),
+                child: Text('${r.ms} ms',
+                    textDirection: TextDirection.ltr, style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13)),
+              ),
+            Icon(
+              switch (r.result) {
+                ServiceResult.works => Icons.check_circle,
+                ServiceResult.originalsOnly => Icons.warning_amber_rounded,
+                ServiceResult.blocked => Icons.cancel,
+              },
+              color: color,
+            ),
+          ],
+        ]),
       ),
     );
   }

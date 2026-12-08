@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/anti_filter_tuner.dart';
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
+import '../widgets/option_tile.dart' show SettingsCard, SettingsScaffold;
 
 /// "Find the best settings for my network": tries a few of the advanced options (splitting the TLS hello,
 /// a browser fingerprint, multiplexing) on some of the user's servers, shows which work best here and applies
@@ -102,9 +103,8 @@ class _TunePageState extends State<TunePage> {
     final scheme = Theme.of(context).colorScheme;
     final result = _tuneResult;
     final best = result?.best;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Padding(
+    return SettingsCard(children: [
+      Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(tr(context, 'tuneDesc')),
@@ -167,16 +167,14 @@ class _TunePageState extends State<TunePage> {
           ],
         ]),
       ),
-    );
+    ]);
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(tr(context, 'tuneTitle'))),
+  Widget build(BuildContext context) => ListenableBuilder(
         // Redrawn when the connection changes: the test needs the VPN off.
-        body: ListenableBuilder(
-          listenable: state,
-          builder: (context, _) => ListView(padding: const EdgeInsets.all(16), children: [_card(context)]),
-        ),
+        listenable: state,
+        builder: (context, _) =>
+            SettingsScaffold(title: tr(context, 'tuneTitle'), children: [const SizedBox(height: 4), _card(context)]),
       );
 }

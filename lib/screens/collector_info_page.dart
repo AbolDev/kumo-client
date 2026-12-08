@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../widgets/option_tile.dart' show SwitchOption;
+import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold, SwitchOption;
 
 import '../l10n/extra.dart';
 import '../l10n/strings.dart';
@@ -21,26 +21,8 @@ class CollectorInfoPage extends StatelessWidget {
 
   final AppState state;
 
-  Widget _card(BuildContext context, String title, List<Widget> children) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: Text(title,
-                  style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w600)),
-            ),
-            ...children,
-          ],
-        ),
-      ),
-    );
-  }
+  List<Widget> _card(BuildContext context, String title, List<Widget> children) =>
+      [SettingsHeading(title), SettingsCard(children: children)];
 
   Widget _row(IconData icon, String title, String value) => ListTile(
         leading: Icon(icon),
@@ -59,12 +41,10 @@ class CollectorInfoPage extends StatelessWidget {
         final host = source == null ? null : (Uri.tryParse(source)?.host ?? source);
         final asking = state.collectorInsecureCount;
         final busy = state.refreshing.contains(group.id);
-        return Scaffold(
-          appBar: AppBar(title: Text(t.collectorGroup)),
-          body: ListView(
-            padding: const EdgeInsets.only(bottom: 24),
+        return SettingsScaffold(
+            title: t.collectorGroup,
             children: [
-              _card(context, tr(context, 'subscription'), [
+              ..._card(context, tr(context, 'subscription'), [
                 _row(Icons.dns_outlined, tr(context, 'serversCount'), '${group.configs.length}'),
                 _row(Icons.history, tr(context, 'lastUpdated'),
                     group.updatedAt == 0 ? tr(context, 'never') : _date(group.updatedAt)),
@@ -82,14 +62,14 @@ class CollectorInfoPage extends StatelessWidget {
                   ),
                 ),
               ]),
-              _card(context, tr(context, 'pubUsage'), [
+              ..._card(context, tr(context, 'pubUsage'), [
                 _row(Icons.arrow_downward, tr(context, 'pubDown'),
                     formatBytes(state.publicUsage[0])),
                 _row(Icons.arrow_upward, tr(context, 'pubUp'), formatBytes(state.publicUsage[1])),
                 _row(Icons.swap_vert, tr(context, 'pubTotal'),
                     formatBytes(state.publicUsage[0] + state.publicUsage[1])),
               ]),
-              _card(context, tr(context, 'collSecurity'), [
+              ..._card(context, tr(context, 'collSecurity'), [
                 SwitchOption(
                   secondary: Icon(state.collectorAllowInsecure
                       ? Icons.gpp_maybe_outlined
@@ -107,7 +87,6 @@ class CollectorInfoPage extends StatelessWidget {
                   ),
               ]),
             ],
-          ),
         );
       },
     );

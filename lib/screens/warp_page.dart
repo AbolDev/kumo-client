@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../widgets/option_tile.dart' show SwitchOption;
+import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold, SwitchOption, TileGuard;
 import '../widgets/kumo_mark.dart';
 
 import '../core/net_options.dart' show fingerprints;
@@ -280,29 +280,8 @@ class _WarpPageState extends State<WarpPage> {
   }
 
   /// A titled card of rows: the page is made of these, so that what belongs together reads together.
-  Widget _section(BuildContext context, String title, List<Widget> rows) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: const EdgeInsetsDirectional.only(start: 12, bottom: 6),
-          child: Text(title, style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w600)),
-        ),
-        Card(
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          // A thin line between the rows, so each option stands apart.
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            for (final (i, row) in rows.indexed) ...[
-              if (i > 0) Divider(height: 1, indent: 16, endIndent: 16, color: scheme.outlineVariant),
-              row,
-            ],
-          ]),
-        ),
-      ]),
-    );
-  }
+  List<Widget> _section(BuildContext context, String title, List<Widget> rows) =>
+      [SettingsHeading(title), SettingsCard(children: rows)];
 
   /// One of the two scans: its row, and under it, while it runs, what it is doing (a bar, how many ways were
   /// tried and answered, about how long is left, the fastest so far, the last ways tried and a button to stop),
@@ -381,7 +360,7 @@ class _WarpPageState extends State<WarpPage> {
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ListTile(
+      TileGuard(ListTile(
         leading: running
             ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
             : Icon(wide ? Icons.travel_explore : Icons.radar),
@@ -390,10 +369,10 @@ class _WarpPageState extends State<WarpPage> {
             : tr(context, wide ? 'warpScanWide' : 'warpScan')),
         subtitle: Text(tr(context, wide ? 'warpScanWideDesc' : 'warpScanDesc')),
         onTap: warp.busy || warp.scanning ? null : (wide ? warp.scanWide : warp.scan),
-      ),
+      )),
       if (details.isNotEmpty)
         Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 12),
+          padding: const EdgeInsetsDirectional.fromSTEB(56, 0, 16, 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: details),
         ),
     ]);
@@ -410,9 +389,7 @@ class _WarpPageState extends State<WarpPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'warpTitle'))),
-      body: ListenableBuilder(
+    return ListenableBuilder(
         listenable: Listenable.merge([widget.state, warp]),
         builder: (context, _) {
           final p = warp.profile;
@@ -420,17 +397,14 @@ class _WarpPageState extends State<WarpPage> {
           final language = Localizations.localeOf(context).languageCode;
           final note = warp.note(language);
           final update = _updateText(context);
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          return SettingsScaffold(
+            title: tr(context, 'warpTitle'),
             children: [
-              Card(
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(tr(context, 'warpDesc')),
-                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Text(tr(context, 'warpDesc'),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
               ),
-              const SizedBox(height: 12),
               if (!warp.hasAccount)
                 FilledButton.icon(
                   onPressed: warp.busy || p == null ? null : warp.setUp,
@@ -446,9 +420,8 @@ class _WarpPageState extends State<WarpPage> {
                   child: WarpSetupProgress(value: warp.setupProgress!),
                 ),
               if (warp.hasAccount) ...[
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: Column(children: [
+                SettingsCard(children: [
+                  Column(children: [
                     ListTile(
                       leading: const Icon(Icons.check_circle_outline),
                       title: Text(tr(context, 'warpReady')),
@@ -463,7 +436,7 @@ class _WarpPageState extends State<WarpPage> {
                         ),
                       ),
                   ]),
-                ),
+                ]),
                 if (warp.error != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -471,7 +444,7 @@ class _WarpPageState extends State<WarpPage> {
                   ),
                 // Finding a way that works: every method is a server of the WARP group on the main screen (tested
                 // and picked there); these move the one in use to another address or port.
-                _section(context, tr(context, 'warpSecWays'), [
+                ..._section(context, tr(context, 'warpSecWays'), [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                     child: Text(tr(context, 'warpWaysHint'),
@@ -481,7 +454,7 @@ class _WarpPageState extends State<WarpPage> {
                   _scanTile(context, wide: false),
                   if (warp.org.isEmpty) _scanTile(context, wide: true),
                 ]),
-                _section(context, tr(context, 'warpSecMore'), [
+                ..._section(context, tr(context, 'warpSecMore'), [
                   // Two hops: WARP is reached through another server (the same setting as the proxy chain of the
                   // network options). The chain is for the WireGuard ways: the MASQUE ones go through Xray, which
                   // does not take it.
@@ -533,7 +506,7 @@ class _WarpPageState extends State<WarpPage> {
                     onChanged: warp.busy || warp.scanning ? null : warp.setInWarp,
                   ),
                 ]),
-                _section(context, tr(context, 'warpUsed'), [
+                ..._section(context, tr(context, 'warpUsed'), [
                   ListTile(
                     leading: const Icon(Icons.arrow_downward),
                     title: Text(tr(context, 'warpDown')),
@@ -558,7 +531,7 @@ class _WarpPageState extends State<WarpPage> {
                   child: Text(warp.error!, style: TextStyle(color: scheme.error)),
                 ),
               // An account of the user's own: a WARP+ license key, or the keys of an account made elsewhere.
-              _section(context, tr(context, 'warpSecOwn'), [
+              ..._section(context, tr(context, 'warpSecOwn'), [
                 ListTile(
                   leading: const Icon(Icons.workspace_premium_outlined),
                   title: Text(tr(context, 'warpLicense')),
@@ -580,7 +553,7 @@ class _WarpPageState extends State<WarpPage> {
                   onTap: warp.busy || warp.scanning ? null : _askImport,
                 ),
               ]),
-              _section(context, tr(context, 'warpSecProfile'), [
+              ..._section(context, tr(context, 'warpSecProfile'), [
                 ListTile(
                   leading: warp.busy && warp.hasAccount
                       ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
@@ -611,7 +584,6 @@ class _WarpPageState extends State<WarpPage> {
             ],
           );
         },
-      ),
     );
   }
 }

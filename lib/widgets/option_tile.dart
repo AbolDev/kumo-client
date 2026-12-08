@@ -26,6 +26,58 @@ class SettingsHeading extends StatelessWidget {
   }
 }
 
+/// A panel in the look of the settings cards (tonal, round, no shadow) for what is not a list of rows: a status, a
+/// warning, a result. [color] tints it ([ColorScheme.surfaceContainer] by default).
+class TonalCard extends StatelessWidget {
+  const TonalCard({super.key, required this.child, this.color, this.margin = EdgeInsets.zero, this.radius = 24});
+
+  final Widget child;
+  final Color? color;
+  final EdgeInsetsGeometry margin;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) => Card(
+        elevation: 0,
+        margin: margin,
+        color: color ?? Theme.of(context).colorScheme.surfaceContainer,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+        child: child,
+      );
+}
+
+/// A row that opens a page of the app: a coloured badge, a bold name, a line about what is inside and an arrow.
+/// [tone] picks the colour of the badge (see [SettingsBadge]). Meant for a [SettingsCard] whose dividers begin at 72.
+class MenuTile extends StatelessWidget {
+  const MenuTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.tone = 0,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final int tone;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      leading: SettingsBadge(icon, index: tone),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: subtitle == null ? null : Text(subtitle!),
+      trailing: Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurfaceVariant),
+      onTap: onTap,
+    );
+  }
+}
+
 /// Rows of one kind in a single rounded card with thin lines between them. Inside it every row (a [ListTile] as well as
 /// the rows of this file) starts its text at the same place, and its icon is in the colour of the app. [dividerIndent] is
 /// where the lines begin: under the text, not under the icon (a row with a larger icon, as in the menu, passes 72).
@@ -62,7 +114,7 @@ class SettingsCard extends StatelessWidget {
                 color: scheme.outlineVariant.withValues(alpha: 0.6),
               ),
             // A plain [ListTile] with a long description gets the same cut and information button as the other rows.
-            c is ListTile ? _TileGuard(c) : c,
+            c is ListTile ? TileGuard(c) : c,
           ],
         ]),
       ),
@@ -149,8 +201,8 @@ class _Folded extends StatelessWidget {
 /// A [ListTile] in a [SettingsCard]: a description that takes more than [descriptionLines] lines is cut, with the
 /// information button at the end of the row. Tiles with something else than an icon at the end (a value, a menu) are
 /// left as they are: their text has a width that is not known here.
-class _TileGuard extends StatelessWidget {
-  const _TileGuard(this.tile);
+class TileGuard extends StatelessWidget {
+  const TileGuard(this.tile, {super.key});
 
   final ListTile tile;
 
@@ -215,10 +267,21 @@ class SettingsBadge extends StatelessWidget {
 /// A page of Settings: a title that is large at the top and shrinks into the bar as the page is scrolled, and the content
 /// kept to a comfortable width on a wide window.
 class SettingsScaffold extends StatelessWidget {
-  const SettingsScaffold({super.key, required this.title, required this.children, this.large = false});
+  const SettingsScaffold({
+    super.key,
+    required this.title,
+    required this.children,
+    this.large = false,
+    this.actions,
+    this.floatingActionButton,
+  });
 
   final String title;
   final List<Widget> children;
+
+  /// Buttons at the end of the bar (refresh, share).
+  final List<Widget>? actions;
+  final Widget? floatingActionButton;
 
   /// The tall title of the first page; the pages inside have a shorter one.
   final bool large;
@@ -226,9 +289,13 @@ class SettingsScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      floatingActionButton: floatingActionButton,
       body: CustomScrollView(
         slivers: [
-          if (large) SliverAppBar.large(title: Text(title)) else SliverAppBar.medium(title: Text(title)),
+          if (large)
+            SliverAppBar.large(title: Text(title), actions: actions)
+          else
+            SliverAppBar.medium(title: Text(title), actions: actions),
           SliverToBoxAdapter(
             child: Align(
               alignment: Alignment.topCenter,

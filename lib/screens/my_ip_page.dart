@@ -8,6 +8,7 @@ import '../core/ip_info.dart';
 import '../core/network_path.dart' show ipOperator;
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
+import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold;
 import 'share_sheet.dart';
 
 /// "What is my IP": the IPv4 and IPv6 addresses, the country and the city that public services
@@ -69,13 +70,9 @@ class _MyIpPageState extends State<MyIpPage> {
   }
 
   Widget _row(IconData icon, String label, String? value, {bool copy = false, Widget? flag}) {
-    final scheme = Theme.of(context).colorScheme;
     final text = value == null || value.isEmpty ? '—' : value;
     return ListTile(
-      leading: CircleAvatar(
-        backgroundColor: scheme.primaryContainer,
-        child: flag ?? Icon(icon, color: scheme.onPrimaryContainer),
-      ),
+      leading: flag ?? Icon(icon),
       title: Text(label),
       subtitle: SelectableText(text,
           textDirection: TextDirection.ltr,
@@ -97,23 +94,9 @@ class _MyIpPageState extends State<MyIpPage> {
   }
 
   /// The rows of one view of the connection, in a card; [heading] names it when there are two.
-  Widget _infoCard(IpInfo info, {String? heading}) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (heading != null)
-        Padding(
-          padding: const EdgeInsetsDirectional.only(start: 8, bottom: 6),
-          child: Text(heading, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-        ),
-      Card(
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        color: scheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: scheme.outlineVariant),
-        ),
-        child: Column(children: [
+  List<Widget> _infoCard(IpInfo info, {String? heading}) => [
+        SettingsHeading(heading),
+        SettingsCard(children: [
           _row(Icons.looks_4, 'IPv4', info.v4, copy: true),
           _row(Icons.looks_6, 'IPv6', info.v6 ?? tr(context, 'ipNoV6'), copy: info.v6 != null),
           _row(Icons.public, tr(context, 'ipCountry'), info.country, flag: _flagOf(info.countryCode)),
@@ -122,70 +105,53 @@ class _MyIpPageState extends State<MyIpPage> {
           // The operator with the name people know it by after it: Mobile Communication Company of Iran (MCI, Hamrah Aval).
           _row(Icons.business, tr(context, 'ipIsp'), ipOperator(info)),
         ]),
-      ),
-    ]);
-  }
+      ];
 
   @override
   Widget build(BuildContext context) {
     final view = _view;
     final info = view?.exit ?? view?.mine;
     final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(tr(context, 'menuMyIp')),
-        actions: [
-          IconButton(
-            tooltip: tr(context, 'ipRefresh'),
-            icon: const Icon(Icons.refresh),
-            onPressed: _loading ? null : _load,
+    return SettingsScaffold(
+      title: tr(context, 'menuMyIp'),
+      actions: [
+        IconButton(
+          tooltip: tr(context, 'ipRefresh'),
+          icon: const Icon(Icons.refresh),
+          onPressed: _loading ? null : _load,
+        ),
+      ],
+      children: [
+        if (_loading)
+          const Padding(padding: EdgeInsets.only(top: 80), child: Center(child: CircularProgressIndicator()))
+        else if (_failed || info == null)
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.cloud_off, size: 56, color: scheme.error),
+              const SizedBox(height: 12),
+              Text(tr(context, 'ipFailed'), textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                  onPressed: _load, icon: const Icon(Icons.refresh), label: Text(tr(context, 'ipRefresh'))),
+            ]),
+          )
+        else ...[
+          if (view!.mine != null && view.exit != null) ...[
+            ..._infoCard(view.mine!, heading: tr(context, 'pathYou')),
+            ..._infoCard(view.exit!, heading: tr(context, 'pathExit')),
+          ] else
+            ..._infoCard(info),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            child: Text(
+              tr(context, widget.state.connected ? 'ipThroughVpn' : 'ipNoVpn'),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
           ),
         ],
-      ),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _failed || info == null
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(Icons.cloud_off, size: 56, color: scheme.error),
-                          const SizedBox(height: 12),
-                          Text(tr(context, 'ipFailed'), textAlign: TextAlign.center),
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                              onPressed: _load,
-                              icon: const Icon(Icons.refresh),
-                              label: Text(tr(context, 'ipRefresh'))),
-                        ]),
-                      ),
-                    )
-                  : ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
-                        if (view!.mine != null && view.exit != null) ...[
-                          _infoCard(view.mine!, heading: tr(context, 'pathYou')),
-                          const SizedBox(height: 12),
-                          _infoCard(view.exit!, heading: tr(context, 'pathExit')),
-                        ] else
-                          _infoCard(info),
-                        const SizedBox(height: 12),
-                        Text(
-                          tr(context, widget.state.connected ? 'ipThroughVpn' : 'ipNoVpn'),
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-        ),
-      ),
+      ],
     );
   }
 }
