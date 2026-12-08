@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -33,6 +34,29 @@ Uint8List _utf8(String s) => Uint8List.fromList(utf8.encode(s));
 final _sessionToken = 'ab' * 32;
 
 void main() {
+  test('over a socket the factory gives, an https call starts with a TLS hello and not with plain text', () async {
+    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final first = Completer<int>();
+    server.listen((s) {
+      s.listen((data) {
+        if (!first.isCompleted) first.complete(data.first);
+        s.destroy();
+      }, onError: (_) {});
+    });
+    final send = mozillaHttpSend(
+      timeout: const Duration(seconds: 3),
+      connect: (uri, h, p) => Socket.startConnect(InternetAddress.loopbackIPv4, server.port),
+    );
+    try {
+      await send('GET', Uri.parse('https://api.accounts.firefox.com/'), const {}, null);
+    } catch (_) {
+      // The server only listens: the call fails, what matters is how it began.
+    }
+    // 0x16 is a TLS handshake record; plain text would begin with 'G' of GET.
+    expect(await first.future.timeout(const Duration(seconds: 3)), 0x16);
+    await server.close();
+  });
+
   group('the key stretching', () {
     test('PBKDF2 with SHA-256 gives the published result', () {
       final out = pbkdf2Sha256(_utf8('password'), _utf8('salt'), 1, 32);

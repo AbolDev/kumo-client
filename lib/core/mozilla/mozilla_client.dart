@@ -56,7 +56,14 @@ MozillaSend mozillaHttpSend({
     } else if (connect != null) {
       // Whatever the environment says about proxies, the socket is the one [connect] gives.
       client.findProxy = (_) => 'DIRECT';
-      client.connectionFactory = connect;
+      // The client does not make the TLS on a socket that a factory gives (the request would go out as plain text, to port 443:
+      // the edge answers that with HTTP 400), so it is made here, for the real name of the server.
+      client.connectionFactory = (uri, proxyHost, proxyPort) async {
+        final task = await connect(uri, proxyHost, proxyPort);
+        if (uri.scheme != 'https') return task;
+        final secured = task.socket.then<Socket>((plain) => SecureSocket.secure(plain, host: uri.host));
+        return ConnectionTask.fromSocket(secured, task.cancel);
+      };
     }
     try {
       final request = await client.openUrl(method, url).timeout(timeout);
