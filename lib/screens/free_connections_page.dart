@@ -10,7 +10,7 @@ import '../l10n/strings.dart';
 import '../state/app_state.dart';
 import 'collector_info_page.dart';
 import 'share_sheet.dart' show ToastKind, toast;
-import 'mozilla_page.dart' show MozillaPage, mozillaErrorText;
+import 'mozilla_page.dart' show MozillaPage, mozillaErrorShort;
 import 'warp_page.dart';
 
 /// The free ways to connect, each one on or off, with a page to manage it. The public servers are on
@@ -122,7 +122,7 @@ class FreeConnectionsPage extends StatelessWidget {
                 icon: Icons.local_fire_department_outlined,
                 title: tr(context, 'mozTitle'),
                 description: tr(context, 'freeMozDesc'),
-                status: mozillaErrorText(context, moz) ??
+                status: mozillaErrorShort(context, moz) ??
                     (!moz.hasAccount ? tr(context, 'mozOnWillSetUp') : null),
                 value: moz.enabled,
                 busy: moz.busy,

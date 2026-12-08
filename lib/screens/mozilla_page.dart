@@ -10,14 +10,11 @@ import '../state/app_state.dart';
 import '../state/mozilla_controller.dart';
 import '../widgets/option_tile.dart' show SwitchOption;
 
-/// What went wrong last in the words of the app (null for nothing), with the detail after it when there is one.
-String? mozillaErrorText(BuildContext context, MozillaController moz) {
+/// What went wrong last in the words of the app (null for nothing), with no technical detail after it: for the places that are
+/// short. The detail is shown small on the page of the Firefox VPN.
+String? mozillaErrorShort(BuildContext context, MozillaController moz) {
   final key = moz.errorKey;
-  if (key == null) return null;
-  final text = tr(context, key);
-  final shown = moz.errorDetail.isEmpty ? text : '$text (${moz.errorDetail})';
-  // A network that kept every way out: say that the cut hello was tried, not only that nothing answered.
-  return moz.errorTriedCut ? '$shown\n${tr(context, 'mozNetTried')}' : shown;
+  return key == null ? null : tr(context, key);
 }
 
 /// The Firefox VPN: signs in to a Firefox account, shows its quota, and lets the user pick the place of the server
@@ -493,7 +490,8 @@ class _MozillaPageState extends State<MozillaPage> {
       body: ListenableBuilder(
         listenable: Listenable.merge([widget.state, moz]),
         builder: (context, _) {
-          final error = mozillaErrorText(context, moz);
+          final error = mozillaErrorShort(context, moz);
+          final detail = moz.errorKey == null ? '' : moz.errorDetail;
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
@@ -507,7 +505,21 @@ class _MozillaPageState extends State<MozillaPage> {
               if (error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
-                  child: Text(error, style: TextStyle(color: scheme.error)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(error, style: TextStyle(color: scheme.error)),
+                    if (moz.errorTriedCut) Text(tr(context, 'mozNetTried'), style: Theme.of(context).textTheme.bodySmall),
+                    // What carried the answer, for whoever reports it: small, at most three lines, and it can be selected and copied.
+                    if (detail.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: SelectableText(
+                          detail,
+                          maxLines: 3,
+                          textDirection: TextDirection.ltr,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                  ]),
                 ),
               if (moz.hasAccount) _account(context),
               _signInForm(context),
