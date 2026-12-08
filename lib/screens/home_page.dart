@@ -734,6 +734,11 @@ class _ConnectCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     _PingChip(ping: ping, t: t),
                   ],
+                  // A tap on the card finds the server in the list: the icon says so.
+                  if (shown != null) ...[
+                    const SizedBox(width: 8),
+                    ExcludeSemantics(child: Icon(Icons.my_location, size: 16, color: scheme.onSurfaceVariant)),
+                  ],
                 ],
               ),
               if (shown != null)
@@ -767,7 +772,8 @@ class _ConnectCard extends StatelessWidget {
                             label: t.downloadLabel,
                             active: on,
                             speed: on ? _rate(tr.down) : '-',
-                            total: on ? _bytes(tr.downTotal) : '-')),
+                            total: on ? _bytes(tr.downTotal) : '-',
+                            history: on ? List.of(state.downHistory) : const [])),
                     const SizedBox(width: 12),
                     Expanded(
                         child: _TrafficBox(
@@ -776,7 +782,8 @@ class _ConnectCard extends StatelessWidget {
                             label: t.uploadLabel,
                             active: on,
                             speed: on ? _rate(tr.up) : '-',
-                            total: on ? _bytes(tr.upTotal) : '-')),
+                            total: on ? _bytes(tr.upTotal) : '-',
+                            history: on ? List.of(state.upHistory) : const [])),
                   ],
                 );
               },
@@ -1122,7 +1129,8 @@ class _TrafficBox extends StatelessWidget {
       required this.label,
       required this.active,
       required this.speed,
-      required this.total});
+      required this.total,
+      this.history = const []});
 
   final IconData icon;
   final Color color;
@@ -1130,6 +1138,9 @@ class _TrafficBox extends StatelessWidget {
   final bool active;
   final String speed;
   final String total;
+
+  /// The last seconds of this direction's speed, drawn as a small line in the corner (empty: nothing).
+  final List<int> history;
 
   @override
   Widget build(BuildContext context) {
@@ -1145,7 +1156,20 @@ class _TrafficBox extends StatelessWidget {
         color: scheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Column(
+      child: Stack(fit: StackFit.passthrough, children: [
+      if (history.length > 1)
+        PositionedDirectional(
+          top: 0,
+          end: 0,
+          width: 64,
+          height: 30,
+          child: ExcludeSemantics(
+            child: IgnorePointer(
+              child: CustomPaint(key: ValueKey('spark-$label'), painter: _SparkPainter(history, color)),
+            ),
+          ),
+        ),
+      Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
@@ -1165,8 +1189,53 @@ class _TrafficBox extends StatelessWidget {
               style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 11)),
         ],
       ),
+      ]),
     ));
   }
+}
+
+/// The last seconds of a speed as a thin line with a faint fill under it, scaled to its own highest point (at least 1 KB/s, so
+/// a quiet line stays low instead of filling the box).
+class _SparkPainter extends CustomPainter {
+  const _SparkPainter(this.values, this.color);
+
+  final List<int> values;
+  final Color color;
+
+  static const _most = 40;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final v = values.length > _most ? values.sublist(values.length - _most) : values;
+    if (v.length < 2) return;
+    var top = 1024;
+    for (final x in v) {
+      if (x > top) top = x;
+    }
+    final dx = size.width / (_most - 1);
+    final x0 = size.width - dx * (v.length - 1);
+    final line = Path();
+    for (var i = 0; i < v.length; i++) {
+      final p = Offset(x0 + dx * i, size.height - 2 - (size.height - 4) * (v[i] / top));
+      i == 0 ? line.moveTo(p.dx, p.dy) : line.lineTo(p.dx, p.dy);
+    }
+    final fill = Path.from(line)
+      ..lineTo(size.width, size.height)
+      ..lineTo(x0, size.height)
+      ..close();
+    canvas.drawPath(fill, Paint()..color = color.withValues(alpha: 0.14));
+    canvas.drawPath(
+        line,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round
+          ..color = color.withValues(alpha: 0.85));
+  }
+
+  @override
+  bool shouldRepaint(_SparkPainter old) => old.color != color || !listEquals(old.values, values);
 }
 
 /// One row of the flat server list: a group header, one of its configs, or its empty note.
@@ -1375,8 +1444,10 @@ class _ServerListState extends State<_ServerList> {
     // No hover hints in the rows (a screen reader still gets their text): a hint that opens while its row
     // is being taken out of the list (the list changes under the pointer after a test or an update) makes
     // the framework fail with a null check in the tooltip's overlay.
-    final list = TooltipVisibility(visible: false, child: ReorderableListView.builder(
+    final reorderable = TooltipVisibility(visible: false, child: ReorderableListView.builder(
       scrollController: _scroll,
+      // So that a list that fits the screen can still be pulled down (to update the subscriptions).
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(top: 4, bottom: 24),
       buildDefaultDragHandles: false,
       itemCount: count,
@@ -1448,6 +1519,13 @@ class _ServerListState extends State<_ServerList> {
             : item;
       },
     ));
+    // Pulling the list down updates the subscriptions (when there are any), as in most lists that come from a server.
+    final list = state.subscriptions.isEmpty
+        ? reorderable
+        : RefreshIndicator(
+            key: const ValueKey('pull-to-update'),
+            onRefresh: state.updateAllSubscriptions,
+            child: reorderable);
     // Above the list only while servers are picked: what can be done with them.
     return Column(children: [
       if (_selecting)
@@ -1981,6 +2059,7 @@ class _GroupHeader extends StatelessWidget {
       contentPadding: const EdgeInsetsDirectional.only(start: 16, end: 4),
       leading: Stack(
         alignment: Alignment.center,
+        clipBehavior: Clip.none,
         children: [
           CircleAvatar(
             radius: 18,
@@ -1989,6 +2068,23 @@ class _GroupHeader extends StatelessWidget {
                 ? const KumoMark(size: 20)
                 : Icon(_icon, size: 20, color: scheme.onPrimaryContainer),
           ),
+          // The server in use is in this group: a small tick, so that it is found even when the group is closed.
+          if (state.selected != null && group.configs.any((c) => identical(c, state.selected)))
+            PositionedDirectional(
+              end: -2,
+              bottom: -2,
+              child: Container(
+                key: const ValueKey('group-has-selected'),
+                width: 16,
+                height: 16,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: state.connected ? Colors.green : scheme.primary,
+                  border: Border.all(color: scheme.surfaceContainerLow, width: 2),
+                ),
+                child: const Icon(Icons.check, size: 10, color: Colors.white),
+              ),
+            ),
           if (state.working.contains(group.id))
             const SizedBox(
                 width: 42,
