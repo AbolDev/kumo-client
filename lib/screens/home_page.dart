@@ -757,7 +757,8 @@ class _ConnectCard extends StatelessWidget {
             child: ValueListenableBuilder<Traffic>(
               valueListenable: state.traffic,
               builder: (context, tr, _) {
-                final on = state.connected;
+                // The numbers are shown while the proxy that is kept up with no connection (always-on) carries traffic too.
+                final on = state.connected || state.standbyUp;
                 return Row(
                   children: [
                     Expanded(

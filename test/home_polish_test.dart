@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kumo/core/desktop_vpn.dart';
 import 'package:kumo/core/proxy_config.dart';
 import 'package:kumo/core/vpn_channel.dart';
 import 'package:kumo/l10n/strings.dart';
@@ -52,6 +53,20 @@ void main() {
       s.upHistory.addAll([5, 5, 900, 20]);
       await _show(tester, s);
       expect(find.byType(CustomPaint), findsWidgets);
+      expect(find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('spark-')),
+          findsNWidgets(2));
+    });
+
+    testWidgets('the numbers and the speed lines are shown while only the always-on proxy is up', (tester) async {
+      final s = _state()..vpn = const VpnState(VpnStatus.stopped, null, true);
+      // (On the computer the state of the proxy is the one of the program that runs the core.)
+      DesktopVpn.instance.standby.value = true;
+      addTearDown(() => DesktopVpn.instance.standby.value = false);
+      s.onTrafficForTest(const Traffic(100, 2048, 5000, 9000));
+      s.downHistory.addAll([10, 2000, 4000, 100]);
+      s.upHistory.addAll([5, 5, 900, 20]);
+      await _show(tester, s);
+      expect(find.text('2.0 KB/s'), findsOneWidget);
       expect(find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('spark-')),
           findsNWidgets(2));
     });

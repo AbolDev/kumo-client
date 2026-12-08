@@ -907,6 +907,7 @@ rm -rf "$T"
         }
       }
       standby.value = true;
+      unawaited(_watchTraffic(apiPort, gen, standby: true));
       return true;
     } catch (e) {
       if (!stale()) await stopStandby();
@@ -1005,6 +1006,8 @@ rm -rf "$T"
       _stats?.close(force: true);
       _stats = null;
       await _releaseProxy();
+      // The core is the standby proxy again: its speed goes on being shown.
+      if (_sbCore != null) unawaited(_watchTraffic(_sbApi, _sbGen, standby: true));
     } else {
       await _killAll();
     }
@@ -1080,28 +1083,35 @@ rm -rf "$T"
   }
 
   /// Speed and totals from the core's local API, one line a second.
-  Future<void> _watchTraffic(int port, int gen) async {
+  ///
+  /// [standby]: the proxy that is kept up while there is no connection; its speed is shown too, until a connection takes
+  /// the core over (see [adoptStandby]) or a tunnel starts (it has its own core and its own numbers).
+  Future<void> _watchTraffic(int port, int gen, {bool standby = false}) async {
     var upTotal = 0, downTotal = 0;
     var failures = 0;
+    bool alive() => standby ? gen == _sbGen && _sbCore != null && !_adopted : gen == _gen;
     // The stream is asked for again when it drops while the connection is still up (a hiccup of the
     // core's API), so the speed and the usage do not stop silently.
-    while (gen == _gen && failures < 5) {
+    while (alive() && failures < 5) {
       final client = HttpClient();
-      _stats = client;
+      if (!standby) _stats = client;
       var got = false;
       try {
         final req = await client.getUrl(Uri.parse('http://127.0.0.1:$port/traffic'));
-        if (_secret != null) req.headers.set('Authorization', 'Bearer $_secret');
+        final secret = standby ? _sbSecret : _secret;
+        if (secret != null) req.headers.set('Authorization', 'Bearer $secret');
         final res = await req.close();
         await for (final line
             in res.transform(utf8.decoder).transform(const LineSplitter())) {
-          if (gen != _gen) break;
+          if (!alive()) break;
           if (line.trim().isEmpty) continue;
           final j = jsonDecode(line) as Map<String, dynamic>;
           final up = (j['up'] as num).toInt(), down = (j['down'] as num).toInt();
           upTotal += up;
           downTotal += down;
           got = true;
+          // A tunnel that runs beside the standby proxy is the connection: its numbers are the ones shown.
+          if (standby && _state.status != VpnStatus.stopped) continue;
           _traffic.add(Traffic(up, down, upTotal, downTotal));
         }
       } catch (_) {
@@ -1109,7 +1119,7 @@ rm -rf "$T"
       } finally {
         client.close(force: true);
       }
-      if (gen != _gen) return;
+      if (!alive()) return;
       failures = got ? 0 : failures + 1;
       await Future<void>.delayed(const Duration(seconds: 1));
     }
