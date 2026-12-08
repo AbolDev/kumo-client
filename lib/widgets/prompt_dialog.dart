@@ -254,7 +254,8 @@ class PromptButtons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = S.of(context);
+    // A screen with no app strings above it (a bare test app) still gets English buttons.
+    final t = S.forcedLanguage == null ? (Localizations.of<S>(context, S) ?? const SEn()) : S.of(context);
     final scheme = Theme.of(context).colorScheme;
     const size = Size.fromHeight(48);
     return Row(children: [

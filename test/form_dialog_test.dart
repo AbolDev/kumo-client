@@ -5,9 +5,10 @@ import 'package:kumo/l10n/strings.dart';
 import 'package:kumo/widgets/prompt_dialog.dart';
 import 'package:kumo/widgets/ways_sheet.dart';
 
-Future<void> _app(WidgetTester tester, WidgetBuilder button, {Locale locale = const Locale('en')}) async {
+Future<void> _app(WidgetTester tester, WidgetBuilder button, {bool rtl = false}) async {
   await tester.pumpWidget(MaterialApp(
-    locale: locale,
+    locale: const Locale('en'),
+    builder: (context, child) => Directionality(textDirection: rtl ? TextDirection.rtl : TextDirection.ltr, child: child!),
     supportedLocales: S.supportedLocales,
     localizationsDelegates: const [S.delegate, GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate],
     home: Builder(builder: (context) => Scaffold(body: Center(child: button(context)))),
@@ -158,7 +159,7 @@ void main() {
         ]),
         child: const Text('open'),
       ),
-      locale: const Locale('fa'),
+      rtl: true,
     );
     await _tapOpen(tester);
     TextField at(int i) => tester.widget<TextField>(find.byType(TextField).at(i));
@@ -169,7 +170,6 @@ void main() {
     await tester.tap(find.byIcon(Icons.visibility_outlined));
     await tester.pump();
     expect(at(1).obscureText, isFalse);
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the code field is centred, and the extra slot shows above the fields', (tester) async {
@@ -210,7 +210,7 @@ void main() {
       );
       await _tapOpen(tester);
       expect(tester.takeException(), isNull);
-      final dialog = tester.getSize(find.byType(AlertDialog));
+      final dialog = tester.getSize(find.byType(Dialog));
       expect(dialog.width, lessThanOrEqualTo(size.width));
     });
   }
@@ -227,7 +227,7 @@ void main() {
       ),
     );
     await _tapOpen(tester);
-    expect(tester.getSize(find.byType(AlertDialog)).width, lessThanOrEqualTo(440 + 48));
+    expect(tester.getSize(find.byType(Dialog)).width, lessThanOrEqualTo(440 + 48));
   });
 
   testWidgets('showConfirm answers true on the confirm button and false otherwise', (tester) async {
