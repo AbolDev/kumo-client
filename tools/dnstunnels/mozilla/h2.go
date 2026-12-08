@@ -35,7 +35,7 @@ const (
 	idleClose  = 2 * time.Minute
 	writeLimit = 20 * time.Second
 	// headLimit is how long the proxy has to answer a CONNECT (it answers when it has reached the destination).
-	headLimit = 12 * time.Second
+	headLimit = 7 * time.Second
 )
 
 var (
@@ -77,6 +77,7 @@ type conn struct {
 	recvDebt   int64
 	idleSince  time.Time
 
+	traced    int // frames noted in the log, the first ones of a connection
 	lastRead  atomic.Int64
 	ready     chan struct{}
 	readyOnce sync.Once
@@ -229,6 +230,21 @@ func (c *conn) readLoop() {
 			return
 		}
 		c.lastRead.Store(time.Now().UnixNano())
+		if c.traced < 30 {
+			c.traced++
+			switch tf := f.(type) {
+			case *http2.MetaHeadersFrame:
+				logf("h2 <- HEADERS stream %d status %q (%d fields)", tf.StreamID, tf.PseudoValue("status"), len(tf.Fields))
+			case *http2.GoAwayFrame:
+				logf("h2 <- GOAWAY last %d code %v", tf.LastStreamID, tf.ErrCode)
+			case *http2.RSTStreamFrame:
+				logf("h2 <- RST_STREAM stream %d code %v", tf.StreamID, tf.ErrCode)
+			case *http2.DataFrame:
+				logf("h2 <- DATA stream %d %d bytes", tf.StreamID, len(tf.Data()))
+			default:
+				logf("h2 <- %v", f.Header().Type)
+			}
+		}
 		switch f := f.(type) {
 		case *http2.SettingsFrame:
 			if f.IsAck() {

@@ -70,6 +70,7 @@ type Client struct {
 	// connection each, the way an HTTP proxy is used, and a probe in the background looks again after that.
 	h2Down  atomic.Int64
 	h2OK    atomic.Bool // a CONNECT has been answered over HTTP/2 at least once
+	h2Fails atomic.Int32 // the CONNECTs in a row that HTTP/2 did not carry
 	probing atomic.Bool
 }
 
@@ -127,6 +128,7 @@ func (cl *Client) DialTCP(ctx context.Context, addr string) (net.Conn, error) {
 		}
 		return cl.dialH1(ctx, target)
 	}
+	t0 := time.Now()
 	s, err := cl.open(ctx, cl.tcp, func(token string) []hpack.HeaderField {
 		return []hpack.HeaderField{
 			{Name: ":method", Value: "CONNECT"},
@@ -137,19 +139,22 @@ func (cl *Client) DialTCP(ctx context.Context, addr string) (net.Conn, error) {
 	})
 	if err == nil {
 		cl.h2OK.Store(true)
+		cl.h2Fails.Store(0)
 		return s, nil
 	}
 	var de *dialError
-	if ctx.Err() == nil && (errors.As(err, &de) || errors.Is(err, ErrNoAnswer)) {
-		if !cl.h2OK.Load() {
-			// HTTP/2 never worked with this proxy (or from here): the next ones go the other way, and so does this one.
-			logf("HTTP/2 to the proxy does not work (%v): using HTTP/1.1 CONNECT", err)
+	if errors.As(err, &de) || errors.Is(err, ErrNoAnswer) {
+		n := cl.h2Fails.Add(1)
+		logf("CONNECT %s over HTTP/2: %v after %v (%d in a row); trying HTTP/1.1", target, err, time.Since(t0).Round(time.Millisecond), n)
+		if n >= 2 {
+			// HTTP/2 does not work with this proxy (or from here): the next ones go the other way too, for a while.
+			logf("HTTP/2 to the proxy is not used for %v", h2Retry)
 			cl.h2Down.Store(time.Now().UnixNano())
 		}
-		if de != nil || cl.h2Down.Load() != 0 {
-			return cl.dialH1(ctx, target)
-		}
+		// (The caller's time may be gone; HTTP/1.1 then gets what is left, or none.)
+		return cl.dialH1(ctx, target)
 	}
+	logf("CONNECT %s over HTTP/2: %v", target, err)
 	return nil, err
 }
 
