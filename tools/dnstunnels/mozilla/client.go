@@ -190,11 +190,13 @@ func (cl *Client) probeH2() {
 // dialH1 opens a connection to target with an HTTP/1.1 CONNECT through the proxy.
 func (cl *Client) dialH1(ctx context.Context, target string) (net.Conn, error) {
 	var last error
+	t0 := time.Now()
 	for attempt := 0; attempt < 2; attempt++ {
 		token := cl.auth.token()
 		c, err := cl.connectH1(ctx, target, token)
 		if err == nil {
-			return c, nil
+			logf("HTTP/1.1 CONNECT %s: 200 after %v", target, time.Since(t0).Round(time.Millisecond))
+			return &tracedConn{Conn: c, target: target, t0: time.Now()}, nil
 		}
 		last = err
 		var se *StatusError
@@ -202,8 +204,54 @@ func (cl *Client) dialH1(ctx context.Context, target string) (net.Conn, error) {
 			break
 		}
 	}
-	logf("HTTP/1.1 CONNECT %s: %v", target, last)
+	logf("HTTP/1.1 CONNECT %s: %v (after %v)", target, last, time.Since(t0).Round(time.Millisecond))
 	return nil, last
+}
+
+// tracedConn is a tunnel through the proxy that says in the log how it went: when the first bytes came back, how it ended, how
+// much went each way. (To see where a site is cut: the proxy, or the site behind it.)
+type tracedConn struct {
+	net.Conn
+	target   string
+	t0       time.Time
+	up, down atomic.Int64
+	first    atomic.Bool
+	done     sync.Once
+}
+
+func (c *tracedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.down.Add(int64(n))
+		if c.first.CompareAndSwap(false, true) {
+			logf("tunnel %s: first bytes after %v", c.target, time.Since(c.t0).Round(time.Millisecond))
+		}
+	}
+	if err != nil {
+		c.end("read: " + err.Error())
+	}
+	return n, err
+}
+
+func (c *tracedConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.up.Add(int64(n))
+	if err != nil {
+		c.end("write: " + err.Error())
+	}
+	return n, err
+}
+
+func (c *tracedConn) Close() error {
+	c.end("closed here")
+	return c.Conn.Close()
+}
+
+func (c *tracedConn) end(why string) {
+	c.done.Do(func() {
+		logf("tunnel %s ended (%s) after %v: %d bytes sent, %d received", c.target, why,
+			time.Since(c.t0).Round(time.Millisecond), c.up.Load(), c.down.Load())
+	})
 }
 
 func (cl *Client) connectH1(ctx context.Context, target, token string) (net.Conn, error) {
