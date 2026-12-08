@@ -62,7 +62,8 @@ void main() {
       // (On the computer the state of the proxy is the one of the program that runs the core.)
       DesktopVpn.instance.standby.value = true;
       addTearDown(() => DesktopVpn.instance.standby.value = false);
-      s.onTrafficForTest(const Traffic(100, 2048, 5000, 9000));
+      // (Not through the counting of the usage, which starts a timer of its own.)
+      s.traffic.value = const Traffic(100, 2048, 5000, 9000);
       s.downHistory.addAll([10, 2000, 4000, 100]);
       s.upHistory.addAll([5, 5, 900, 20]);
       await _show(tester, s);
