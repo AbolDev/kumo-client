@@ -393,8 +393,8 @@ ProxyConfig? _wireguard(String link) {
       outbound: out, xray: xray);
 }
 
-/// The name of the server in the TLS hello of a MASQUE link that names none (see `masqueSniFor`).
-const masqueSni = 'cloudflareaccess.com';
+/// The name of the server in the TLS hello of a MASQUE link that names none (the one Kumo's own links carry).
+const masqueSni = 'chatgpt.com';
 
 /// `warp-masque://host:443?priv=BASE64&pub=BASE64&address=172.16.0.2/32,2606:..::2/128&alpn=h2#name`: the WARP
 /// server that Kumo builds itself for a MASQUE account (see warp_link.dart). Only Xray carries it: a tunnel of

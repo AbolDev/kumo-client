@@ -188,26 +188,28 @@ class WarpMethod {
 /// (see [WarpMasqueAccount]). They come after the profile's own methods, so nothing changes for a user
 /// until the scan (or "try the next way") reaches them. They use Xray.
 ///
-/// Each kind has two names of the server in the TLS hello: `cloudflareaccess.com` (the first, and the one
-/// that passes where the name of Cloudflare's own MASQUE service is cut) and the `-alt` way with that name,
-/// `consumer-masque.cloudflareclient.com`. The edge accepts the account with either.
+/// The name of the server in their TLS hello is `chatgpt.com` ([masqueSniDefault]): the default name of the client
+/// (`www.cloudflare.com`) is being cut on IPv4 over HTTP/2 on some networks, while other names of big sites still pass.
+/// (There used to be an `-alt` way of each kind with another name; it was left out, and a saved choice of one falls
+/// back to the first way.)
+///
+/// The `-v6` ways are the same two over IPv6: the filter that is closing MASQUE over HTTP/2 now acts on IPv4 only.
 const masqueMethods = [
   WarpMethod(
       id: 'masque-h2', kind: 'masque-h2', rank: 1000, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
   WarpMethod(
-      id: 'masque-h2-alt', kind: 'masque-h2', rank: 1001, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
+      id: 'masque-h2-v6', kind: 'masque-h2', rank: 1001, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
   WarpMethod(
       id: 'masque-h3', kind: 'masque-h3', rank: 1002, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
   WarpMethod(
-      id: 'masque-h3-alt', kind: 'masque-h3', rank: 1003, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
+      id: 'masque-h3-v6', kind: 'masque-h3', rank: 1003, platforms: {}, requires: {}, minBuild: null, maxBuild: null, noise: []),
 ];
 
-/// The name of the server in the TLS hello of a MASQUE way (`-alt` ways use the other name).
-String masqueSniFor(WarpMethod method) =>
-    method.id.endsWith('-alt') ? masqueSniAlt : masqueSniDefault;
+/// Whether [method] is a MASQUE way over IPv6.
+bool isMasqueV6(WarpMethod method) => isMasqueKind(method.kind) && method.id.endsWith('-v6');
 
-const masqueSniDefault = 'cloudflareaccess.com';
-const masqueSniAlt = 'consumer-masque.cloudflareclient.com';
+/// The name of the server in the TLS hello of a MASQUE way.
+const masqueSniDefault = 'chatgpt.com';
 
 /// Whether [kind] is one of the MASQUE kinds.
 bool isMasqueKind(String kind) => kind == 'masque-h2' || kind == 'masque-h3';

@@ -13,6 +13,7 @@ import '../core/vpn_channel.dart';
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
 import '../widgets/network_path_card.dart';
+import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold;
 
 const _historyFile = 'speed_history.json';
 
@@ -325,9 +326,8 @@ class _SpeedTestPageState extends State<SpeedTestPage> with SingleTickerProvider
         duration: const Duration(milliseconds: 250),
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
         decoration: BoxDecoration(
-          color: active ? scheme.primaryContainer.withValues(alpha: 0.55) : scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: active ? scheme.primary : scheme.outlineVariant, width: active ? 1.5 : 1),
+          color: active ? scheme.primaryContainer : scheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
         ),
         child: Column(children: [
           Text(label, style: text.labelMedium?.copyWith(color: scheme.onSurfaceVariant), maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -549,9 +549,8 @@ class _SpeedTestPageState extends State<SpeedTestPage> with SingleTickerProvider
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final where = h.viaVpn ? (h.via == null || h.via!.isEmpty ? tr(context, 'speedTagVpn') : h.via!) : tr(context, 'speedTagDirect');
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)))),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(children: [
         Icon(h.viaVpn ? Icons.verified_user_outlined : Icons.wifi, size: 20, color: scheme.primary),
         const SizedBox(width: 12),
@@ -576,14 +575,17 @@ class _SpeedTestPageState extends State<SpeedTestPage> with SingleTickerProvider
     final scheme = Theme.of(context).colorScheme;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        Expanded(child: Text(tr(context, 'speedHistory'), style: Theme.of(context).textTheme.titleMedium)),
+        Expanded(child: SettingsHeading(tr(context, 'speedHistory'))),
         if (_history.isNotEmpty)
-          TextButton(
-            onPressed: () {
-              setState(() => _history = []);
-              _saveHistory();
-            },
-            child: Text(tr(context, 'speedClear')),
+          Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: TextButton(
+              onPressed: () {
+                setState(() => _history = []);
+                _saveHistory();
+              },
+              child: Text(tr(context, 'speedClear')),
+            ),
           ),
       ]),
       if (_history.isEmpty)
@@ -594,21 +596,15 @@ class _SpeedTestPageState extends State<SpeedTestPage> with SingleTickerProvider
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
         )
       else
-        for (final h in _history) _historyRow(h),
+        SettingsCard(children: [for (final h in _history) _historyRow(h)]),
     ]);
   }
 
   @override
   Widget build(BuildContext context) {
     final route = widget.state.speedRoute();
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'speedTitle'))),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+    return SettingsScaffold(
+      title: tr(context, 'speedTitle'),
             children: [
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 300),
@@ -619,13 +615,10 @@ class _SpeedTestPageState extends State<SpeedTestPage> with SingleTickerProvider
               ),
               // The history and the rest wait while a test runs: only the test is on the page.
               if (!_running) ...[
-                const SizedBox(height: 28),
+                const SizedBox(height: 12),
                 _historyView(),
               ],
             ],
-          ),
-        ),
-      ),
     );
   }
 }

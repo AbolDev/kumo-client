@@ -1,23 +1,26 @@
 import 'warp_profile.dart';
 import 'warp_register.dart';
 
-/// The `warp-masque://` link of a MASQUE account for the MASQUE [method] (`masque-h2` or `masque-h3`).
+/// The `warp-masque://` link of a MASQUE account for the MASQUE [method] (`masque-h2`, `masque-h3` or one of them over IPv6).
 ///
 /// [fingerprint] is the uTLS fingerprint of the TLS hello (`chrome`, `firefox`, ...); empty keeps Xray's own.
-/// Xray applies it over HTTP/2 only.
+/// Xray applies it over HTTP/2 only. [sni] is the name of the server in the hello; empty is [masqueSniDefault].
+/// A way over IPv6 reaches [masqueDefaultEndpointV6] (an IPv6 address goes between brackets in the link).
 String masqueLink(WarpMasqueAccount account, WarpMethod method,
-    {String? endpoint, String name = 'WARP', String fingerprint = ''}) {
+    {String? endpoint, String name = 'WARP', String fingerprint = '', String sni = ''}) {
   final h3 = method.kind == 'masque-h3';
+  final host = endpoint ?? (isMasqueV6(method) ? masqueDefaultEndpointV6 : account.endpoint);
   final query = {
     'priv': account.privateKey,
     'pub': account.edgeKey,
     'address': '${account.v4}/32,${account.v6}/128',
     'alpn': h3 ? 'h3' : 'h2',
-    'sni': masqueSniFor(method),
+    'sni': sni.trim().isEmpty ? masqueSniDefault : sni.trim(),
     if (fingerprint.isNotEmpty) 'fp': fingerprint,
   };
   final text = query.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}').join('&');
-  return 'warp-masque://${endpoint ?? account.endpoint}:443?$text#${Uri.encodeComponent('$name ${method.id}')}';
+  final shown = host.contains(':') && !host.startsWith('[') ? '[$host]' : host;
+  return 'warp-masque://$shown:443?$text#${Uri.encodeComponent('$name ${method.id}')}';
 }
 
 /// The settings of AmneziaWG a WARP link gets when the user turns "AmneziaWG" on: four junk packets of 40 to 70 bytes.

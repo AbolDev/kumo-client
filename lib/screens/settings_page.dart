@@ -313,13 +313,21 @@ class _SettingsPageState extends State<SettingsPage> {
         : tr(context, 'limitMb', {'n': v});
   }
 
-  Widget _switch(IconData icon, String key, bool value, String title, String desc) => SwitchOption(
-        secondary: Icon(icon),
+  /// A switch with its line under it; a long description is cut to two lines, the rest is behind the information button.
+  Widget _switch(IconData icon, String key, bool value, String title, String desc) => InfoSwitchTile(
+        icon: icon,
+        title: title,
+        description: desc,
         value: value,
         onChanged: (v) => state.setFlag(key, v),
-        title: Text(title),
-        subtitle: Text(desc),
       );
+
+  /// A heading that splits a long list of rows into groups, each group in a card of its own.
+  Widget _heading(BuildContext context, String key) => SettingsHeading(tr(context, key));
+
+  /// The arrow at the end of a row that opens a page of its own.
+  Widget _chevron(BuildContext context) =>
+      Icon(Icons.chevron_right, color: Theme.of(context).colorScheme.onSurfaceVariant);
 
   /// A row of the Settings list; tapping it opens the section on its own page.
   _Section _section(IconData icon, String title, List<Widget> children) =>
@@ -336,52 +344,66 @@ class _SettingsPageState extends State<SettingsPage> {
     return s;
   }
 
-  /// Rows of one kind in a single rounded card, with thin lines between them.
-  // The colours are read inside a Builder so the card follows a theme change (the theme fades
-  // over a few frames, and the State's own context would keep the first of them).
-  Widget _group(List<Widget> children) => Builder(builder: (context) {
-        final scheme = Theme.of(context).colorScheme;
-        return Card(
-          elevation: 0,
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          color: scheme.surfaceContainerLow,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: scheme.outlineVariant),
-          ),
-          child: Column(children: [
-            for (final (i, c) in children.indexed) ...[
-              if (i > 0)
-                Divider(height: 1, indent: 16, endIndent: 16, color: scheme.outlineVariant),
-              c,
-            ],
-          ]),
-        );
-      });
+  /// Rows of one kind in a single rounded card, with thin lines between them (the lines begin at [indent]).
+  Widget _group(List<Widget> children, {double indent = 56}) => SettingsCard(dividerIndent: indent, children: children);
 
-  /// Keeps the lists a comfortable width on a wide desktop window.
-  Widget _page(List<Widget> children) => Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            children: children,
-          ),
-        ),
-      );
+  /// The rows in groups: each [SettingsHeading] among them starts a new card under its title; rows before the first one
+  /// have no title.
+  List<Widget> _groups(List<Widget> children) {
+    final out = <Widget>[];
+    var rows = <Widget>[];
+    Widget? title;
+    void flush() {
+      if (rows.isNotEmpty) {
+        if (title != null) out.add(title!);
+        out.add(_group(rows));
+      }
+      rows = [];
+      title = null;
+    }
+
+    for (final c in children) {
+      if (c is SettingsHeading) {
+        flush();
+        title = c;
+      } else {
+        rows.add(c);
+      }
+    }
+    flush();
+    return out;
+  }
+
+  /// The line under a section of the menu, which says what is inside before it is opened.
+  String? _describe(BuildContext context, IconData icon) {
+    const lines = <(IconData, String)>[
+      (Icons.rss_feed, 'setDescSubs'),
+      (Icons.lan, 'setDescNetwork'),
+      (Icons.monitor_heart_outlined, 'setDescLive'),
+      (Icons.apps, 'setDescApp'),
+      (Icons.receipt_long, 'setDescLogs'),
+      (Icons.info_outline, 'setDescAbout'),
+      (Icons.palette_outlined, 'setDescLook'),
+      (Icons.memory, 'setDescCore'),
+      (Icons.desktop_windows, 'setDescDesktop'),
+      (Icons.backup_outlined, 'setDescBackup'),
+    ];
+    for (final (i, key) in lines) {
+      if (i == icon) return tr(context, key);
+    }
+    return null;
+  }
 
   Widget _tile(List<int> path, _Section s) => Builder(builder: (tileContext) {
         final scheme = Theme.of(tileContext).colorScheme;
+        final line = _describe(tileContext, s.icon);
+        // The colour of a row follows its place in the menu (the pages inside a page go on from the colours of the menu).
+        final tone = path.length == 1 ? path.first : path.last + 2 * (path.length - 1);
         return ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-          leading: CircleAvatar(
-            radius: 20,
-            backgroundColor: scheme.primaryContainer,
-            child: Icon(s.icon, size: 22, color: scheme.onPrimaryContainer),
-          ),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: SettingsBadge(s.icon, index: tone),
           title: Text(s.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: line == null ? null : Text(line),
           trailing: Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
           onTap: () => Navigator.push(
             tileContext,
@@ -393,17 +415,34 @@ class _SettingsPageState extends State<SettingsPage> {
                 listenable: Listenable.merge([state, _refresh]),
                 builder: (context, _) {
                   final cur = _resolve(context, path);
-                  return Scaffold(
-                    appBar: AppBar(title: Text(cur.title)),
-                    body: _page([
-                      if (cur.children.isNotEmpty) _group(cur.children),
-                      if (cur.children.isNotEmpty && cur.subs.isNotEmpty)
-                        const SizedBox(height: 12),
+                  final intro = _describe(context, cur.icon);
+                  // The pages inside come first: they are the menu of the section, and below them the section's
+                  // own options stand in groups.
+                  return SettingsScaffold(
+                    title: cur.title,
+                    children: [
+                      if (intro != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                          child: Text(intro,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                        ),
                       if (cur.subs.isNotEmpty)
-                        _group([
-                          for (final (i, sub) in cur.subs.indexed) _tile([...path, i], sub),
-                        ]),
-                    ]),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: _group([
+                            for (final (i, sub) in cur.subs.indexed) _tile([...path, i], sub),
+                          ], indent: 72),
+                        ),
+                      // The options after the pages inside start a card of their own: a gap between the two, unless the
+                      // first of them has a title (its own space above it).
+                      if (cur.subs.isNotEmpty && cur.children.isNotEmpty && cur.children.first is! SettingsHeading)
+                        const SizedBox(height: 16),
+                      ..._groups(cur.children),
+                    ],
                   );
                 },
               ),
@@ -420,6 +459,7 @@ class _SettingsPageState extends State<SettingsPage> {
     };
     final flat = [
       _section(Icons.rss_feed, t.subSettings, [
+        _heading(context, 'setGrpUpdating'),
         _switch(Icons.sync, 'autoUpdateSubs', state.autoUpdateSubs, t.autoUpdateSubs, t.autoUpdateSubsDesc),
         _switch(Icons.rocket_launch_outlined, 'updateOnStartup', state.updateOnStartup, t.updateOnStartup, t.updateOnStartupDesc),
         ValueOption(
@@ -436,14 +476,17 @@ class _SettingsPageState extends State<SettingsPage> {
             if (v != null) state.setSubInterval(v);
           },
         ),
+        _heading(context, 'setGrpChecks'),
         _switch(Icons.network_ping, 'measurePing', state.measurePing, tr(context, 'measurePing'),
             tr(context, 'measurePingDesc')),
         _switch(Icons.notifications_active_outlined, 'usageAlerts', state.usageAlerts, tr(context, 'usageAlerts'),
             tr(context, 'usageAlertsDesc')),
+        _heading(context, 'setGrpSafety'),
         _switch(Icons.gpp_maybe_outlined, 'allowInsecure', state.allowInsecure, t.allowInsecure, t.allowInsecureDesc),
         _switch(Icons.public, 'showCollector', state.showCollector, t.showCollector, t.showCollectorDesc),
       ]),
       _section(Icons.apps, t.appSettings, [
+        _heading(context, 'setGrpStarting'),
         _switch(Icons.power_settings_new, 'autoConnect', state.autoConnect, t.autoConnect, t.autoConnectDesc),
         ValueOption(
           icon: const Icon(Icons.bedtime_outlined),
@@ -473,6 +516,19 @@ class _SettingsPageState extends State<SettingsPage> {
           },
         ),
         _switch(Icons.restart_alt, 'restartOnChange', state.restartOnChange, t.restartOnChange, t.restartOnChangeDesc),
+        if (Platform.isAndroid)
+          ListTile(
+            leading: const Icon(Icons.battery_saver),
+            title: Text(t.batteryTitle),
+            onTap: () async {
+              if (await VpnChannel.batteryUnrestricted()) {
+                if (context.mounted) toast(context, t.batteryDone);
+              } else {
+                await VpnChannel.requestBatteryExemption();
+              }
+            },
+          ),
+        _heading(context, 'setGrpAsking'),
         _switch(Icons.help_outline, 'confirmDelete', state.confirmDelete, t.confirmDelete, t.confirmDeleteDesc),
         SwitchOption(
           secondary: const Icon(Icons.bar_chart),
@@ -486,20 +542,14 @@ class _SettingsPageState extends State<SettingsPage> {
           builder: (context, snap) {
             final id = snap.data;
             if (id == null) return const SizedBox.shrink();
-            return ListTile(
-              leading: const Icon(Icons.fingerprint),
+            return ValueOption(
+              icon: const Icon(Icons.fingerprint),
               title: Text(tr(context, 'usageId')),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(tr(context, 'usageIdDesc')),
-                  const SizedBox(height: 4),
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: SelectableText(id,
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
-                  ),
-                ],
+              // The description is cut when it is long; the code under it is not text to cut.
+              subtitle: Text(tr(context, 'usageIdDesc')),
+              below: Directionality(
+                textDirection: TextDirection.ltr,
+                child: SelectableText(id, style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
               ),
               onTap: () async {
                 await Clipboard.setData(ClipboardData(text: id));
@@ -508,18 +558,6 @@ class _SettingsPageState extends State<SettingsPage> {
             );
           },
         ),
-        if (Platform.isAndroid)
-          ListTile(
-            leading: const Icon(Icons.battery_saver),
-            title: Text(t.batteryTitle),
-            onTap: () async {
-              if (await VpnChannel.batteryUnrestricted()) {
-                if (context.mounted) toast(context, t.batteryDone);
-              } else {
-                await VpnChannel.requestBatteryExemption();
-              }
-            },
-          ),
       ]),
       ...networkSections(context, state, _section).cast<_Section>(),
       if (isDesktop)
@@ -548,11 +586,13 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ]),
       _section(Icons.palette_outlined, t.uiSettings, [
-        ListTile(
-          leading: Icon(modes[state.themeMode]!.$2),
+        _heading(context, 'setGrpLook'),
+        // What is chosen stands at the end of the row, as in the other rows that open a choice.
+        ValueOption(
+          icon: Icon(modes[state.themeMode]!.$2),
           title: Text(t.uiMode),
-          subtitle: Text(modes[state.themeMode]!.$1),
-          trailing: const Icon(Icons.arrow_drop_down),
+          value: modes[state.themeMode]!.$1,
+          trailing: const Icon(Icons.expand_more),
           onTap: () => _choose<ThemeMode>(
             t.uiMode,
             state.themeMode,
@@ -560,11 +600,11 @@ class _SettingsPageState extends State<SettingsPage> {
             (m) => state.setThemeMode(m),
           ),
         ),
-        ListTile(
-          leading: const Icon(Icons.language),
+        ValueOption(
+          icon: const Icon(Icons.language),
           title: Text(t.language),
-          subtitle: Text({null: _systemLanguage(t), ...S.languageNames}[state.languageCode] ?? ''),
-          trailing: const Icon(Icons.arrow_drop_down),
+          value: {null: _systemLanguage(t), ...S.languageNames}[state.languageCode] ?? '',
+          trailing: const Icon(Icons.expand_more),
           onTap: () => _choose<String?>(
             t.language,
             state.languageCode,
@@ -572,14 +612,29 @@ class _SettingsPageState extends State<SettingsPage> {
             state.setLanguage,
           ),
         ),
+        ValueOption(
+          icon: const Icon(Icons.color_lens_outlined),
+          title: Text(tr(context, 'themeColor')),
+          value: tr(context, state.themeColor == 'system' ? 'themeColorSystem' : 'themeColorTeal'),
+          trailing: const Icon(Icons.expand_more),
+          onTap: () => _choose<String>(
+            tr(context, 'themeColor'),
+            state.themeColor,
+            {'teal': tr(context, 'themeColorTeal'), 'system': tr(context, 'themeColorSystem')},
+            state.setThemeColor,
+          ),
+        ),
+        _switch(Icons.contrast, 'blackTheme', state.blackTheme, tr(context, 'blackTheme'), tr(context, 'blackThemeDesc')),
         if (AppIcon.supported)
-          ListTile(
-            leading: _iconImage(state.appIcon, 28),
+          ValueOption(
+            icon: _iconImage(state.appIcon, 28),
             title: Text(tr(context, 'appIcon')),
             subtitle: Text(tr(context, 'appIconDesc')),
-            trailing: const Icon(Icons.arrow_drop_down),
+            trailing: const Icon(Icons.expand_more),
             onTap: _pickAppIcon,
           ),
+        if (Platform.isAndroid) _switch(Icons.vibration, 'haptics', state.haptics, tr(context, 'haptics'), tr(context, 'hapticsDesc')),
+        _heading(context, 'setGrpPrivacy'),
         ValueOption(
           icon: const Icon(Icons.shield_moon_outlined),
           title: Text(tr(context, 'privacyTools')),
@@ -590,22 +645,8 @@ class _SettingsPageState extends State<SettingsPage> {
               MaterialPageRoute(
                   settings: const RouteSettings(name: '/PrivacyPage'), builder: (_) => PrivacyPage(state: state))),
         ),
-        ListTile(
-          leading: const Icon(Icons.color_lens_outlined),
-          title: Text(tr(context, 'themeColor')),
-          subtitle: Text(tr(context, state.themeColor == 'system' ? 'themeColorSystem' : 'themeColorTeal')),
-          trailing: const Icon(Icons.arrow_drop_down),
-          onTap: () => _choose<String>(
-            tr(context, 'themeColor'),
-            state.themeColor,
-            {'teal': tr(context, 'themeColorTeal'), 'system': tr(context, 'themeColorSystem')},
-            state.setThemeColor,
-          ),
-        ),
-        _switch(Icons.contrast, 'blackTheme', state.blackTheme, tr(context, 'blackTheme'), tr(context, 'blackThemeDesc')),
-        if (Platform.isAndroid) _switch(Icons.vibration, 'haptics', state.haptics, tr(context, 'haptics'), tr(context, 'hapticsDesc')),
-        const Divider(height: 1),
-        _switch(Icons.speed, 
+        _heading(context, 'setGrpNotif'),
+        _switch(Icons.speed,
             'showSpeed', state.showSpeed, tr(context, 'notifSpeed'), tr(context, 'notifSpeedDesc')),
         _switch(Icons.data_usage, 'showVolume', state.showVolume, tr(context, 'notifVolume'),
             tr(context, 'notifVolumeDesc')),
@@ -619,6 +660,7 @@ class _SettingsPageState extends State<SettingsPage> {
           leading: const Icon(Icons.swap_vert),
           title: Text(tr(context, 'liveConnections')),
           subtitle: Text(tr(context, 'liveConnectionsDesc')),
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/ConnectionsPage'), builder: (_) => ConnectionsPage(state: state)),
@@ -628,6 +670,7 @@ class _SettingsPageState extends State<SettingsPage> {
           leading: const Icon(Icons.bar_chart),
           title: Text(tr(context, 'usage')),
           subtitle: Text(tr(context, 'usageDesc')),
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/UsagePage'), builder: (_) => UsagePage(state: state)),
@@ -639,6 +682,7 @@ class _SettingsPageState extends State<SettingsPage> {
           leading: const Icon(Icons.volunteer_activism_outlined),
           title: Text(tr(context, 'freeConnections')),
           subtitle: Text(tr(context, 'freeConnectionsDesc')),
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/FreeConnectionsPage'), builder: (_) => FreeConnectionsPage(state: state)),
@@ -672,6 +716,7 @@ class _SettingsPageState extends State<SettingsPage> {
           title: Text(t.logs),
           subtitle: Text(t.logsDesc),
           value: '${state.logs.length}',
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/LogsPage'), builder: (_) => LogsPage(state: state)),
@@ -679,6 +724,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ]),
       _section(Icons.info_outline, tr(context, 'about'), [
+        _heading(context, 'setGrpAbout'),
         FutureBuilder<PackageInfo>(
           future: PackageInfo.fromPlatform(),
           builder: (context, snap) => ListTile(
@@ -693,6 +739,7 @@ class _SettingsPageState extends State<SettingsPage> {
           leading: const Icon(Icons.share_outlined),
           title: Text(tr(context, 'shareTitle')),
           subtitle: Text(tr(context, 'shareDesc')),
+          trailing: _chevron(context),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute<void>(settings: const RouteSettings(name: '/ShareAppPage'), builder: (_) => const ShareAppPage()),
@@ -710,6 +757,7 @@ class _SettingsPageState extends State<SettingsPage> {
               MaterialPageRoute<void>(settings: const RouteSettings(name: '/DonatePage'), builder: (_) => const DonatePage()),
             ),
           ),
+        _heading(context, 'setGrpLinks'),
         // News of the releases and help, in the project's own channel.
         ListTile(
           leading: const Icon(Icons.telegram),
@@ -731,6 +779,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ]),
       _section(Icons.memory, t.coreSettings, [
+        _heading(context, 'setGrpCore'),
         ListTile(
           leading: const Icon(Icons.speed),
           title: Text(t.delayUrlTitle),
@@ -769,6 +818,7 @@ class _SettingsPageState extends State<SettingsPage> {
           title: taggedTitle(tr(context, 'ntp')),
           subtitle: Text(tr(context, 'ntpDesc')),
         ),
+        _heading(context, 'setGrpAdvanced'),
         ValueOption(
           icon: const Icon(Icons.data_object),
           title: taggedTitle(tr(context, 'extraSingbox')),
@@ -826,32 +876,45 @@ class _SettingsPageState extends State<SettingsPage> {
           for (final x in subs)
             if (x != null) x
         ]);
+    // The first three are about the connection, the last three about the app (see [_homeGroups]).
     return [
       by(Icons.rss_feed)!,
+      with_(by(Icons.lan), [by(Icons.alt_route), by(Icons.dns), by(Icons.shield_moon_outlined), by(Icons.tune)]),
+      by(Icons.monitor_heart_outlined)!,
       with_(by(Icons.apps), [
         by(Icons.palette_outlined),
         by(Icons.memory),
         by(Icons.desktop_windows),
         by(Icons.backup_outlined),
       ]),
-      with_(by(Icons.lan), [by(Icons.alt_route), by(Icons.dns), by(Icons.shield_moon_outlined), by(Icons.tune)]),
-      by(Icons.monitor_heart_outlined)!,
       // The log has a place of its own: under Live connections nobody looked for it.
       by(Icons.receipt_long)!,
       by(Icons.info_outline)!,
     ];
   }
 
+  /// The menu: the sections about the connection, then the ones about the app, each under its own heading.
+  List<Widget> _homeGroups(BuildContext context) {
+    final sections = _sections(context);
+    return [
+      SettingsHeading(tr(context, 'setHomeConnection')),
+      _group([for (var i = 0; i < 3; i++) _tile([i], sections[i])], indent: 72),
+      SettingsHeading(tr(context, 'setHomeApp')),
+      _group([for (var i = 3; i < sections.length; i++) _tile([i], sections[i])], indent: 72),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = S.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(t.settings)),
-      body: ListenableBuilder(
-        listenable: state,
-        builder: (context, _) => _page([
+    return ListenableBuilder(
+      listenable: state,
+      builder: (context, _) => SettingsScaffold(
+        title: t.settings,
+        large: true,
+        children: [
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.only(bottom: 4),
             // A plain text field: the search bar of the toolkit gave a screen reader a node without a name
             // and a tap target of 24 dp.
             child: TextField(
@@ -872,6 +935,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         }),
                       ),
                 filled: true,
+                fillColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+                contentPadding: const EdgeInsets.symmetric(vertical: 16),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
               ),
               onChanged: (v) => setState(() {
@@ -881,12 +946,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           if (_query.isEmpty)
-            _group([
-              for (final (i, s) in _sections(context).indexed) _tile([i], s)
-            ])
+            ..._homeGroups(context)
           else
             ..._results(context),
-        ]),
+        ],
       ),
     );
   }
@@ -909,6 +972,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return switch (w) {
       InfoSwitchTile() => '${w.title} ${w.description}',
       SwitchOption() => '${text(w.title)} ${text(w.subtitle)}',
+      ValueOption() => '${text(w.title)} ${text(w.subtitle)} ${w.value ?? ''}',
       ListTile() => '${text(w.title)} ${text(w.subtitle)}',
       RadioListTile() => text(w.title),
       CheckboxListTile() => '${text(w.title)} ${text(w.subtitle)}',
@@ -956,15 +1020,8 @@ class _SettingsPageState extends State<SettingsPage> {
         ];
         if (hits.isNotEmpty) {
           out
-            ..add(Padding(
-              padding: const EdgeInsets.fromLTRB(8, 12, 8, 6),
-              child: Text(s.title,
-                  style: Theme.of(context)
-                      .textTheme
-                      .labelLarge
-                      ?.copyWith(color: Theme.of(context).colorScheme.primary)),
-            ))
-            ..add(_group(hits));
+            ..add(SettingsHeading(s.title))
+            ..addAll(_groups(hits));
         }
         walk(s.subs, [for (final t in twins) t.subs]);
       }

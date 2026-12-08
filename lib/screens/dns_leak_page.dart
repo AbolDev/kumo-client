@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/ip_info.dart';
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
+import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold;
 
 /// The DNS leak test: which DNS servers answer the names this device looks up, and whether they are in the
 /// same country as the VPN address. The servers are shown as they are found, with the verdict so far.
@@ -81,82 +82,71 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
     final text = Theme.of(context).textTheme;
     final r = _result;
     final judged = r == null ? null : judgeDnsLeak(r);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(tr(context, 'menuDnsLeak')),
-        actions: [
-          IconButton(
-            tooltip: tr(context, 'ipRefresh'),
-            icon: const Icon(Icons.refresh),
-            onPressed: _running ? null : _run,
-          ),
-        ],
-      ),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: _failed
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.cloud_off, size: 56, color: scheme.error),
-                      const SizedBox(height: 12),
-                      Text(tr(context, 'ipFailed'), textAlign: TextAlign.center),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                          onPressed: _run, icon: const Icon(Icons.refresh), label: Text(tr(context, 'ipRefresh'))),
-                    ]),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  children: [
-                    _hero(context, scheme, text, r, judged),
-                    const SizedBox(height: 16),
-                    if (r?.address != null) ...[
-                      Text(tr(context, 'dnsLeakYourAddress'), style: text.titleSmall),
-                      const SizedBox(height: 6),
-                      _address(r!.address!, scheme),
-                      const SizedBox(height: 16),
-                    ],
-                    Row(children: [
-                      Expanded(
-                        child: Text(tr(context, 'dnsLeakServers', {'n': r?.resolvers.length ?? 0}),
-                            style: text.titleSmall),
-                      ),
-                      if (_running)
-                        const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                    ]),
-                    const SizedBox(height: 6),
-                    if (r != null && r.resolvers.isEmpty && !_running)
-                      Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(tr(context, 'dnsLeakNone')),
-                      ),
-                    for (final e in r?.resolvers ?? const <DnsLeakEntry>[])
-                      _Appear(
-                        key: ValueKey('dns:${e.ip}'),
-                        child: _entry(e, judged?.kinds[e] ?? DnsEntryKind.safe, scheme),
-                      ),
-                    const SizedBox(height: 8),
-                    Text(
-                      tr(context, 'dnsLeakNote'),
-                      textAlign: TextAlign.center,
-                      style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-                      onPressed: _running ? null : _run,
-                      icon: const Icon(Icons.refresh),
-                      label: Text(tr(context, 'dnsLeakAgain')),
-                    ),
-                  ],
-                ),
+    return SettingsScaffold(
+      title: tr(context, 'menuDnsLeak'),
+      actions: [
+        IconButton(
+          tooltip: tr(context, 'ipRefresh'),
+          icon: const Icon(Icons.refresh),
+          onPressed: _running ? null : _run,
         ),
-      ),
+      ],
+      children: _failed
+          ? [
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.cloud_off, size: 56, color: scheme.error),
+                  const SizedBox(height: 12),
+                  Text(tr(context, 'ipFailed'), textAlign: TextAlign.center),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                      onPressed: _run, icon: const Icon(Icons.refresh), label: Text(tr(context, 'ipRefresh'))),
+                ]),
+              ),
+            ]
+          : [
+              _hero(context, scheme, text, r, judged),
+              if (r?.address != null) ...[
+                SettingsHeading(tr(context, 'dnsLeakYourAddress')),
+                SettingsCard(children: [_address(r!.address!, scheme)]),
+              ],
+              // The title of the list, with a small spinner while servers are still being found.
+              Row(children: [
+                Expanded(child: SettingsHeading(tr(context, 'dnsLeakServers', {'n': r?.resolvers.length ?? 0}))),
+                if (_running)
+                  const Padding(
+                    padding: EdgeInsetsDirectional.only(end: 20, top: 16),
+                    child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                  ),
+              ]),
+              if (r != null && r.resolvers.isEmpty && !_running)
+                SettingsCard(children: [
+                  Padding(padding: const EdgeInsets.all(16), child: Text(tr(context, 'dnsLeakNone'))),
+                ])
+              else if (r != null && r.resolvers.isNotEmpty)
+                SettingsCard(children: [
+                  for (final e in r.resolvers)
+                    _Appear(
+                      key: ValueKey('dns:${e.ip}'),
+                      child: _entry(e, judged?.kinds[e] ?? DnsEntryKind.safe, scheme),
+                    ),
+                ]),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                child: Text(
+                  tr(context, 'dnsLeakNote'),
+                  textAlign: TextAlign.center,
+                  style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                onPressed: _running ? null : _run,
+                icon: const Icon(Icons.refresh),
+                label: Text(tr(context, 'dnsLeakAgain')),
+              ),
+            ],
     );
   }
 
@@ -244,42 +234,23 @@ class _DnsLeakPageState extends State<DnsLeakPage> {
       DnsEntryKind.leak => (Icons.warning_amber_rounded, scheme.error, 'dnsKindLeak'),
     };
     final name = publicDnsName(e);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: color.withValues(alpha: 0.35)),
-        ),
-        child: ListTile(
-          leading: CircleAvatar(backgroundColor: color.withValues(alpha: 0.15), child: Icon(icon, color: color)),
-          title: SelectableText(e.ip, textDirection: TextDirection.ltr),
-          subtitle: Text(
-              [e.country, if (name != null) name else e.org, if (e.asn.isNotEmpty) e.asn]
-                  .where((s) => s.isNotEmpty)
-                  .join(' · '),
-              textDirection: TextDirection.ltr),
-          trailing: Text(tr(context, label), style: TextStyle(color: color, fontWeight: FontWeight.w600)),
-        ),
-      ),
+    // The icon and the word at the end are in the colour of the verdict on this server.
+    return ListTile(
+      leading: Icon(icon, color: color),
+      title: SelectableText(e.ip, textDirection: TextDirection.ltr),
+      subtitle: Text(
+          [e.country, if (name != null) name else e.org, if (e.asn.isNotEmpty) e.asn]
+              .where((s) => s.isNotEmpty)
+              .join(' · '),
+          textDirection: TextDirection.ltr),
+      trailing: Text(tr(context, label), style: TextStyle(color: color, fontWeight: FontWeight.w600)),
     );
   }
 
-  Widget _address(DnsLeakEntry e, ColorScheme scheme) => Container(
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: scheme.outlineVariant),
-        ),
-        child: ListTile(
-          leading: CircleAvatar(
-            backgroundColor: scheme.primaryContainer,
-            child: Icon(Icons.public, color: scheme.onPrimaryContainer),
-          ),
-          title: SelectableText(e.ip, textDirection: TextDirection.ltr),
-          subtitle: Text([e.country, e.org].where((s) => s.isNotEmpty).join(' · '), textDirection: TextDirection.ltr),
-        ),
+  Widget _address(DnsLeakEntry e, ColorScheme scheme) => ListTile(
+        leading: const Icon(Icons.public),
+        title: SelectableText(e.ip, textDirection: TextDirection.ltr),
+        subtitle: Text([e.country, e.org].where((s) => s.isNotEmpty).join(' · '), textDirection: TextDirection.ltr),
       );
 }
 

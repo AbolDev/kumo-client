@@ -108,6 +108,7 @@ List<Widget> networkSections(
         subtitle: Text(tr(context, 'lanShareDesc')),
       ),
       if (o.shareLan) ..._lanTiles(context, state),
+      const SettingsHeading(null),
       reset('network'),
     ]),
     section(Icons.alt_route, tr(context, 'routingSection'), [
@@ -116,6 +117,7 @@ List<Widget> networkSections(
         title: Text(tr(context, 'appRouting')),
         subtitle: Text(modeText),
         value: o.apps.isEmpty ? null : '${o.apps.length}',
+        trailing: const Icon(Icons.chevron_right),
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute<void>(
@@ -156,11 +158,13 @@ List<Widget> networkSections(
         value: o.directRules.length + o.proxyRules.length + o.blockRules.length == 0
             ? null
             : '${o.directRules.length + o.proxyRules.length + o.blockRules.length}',
+        trailing: const Icon(Icons.chevron_right),
         onTap: () => Navigator.push(
           context,
           MaterialPageRoute<void>(settings: const RouteSettings(name: '/RoutingRulesPage'), builder: (_) => RoutingRulesPage(state: state)),
         ),
       ),
+      const SettingsHeading(null),
       reset('routing'),
     ]),
     section(Icons.dns, tr(context, 'dns'), [
@@ -199,6 +203,7 @@ List<Widget> networkSections(
         title: Text(tr(context, 'dnsCheck')),
         onTap: () => _leakCheck(context, state),
       ),
+      const SettingsHeading(null),
       reset('dns'),
     ]),
     section(Icons.shield_moon_outlined, tr(context, 'adsSection'), [
@@ -235,6 +240,7 @@ List<Widget> networkSections(
           subtitle: Text(o.adAllow.isEmpty ? tr(context, 'adAllowDesc') : o.adAllow.take(3).join(', ') + (o.adAllow.length > 3 ? ' +${o.adAllow.length - 3}' : '')),
           onTap: () => _editAdAllow(context, state),
         ),
+      const SettingsHeading(null),
       reset('ads'),
     ]),
     section(Icons.tune, tr(context, 'advanced'), [
@@ -316,6 +322,7 @@ List<Widget> networkSections(
               ),
         onTap: () => pickChain(context, state),
       ),
+      const SettingsHeading(null),
       reset('advanced'),
     ]),
   ];

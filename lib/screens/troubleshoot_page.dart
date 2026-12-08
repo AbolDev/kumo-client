@@ -6,6 +6,7 @@ import '../core/proxy_config.dart';
 import '../core/vpn_channel.dart';
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
+import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold;
 
 enum _Check { pass, fail, warn, skipped }
 
@@ -242,40 +243,30 @@ class _TroubleshootPageState extends State<TroubleshootPage> {
     final running = _current == key && item == null;
     final (icon, color) = item == null ? (Icons.more_horiz, scheme.outline) : _look(item.check, scheme);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: item == null || item.check == _Check.skipped
-              ? scheme.outlineVariant
-              : color.withValues(alpha: 0.4)),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(children: [
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: color.withValues(alpha: 0.15)),
+          child: running
+              ? Padding(
+                  padding: const EdgeInsets.all(9),
+                  child: CircularProgressIndicator(strokeWidth: 2.5, color: scheme.primary))
+              : Icon(icon, size: 20, color: color),
         ),
-        child: Row(children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: color.withValues(alpha: 0.15)),
-            child: running
-                ? Padding(
-                    padding: const EdgeInsets.all(9),
-                    child: CircularProgressIndicator(strokeWidth: 2.5, color: scheme.primary))
-                : Icon(icon, size: 20, color: color),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(tr(context, key), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-              const SizedBox(height: 2),
-              Text(
-                item?.detail ?? (running ? tr(context, 'tsRunning') : tr(context, 'tsWaiting')),
-                style: TextStyle(color: scheme.onSurfaceVariant),
-              ),
-            ]),
-          ),
-        ]),
-      ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(tr(context, key), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+            const SizedBox(height: 2),
+            Text(
+              item?.detail ?? (running ? tr(context, 'tsRunning') : tr(context, 'tsWaiting')),
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ]),
+        ),
+      ]),
     );
   }
 
@@ -283,32 +274,23 @@ class _TroubleshootPageState extends State<TroubleshootPage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'tsTitle'))),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            children: [
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 250),
-                child: KeyedSubtree(key: ValueKey(_done), child: _hero(context, scheme, text)),
-              ),
-              const SizedBox(height: 16),
-              for (final key in _order) _row(context, scheme, key),
-              const SizedBox(height: 8),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-                onPressed: _running ? null : _run,
-                icon: const Icon(Icons.health_and_safety_outlined),
-                label: Text(tr(context, _running ? 'tsRunning' : (_done ? 'tsAgain' : 'tsRun'))),
-              ),
-            ],
-          ),
+    return SettingsScaffold(
+      title: tr(context, 'tsTitle'),
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 250),
+          child: KeyedSubtree(key: ValueKey(_done), child: _hero(context, scheme, text)),
         ),
-      ),
+        const SettingsHeading(null),
+        SettingsCard(children: [for (final key in _order) _row(context, scheme, key)]),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+          onPressed: _running ? null : _run,
+          icon: const Icon(Icons.health_and_safety_outlined),
+          label: Text(tr(context, _running ? 'tsRunning' : (_done ? 'tsAgain' : 'tsRun'))),
+        ),
+      ],
     );
   }
 }

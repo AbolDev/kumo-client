@@ -405,6 +405,10 @@ void main() {
     });
 
     testWidgets('showing a code lists a QR code and the time left, and cancelling ends the listening', (tester) async {
+      // The page is taller than the default test screen, with a code on it.
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(app(SyncPage(state: AppState(), camera: false, bind: '127.0.0.1', allowLoopback: true)));
       await tester.tap(find.byKey(const ValueKey('sync-receive')));
       await _letIoRun(tester);
@@ -417,6 +421,9 @@ void main() {
     });
 
     testWidgets('a code scanned from a sender: first a question, then what came, then it is added', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await HttpOverrides.runWithHttpOverrides(() async {
         // Real files and sockets only get their turn inside runAsync: awaited outside it, this never ends.
         await tester.runAsync(() => DesktopVpn.instance.writeFile('servers.json', jsonEncode(_servers(manual: [_a]))));

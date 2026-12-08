@@ -5,7 +5,7 @@ import 'dart:math' show max, min;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
-import '../widgets/option_tile.dart' show SwitchOption;
+import '../widgets/option_tile.dart' show SettingsCard, SwitchOption, TonalCard;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../core/clean_ip.dart';
@@ -616,15 +616,17 @@ class _CleanIpPageState extends State<CleanIpPage> {
             children: [
               Text(tr(context, 'cleanIpAdvanced'), style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
-              _option(Icons.spa_outlined, _gentle, 'cleanIpGentle', 'cleanIpGentleDesc', (v) => update(() => _gentle = v)),
-              _option(Icons.content_cut, _fragment, 'cleanIpFragment', 'cleanIpFragmentDesc', (v) => update(() => _fragment = v)),
-              _option(Icons.hub_outlined, _neighbors, 'cleanIpNeighbors', null, (v) => update(() => _neighbors = v)),
-              if (_withServer)
-                _option(Icons.fast_forward_outlined, _skip, 'cleanIpSkip', 'cleanIpSkipDesc', (v) => update(() => _skip = v)),
-              if (_cdn == Cdn.cloudflare) ...[
-                _option(Icons.location_on_outlined, _colo, 'cleanIpColo', null, (v) => update(() => _colo = v)),
-                if (!_withServer) _option(Icons.speed, _speed, 'cleanIpSpeed', null, (v) => update(() => _speed = v)),
-              ],
+              SettingsCard(children: [
+                _option(Icons.spa_outlined, _gentle, 'cleanIpGentle', 'cleanIpGentleDesc', (v) => update(() => _gentle = v)),
+                _option(Icons.content_cut, _fragment, 'cleanIpFragment', 'cleanIpFragmentDesc', (v) => update(() => _fragment = v)),
+                _option(Icons.hub_outlined, _neighbors, 'cleanIpNeighbors', null, (v) => update(() => _neighbors = v)),
+                if (_withServer)
+                  _option(Icons.fast_forward_outlined, _skip, 'cleanIpSkip', 'cleanIpSkipDesc', (v) => update(() => _skip = v)),
+                if (_cdn == Cdn.cloudflare) ...[
+                  _option(Icons.location_on_outlined, _colo, 'cleanIpColo', null, (v) => update(() => _colo = v)),
+                  if (!_withServer) _option(Icons.speed, _speed, 'cleanIpSpeed', null, (v) => update(() => _speed = v)),
+                ],
+              ]),
               if (_withServer) ...[
                 const Divider(height: 24),
                 Row(children: [
@@ -713,7 +715,6 @@ class _CleanIpPageState extends State<CleanIpPage> {
   // ---- pieces of the page
 
   Widget _option(IconData icon, bool value, String title, String? desc, ValueChanged<bool> onChanged) => SwitchOption(
-        contentPadding: EdgeInsets.zero,
         secondary: Icon(icon),
         value: value,
         onChanged: onChanged,
@@ -746,8 +747,9 @@ class _CleanIpPageState extends State<CleanIpPage> {
       );
 
   Widget _section(String text) => Padding(
-        padding: const EdgeInsets.only(top: 20, bottom: 8),
-        child: Text(text, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: Theme.of(context).colorScheme.primary)),
+        padding: const EdgeInsetsDirectional.only(start: 4, top: 24, bottom: 8),
+        child: Text(text,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w700)),
       );
 
   Widget _latency(int ms) {
@@ -781,10 +783,10 @@ class _CleanIpPageState extends State<CleanIpPage> {
     final picked = _picked.contains(_key(r));
     final details = _details(r);
     void toggle() => setState(() => picked ? _picked.remove(_key(r)) : _picked.add(_key(r)));
-    return Card(
+    return TonalCard(
       margin: const EdgeInsets.only(bottom: 8),
+      radius: 20,
       color: picked ? scheme.secondaryContainer : null,
-      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: selectable ? toggle : null,
         child: Padding(
@@ -846,7 +848,7 @@ class _CleanIpPageState extends State<CleanIpPage> {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
         if (_saved != null)
-          Card(
+          TonalCard(
             color: scheme.secondaryContainer,
             margin: const EdgeInsets.only(bottom: 12),
             child: ListTile(
@@ -878,9 +880,8 @@ class _CleanIpPageState extends State<CleanIpPage> {
           if (!canPickServer)
             Text(tr(context, 'cleanIpNoServers'))
           else
-            Card(
-              margin: EdgeInsets.zero,
-              child: ListTile(
+            SettingsCard(children: [
+              ListTile(
                 leading: const Icon(Icons.dns_outlined),
                 title: Text(_fixed ? _server!.host : _nameOf(_chosen), overflow: TextOverflow.ellipsis),
                 subtitle: _fixed || _chosen == null
@@ -889,7 +890,7 @@ class _CleanIpPageState extends State<CleanIpPage> {
                 trailing: _fixed ? null : const Icon(Icons.unfold_more),
                 onTap: _fixed ? null : _pickServer,
               ),
-            ),
+            ]),
         ],
         _section(tr(context, 'cleanIpNetwork')),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -977,8 +978,7 @@ class _CleanIpPageState extends State<CleanIpPage> {
         // A big scan on a network that cuts the connection when it sees a flood: a hint, with the way out.
         if (_count >= 5000 && !_gentle) ...[
           const SizedBox(height: 12),
-          Card(
-            margin: EdgeInsets.zero,
+          TonalCard(
             color: scheme.tertiaryContainer,
             child: ListTile(
               leading: Icon(Icons.warning_amber_rounded, color: scheme.onTertiaryContainer),
@@ -994,16 +994,15 @@ class _CleanIpPageState extends State<CleanIpPage> {
           ),
         ],
         const SizedBox(height: 16),
-        Card(
-          margin: EdgeInsets.zero,
-          child: ListTile(
+        SettingsCard(children: [
+          ListTile(
             leading: const Icon(Icons.tune),
             title: Text(tr(context, 'cleanIpAdvanced')),
             subtitle: Text(_optionsSummary(), maxLines: 2, overflow: TextOverflow.ellipsis),
             trailing: const Icon(Icons.chevron_right),
             onTap: _openOptions,
           ),
-        ),
+        ]),
         if (_numberError != null) ...[
           const SizedBox(height: 12),
           Text(_numberError!, style: TextStyle(color: scheme.error)),
@@ -1140,8 +1139,7 @@ class _CleanIpPageState extends State<CleanIpPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        Card(
-          margin: EdgeInsets.zero,
+        TonalCard(
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

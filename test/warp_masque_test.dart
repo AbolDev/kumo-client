@@ -237,7 +237,8 @@ void main() {
         v6: '2606:4700:110:8a36::2');
 
     test('the MASQUE ways are known and come with the kinds', () {
-      expect(masqueMethods.map((m) => m.id), ['masque-h2', 'masque-h2-alt', 'masque-h3', 'masque-h3-alt']);
+      expect(masqueMethods.map((m) => m.id), ['masque-h2', 'masque-h2-v6', 'masque-h3', 'masque-h3-v6']);
+      expect(masqueMethods.where(isMasqueV6).map((m) => m.id), ['masque-h2-v6', 'masque-h3-v6']);
       expect(masqueMethods.every((m) => isMasqueKind(m.kind)), isTrue);
       expect(isMasqueKind('wg-plain'), isFalse);
       expect(isMasqueKind('wg-noise'), isFalse);
@@ -256,8 +257,8 @@ void main() {
       final stream = out['streamSettings'] as Map;
       expect(stream['network'], 'masque');
       expect(stream['security'], 'tls');
-      // The name that passes where the name of Cloudflare's MASQUE service is cut (checked on a network that cuts it).
-      expect((stream['tlsSettings'] as Map)['serverName'], 'cloudflareaccess.com');
+      // The name that passes where the default name of the client is cut (checked on a network that cuts it).
+      expect((stream['tlsSettings'] as Map)['serverName'], 'chatgpt.com');
       expect((stream['tlsSettings'] as Map)['alpn'], ['h2']);
       final warp = (stream['masqueSettings'] as Map)['warp'] as Map;
       // The keys come back as they went in, whatever characters base64 uses.
@@ -270,7 +271,7 @@ void main() {
       final c = parseLink(masqueLink(account, masqueMethods.firstWhere((m) => m.id == 'masque-h3')))!;
       final tls = (c.xrayOutbound!['streamSettings'] as Map)['tlsSettings'] as Map;
       expect(tls['alpn'], ['h3']);
-      expect(tls['serverName'], 'cloudflareaccess.com');
+      expect(tls['serverName'], 'chatgpt.com');
     });
 
     test('a fingerprint is passed to the hello over HTTP/2 only, and only a known one', () {
@@ -281,21 +282,32 @@ void main() {
       }
 
       expect(tlsOf('masque-h2', 'firefox')['fingerprint'], 'firefox');
-      expect(tlsOf('masque-h2-alt', 'chrome')['fingerprint'], 'chrome');
+      expect(tlsOf('masque-h2', 'chrome')['fingerprint'], 'chrome');
       expect(tlsOf('masque-h2', '').containsKey('fingerprint'), isFalse);
       expect(tlsOf('masque-h2', 'nonsense').containsKey('fingerprint'), isFalse);
       // Xray does not use it over HTTP/3.
       expect(tlsOf('masque-h3', 'firefox').containsKey('fingerprint'), isFalse);
     });
 
-    test('the -alt ways use the name of Cloudflare\'s own MASQUE service', () {
-      for (final id in ['masque-h2-alt', 'masque-h3-alt']) {
+    test('the ways over IPv6 reach the IPv6 address, the others the IPv4 one', () {
+      for (final id in ['masque-h2-v6', 'masque-h3-v6']) {
         final m = masqueMethods.firstWhere((m) => m.id == id);
-        final c = parseLink(masqueLink(account, m))!;
+        final link = masqueLink(account, m);
+        expect(link, startsWith('warp-masque://[$masqueDefaultEndpointV6]:443?'));
+        final c = parseLink(link)!;
+        expect((c.xrayOutbound!['settings'] as Map)['address'], masqueDefaultEndpointV6);
+        expect(c.port, 443);
         final tls = (c.xrayOutbound!['streamSettings'] as Map)['tlsSettings'] as Map;
-        expect(tls['serverName'], 'consumer-masque.cloudflareclient.com');
         expect(tls['alpn'], [id.contains('h3') ? 'h3' : 'h2']);
       }
+      expect(masqueLink(account, masqueMethods.first), startsWith('warp-masque://$masqueDefaultEndpoint:443?'));
+    });
+
+    test('a name of the server given for the hello replaces the default one', () {
+      final c = parseLink(masqueLink(account, masqueMethods.first, sni: ' example.org '))!;
+      expect(((c.xrayOutbound!['streamSettings'] as Map)['tlsSettings'] as Map)['serverName'], 'example.org');
+      final d = parseLink(masqueLink(account, masqueMethods.first, sni: '  '))!;
+      expect(((d.xrayOutbound!['streamSettings'] as Map)['tlsSettings'] as Map)['serverName'], masqueSniDefault);
     });
 
     test('a link without a key or an address is not a server', () {

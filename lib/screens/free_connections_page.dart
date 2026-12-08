@@ -2,7 +2,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 
-import '../widgets/option_tile.dart' show SwitchOption;
+import '../widgets/option_tile.dart' show SettingsScaffold, SwitchOption;
 import '../widgets/kumo_mark.dart';
 
 import '../l10n/extra.dart';
@@ -34,6 +34,9 @@ class FreeConnectionsPage extends StatelessWidget {
   }) {
     final scheme = Theme.of(context).colorScheme;
     return Card(
+      elevation: 0,
+      color: scheme.surfaceContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       margin: const EdgeInsets.only(bottom: 12),
       child: Column(children: [
         SwitchOption(
@@ -66,18 +69,16 @@ class FreeConnectionsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = S.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'freeConnections'))),
-      body: ListenableBuilder(
+    return ListenableBuilder(
         listenable: Listenable.merge([state, state.warp, state.mozilla]),
         builder: (context, _) {
           final warp = state.warp;
           final moz = state.mozilla;
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          return SettingsScaffold(
+            title: tr(context, 'freeConnections'),
             children: [
               Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 child: Text(tr(context, 'freeConnectionsDesc'),
                     style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
               ),
@@ -149,7 +150,6 @@ class FreeConnectionsPage extends StatelessWidget {
             ],
           );
         },
-      ),
     );
   }
 
@@ -159,6 +159,9 @@ class FreeConnectionsPage extends StatelessWidget {
       // Laid out like the other cards: the text has the whole width, the action is below it (a button
       // beside the text left it a narrow column, one word a line).
       builder: (context, busy, _) => Card(
+        elevation: 0,
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         margin: const EdgeInsets.only(bottom: 12),
         child: Column(children: [
           ListTile(
