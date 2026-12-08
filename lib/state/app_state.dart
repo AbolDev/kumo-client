@@ -1710,7 +1710,8 @@ class AppState extends ChangeNotifier {
     }
     // Time connected: the gap since the last sample (a long gap means the link was off).
     final now = DateTime.now();
-    final gap = _lastTick == null ? 1 : now.difference(_lastTick!).inSeconds.clamp(0, 3);
+    // (The proxy that is kept up with no connection counts its bytes, not time connected.)
+    final gap = !connected ? 0 : (_lastTick == null ? 1 : now.difference(_lastTick!).inSeconds.clamp(0, 3));
     _lastTick = now;
     final day = dayUsage.putIfAbsent(_dayKey(now), () => [0, 0, 0]);
     day[0] += dd;
