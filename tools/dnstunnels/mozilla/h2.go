@@ -101,6 +101,10 @@ func newConn(nc net.Conn) (*conn, error) {
 	}
 	c.cond = sync.NewCond(&c.mu)
 	c.enc = hpack.NewEncoder(&c.encBuf)
+	// No dynamic table: every request names its fields in full. (The proxy answered the first CONNECT of a connection and none of
+	// the next ones, as if it lost track of the table.)
+	c.enc.SetMaxDynamicTableSizeLimit(0)
+	c.enc.SetMaxDynamicTableSize(0)
 	c.fr.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
 	c.fr.MaxHeaderListSize = 64 << 10
 	c.fr.SetMaxReadFrameSize(maxFrame)
@@ -319,6 +323,7 @@ func (c *conn) readLoop() {
 func (c *conn) applySettings(f *http2.SettingsFrame) {
 	c.mu.Lock()
 	_ = f.ForeachSetting(func(s http2.Setting) error {
+		logf("h2 setting of the proxy: %v", s)
 		switch s.ID {
 		case http2.SettingMaxConcurrentStreams:
 			c.maxStreams = int(s.Val)
