@@ -502,27 +502,15 @@ String _decrypt((Uint8List, String, String, NpvTables?) a) =>
 /// Asks before something is deleted, unless confirmation is turned off in Settings.
 Future<bool> confirmDeletion(BuildContext context, AppState state) async {
   if (!state.confirmDelete) return true;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialog) {
-      final t = S.of(dialog);
-      return AlertDialog(
-        title: Text(t.deleteQuestion),
-        content: Text(t.deleteWarning),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialog, false),
-              child: Text(t.cancel)),
-          FilledButton(
-              onPressed: () => Navigator.pop(dialog, true),
-              child: Text(t.delete)),
-        ],
-      );
-    },
-  );
-  return ok == true;
+  final t = S.of(context);
+  return showConfirm(context,
+      title: t.deleteQuestion,
+      message: t.deleteWarning,
+      icon: Icons.delete_outline,
+      confirm: t.delete,
+      cancel: t.cancel,
+      destructive: true);
 }
-
 /// "12 days left · 3.2 GB of 50 GB used"; unlimited parts say so.
 String subscriptionLine(S t, SubInfo info) {
   String time;
@@ -1760,26 +1748,26 @@ Future<bool?> _askUntested(BuildContext context) {
     context: context,
     builder: (dialog) => StatefulBuilder(builder: (dialog, setState) {
       final t = S.of(dialog);
-      return AlertDialog(
-        title: Text(tr(dialog, 'cancelTest')),
-        content: CheckboxListTile(
+      return PromptShell(
+        title: tr(dialog, 'cancelTest'),
+        icon: Icons.stop_circle_outlined,
+        child: CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
           value: remove,
           onChanged: (v) => setState(() => remove = v ?? false),
           title: Text(tr(dialog, 'removeUntested')),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: Text(t.cancel)),
-          FilledButton(
-              onPressed: () => Navigator.pop(dialog, remove),
-              child: Text(tr(dialog, 'cancelTest'))),
-        ],
+        actions: PromptButtons(
+          cancel: t.cancel,
+          confirm: tr(dialog, 'cancelTest'),
+          onCancel: () => Navigator.pop(dialog),
+          onConfirm: () => Navigator.pop(dialog, remove),
+        ),
       );
     }),
   );
 }
-
 enum _GroupAction {
   tcping,
   realDelay,
@@ -1797,23 +1785,15 @@ enum _GroupAction {
 /// Asks before every config added by hand is removed. Always asked, whatever the setting for single
 /// deletions says: this removes the whole list at once.
 Future<bool> _confirmDeleteAll(BuildContext context, int count) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialog) {
-      final t = S.of(dialog);
-      return AlertDialog(
-        title: Text(tr(dialog, 'deleteAll')),
-        content: Text(tr(dialog, 'deleteAllAsk', {'n': count})),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(t.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(t.delete)),
-        ],
-      );
-    },
-  );
-  return ok == true;
+  final t = S.of(context);
+  return showConfirm(context,
+      title: tr(context, 'deleteAll'),
+      message: tr(context, 'deleteAllAsk', {'n': count}),
+      icon: Icons.delete_sweep_outlined,
+      confirm: t.delete,
+      cancel: t.cancel,
+      destructive: true);
 }
-
 /// The title row of a dropdown: the collector, a subscription, or configs added by hand.
 class _GroupHeader extends StatelessWidget {
   const _GroupHeader(
@@ -2498,143 +2478,56 @@ Future<void> importTextAndAsk(BuildContext context, AppState state, String text)
   // The name the provider or the link gave is filled in; with none, the field is empty (the
   // address is not shown as a hint).
   final found = group.name == Uri.tryParse(group.url ?? '')?.host ? '' : group.name;
-  final controller = TextEditingController(text: found)
-    ..selection = TextSelection(baseOffset: 0, extentOffset: found.length);
-  final name = await showDialog<String>(
-    context: context,
-    builder: (dialog) {
-      final t = S.of(dialog);
-      return AlertDialog(
-        title: Text(t.nameSubscription),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          onSubmitted: (v) => Navigator.pop(dialog, v),
-          decoration: InputDecoration(
-              labelText: t.subscriptionName,
-              border: const OutlineInputBorder()),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialog), child: Text(t.later)),
-          FilledButton(
-              onPressed: () => Navigator.pop(dialog, controller.text),
-              child: Text(t.save)),
-        ],
-      );
-    },
+  final t = S.of(context);
+  final values = await showForm(
+    context,
+    title: t.nameSubscription,
+    icon: Icons.rss_feed,
+    confirm: t.save,
+    cancel: t.later,
+    fields: [PromptField(label: t.subscriptionName, initial: found)],
   );
-  controller.dispose();
+  final name = values?.first;
   if (name != null) state.renameSubscription(group, name);
 }
 
 Future<void> _editSubscription(
     BuildContext context, AppState state, ServerGroup group) async {
-  final name = TextEditingController(text: group.name);
-  final url = TextEditingController(text: group.url);
-  final agent = TextEditingController(text: group.userAgent ?? '');
-  final extra = TextEditingController(text: headerLines(group.headers));
+  final t = S.of(context);
   Map<String, String> parsedHeaders = group.headers;
-  String? error;
-  String? headersError;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialog) => StatefulBuilder(
-      builder: (dialog, setState) {
-        final t = S.of(dialog);
-        return AlertDialog(
-          title: Text(t.editSubscriptionTitle),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: name,
-                  decoration: InputDecoration(
-                      labelText: t.subscriptionName,
-                      border: const OutlineInputBorder()),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: url,
-                  maxLines: 4,
-                  minLines: 1,
-                  textDirection: TextDirection.ltr,
-                  decoration: InputDecoration(
-                    labelText: t.subscriptionUrl,
-                    border: const OutlineInputBorder(),
-                    errorText: error,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                // What this provider needs to be asked with; most never need it.
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  initiallyExpanded: group.userAgent != null || group.headers.isNotEmpty,
-                  title: Text(tr(dialog, 'subAdvanced')),
-                  children: [
-                    TextField(
-                      controller: agent,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: 'User-Agent',
-                        helperText: tr(dialog, 'subUserAgentHint'),
-                        helperMaxLines: 2,
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: extra,
-                      maxLines: 4,
-                      minLines: 2,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(
-                        labelText: tr(dialog, 'subHeaders'),
-                        helperText: tr(dialog, 'subHeadersHint'),
-                        helperMaxLines: 3,
-                        errorText: headersError,
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialog), child: Text(t.cancel)),
-            FilledButton(
-              onPressed: () {
-                final u = url.text.trim();
-                if (!u.startsWith('http://') && !u.startsWith('https://')) {
-                  setState(() => error = t.invalidUrl);
-                  return;
-                }
-                try {
-                  parsedHeaders = parseHeaderLines(extra.text);
-                } on FormatException catch (e) {
-                  setState(() {
-                    error = null;
-                    headersError = tr(dialog, 'subHeadersBad', {'line': '${e.source ?? e.message}'});
-                  });
-                  return;
-                }
-                Navigator.pop(dialog, true);
-              },
-              child: Text(t.save),
-            ),
-          ],
-        );
-      },
-    ),
+  final values = await showForm(
+    context,
+    title: t.editSubscriptionTitle,
+    icon: Icons.edit_outlined,
+    confirm: t.save,
+    cancel: t.cancel,
+    fields: [
+      PromptField(label: t.subscriptionName, initial: group.name),
+      PromptField(label: t.subscriptionUrl, initial: group.url ?? '', ltr: true, lines: 2, maxLines: 4),
+      // What this provider needs to be asked with; most never need it.
+      PromptField(label: 'User-Agent', helper: tr(context, 'subUserAgentHint'), initial: group.userAgent ?? '', ltr: true),
+      PromptField(
+          label: tr(context, 'subHeaders'),
+          helper: tr(context, 'subHeadersHint'),
+          initial: headerLines(group.headers),
+          ltr: true,
+          lines: 2,
+          maxLines: 4),
+    ],
+    check: (v) async {
+      final u = v[1].trim();
+      if (!u.startsWith('http://') && !u.startsWith('https://')) return PromptProblem(t.invalidUrl, field: 1);
+      try {
+        parsedHeaders = parseHeaderLines(v[3]);
+      } on FormatException catch (e) {
+        return PromptProblem(tr(context, 'subHeadersBad', {'line': '${e.source ?? e.message}'}), field: 3);
+      }
+      return null;
+    },
   );
-  if (ok == true) {
-    final n = name.text.trim();
-    await state.editSubscription(group, n.isEmpty ? group.name : n, url.text.trim(),
-        userAgent: cleanUserAgent(agent.text), headers: parsedHeaders);
+  if (values != null) {
+    final n = values[0].trim();
+    await state.editSubscription(group, n.isEmpty ? group.name : n, values[1].trim(),
+        userAgent: cleanUserAgent(values[2]), headers: parsedHeaders);
   }
-  agent.dispose();
-  extra.dispose();
 }

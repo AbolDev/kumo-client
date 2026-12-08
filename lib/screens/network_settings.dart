@@ -422,51 +422,20 @@ Future<T?> pickOption<T>(BuildContext context, String title, T current, Map<T, S
 }
 
 /// A multi-line box for a JSON object; returns the text (empty = none), or null if cancelled.
-Future<String?> editJson(BuildContext context, String title, String description, String initial) {
-  final controller = TextEditingController(text: initial);
-  String? error;
-  return showDialog<String>(
-    context: context,
-    builder: (dialog) => StatefulBuilder(
-      builder: (dialog, setState) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: 420,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(description, style: Theme.of(dialog).textTheme.bodySmall),
-            const SizedBox(height: 8),
-            TextField(
-              controller: controller,
-              minLines: 5,
-              maxLines: 10,
-              autocorrect: false,
-              textDirection: TextDirection.ltr,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-              decoration: InputDecoration(
-                hintText: '{ }',
-                errorText: error,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: Text(S.of(dialog).cancel)),
-          FilledButton(
-            onPressed: () {
-              final text = controller.text.trim();
-              if (text.isNotEmpty && parseExtraJson(text) == null) {
-                setState(() => error = tr(dialog, 'jsonInvalid'));
-                return;
-              }
-              Navigator.pop(dialog, text);
-            },
-            child: Text(S.of(dialog).ok),
-          ),
-        ],
-      ),
-    ),
-  ).whenComplete(controller.dispose);
+Future<String?> editJson(BuildContext context, String title, String description, String initial) async {
+  final invalid = tr(context, 'jsonInvalid');
+  final values = await showForm(
+    context,
+    title: title,
+    icon: Icons.data_object,
+    message: description,
+    fields: [PromptField(label: 'JSON', hint: '{ }', initial: initial, lines: 6, maxLines: 12, ltr: true)],
+    check: (v) async {
+      final text = v.first.trim();
+      return text.isNotEmpty && parseExtraJson(text) == null ? PromptProblem(invalid) : null;
+    },
+  );
+  return values?.first.trim();
 }
 
 Future<void> _editTimeout(BuildContext context, AppState state) async {
@@ -647,56 +616,18 @@ class _LanAddressState extends State<_LanAddress> {
 }
 
 Future<void> _editProxyLogin(BuildContext context, AppState state) async {
-  final user = TextEditingController(text: state.net.proxyUser);
-  final pass = TextEditingController(text: state.net.proxyPassword);
-  var show = false;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialog) => StatefulBuilder(
-      builder: (dialog, setState) => AlertDialog(
-        title: Text(tr(dialog, 'proxyLogin')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(tr(dialog, 'proxyLoginDesc')),
-            const SizedBox(height: 12),
-            TextField(
-              controller: user,
-              autofocus: true,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(
-                  labelText: tr(dialog, 'proxyUser'), border: const OutlineInputBorder()),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: pass,
-              obscureText: !show,
-              enableSuggestions: false,
-              autocorrect: false,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(
-                labelText: tr(dialog, 'proxyPass'),
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  tooltip: tr(dialog, show ? 'a11yHidePassword' : 'a11yShowPassword'),
-                  icon: Icon(show ? Icons.visibility_off : Icons.visibility),
-                  onPressed: () => setState(() => show = !show),
-                ),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(S.of(dialog).cancel)),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(S.of(dialog).ok)),
-        ],
-      ),
-    ),
+  final values = await showForm(
+    context,
+    title: tr(context, 'proxyLogin'),
+    icon: Icons.password,
+    message: tr(context, 'proxyLoginDesc'),
+    fields: [
+      PromptField(label: tr(context, 'proxyUser'), initial: state.net.proxyUser, ltr: true),
+      PromptField(label: tr(context, 'proxyPass'), initial: state.net.proxyPassword, secret: true),
+    ],
   );
-  final u = user.text.trim(), p = pass.text;
-  user.dispose();
-  pass.dispose();
-  if (ok != true) return;
+  if (values == null) return;
+  final u = values[0].trim(), p = values[1];
   // Both or none: a half login would lock everything out.
   final both = u.isNotEmpty && p.isNotEmpty;
   await state.updateNet((o) {
@@ -765,13 +696,15 @@ Future<void> _leakCheck(BuildContext context, AppState state) async {
             })}\n\n${r.webrtc == null ? tr(context, 'webrtcNone') : r.webrtc == r.ip ? tr(context, 'webrtcSame', {'ip': ltr(r.webrtc!)}) : tr(context, 'webrtcLeak', {'ip': ltr(r.webrtc!)})}';
   await showDialog<void>(
     context: context,
-    builder: (dialog) => AlertDialog(
-      title: Text(tr(dialog, 'dnsCheck')),
-      content: SelectableText(text),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(dialog), child: Text(S.of(dialog).ok)),
-      ],
+    builder: (dialog) => PromptShell(
+      title: tr(dialog, 'dnsCheck'),
+      icon: Icons.travel_explore,
+      child: SelectableText(text, style: Theme.of(dialog).textTheme.bodyMedium?.copyWith(height: 1.45)),
+      actions: FilledButton(
+        style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+        onPressed: () => Navigator.pop(dialog),
+        child: Text(S.of(dialog).ok),
+      ),
     ),
   );
 }
@@ -878,36 +811,24 @@ Future<void> _pickCountries(BuildContext context, AppState state) async {
 
 /// The list of names ad blocking never blocks, one per line.
 Future<void> _editAdAllow(BuildContext context, AppState state) async {
-  final c = TextEditingController(text: state.net.adAllow.join('\n'));
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialog) => AlertDialog(
-      title: Text(tr(dialog, 'adAllow')),
-      content: SizedBox(
-        width: 420,
-        child: TextField(
-          controller: c,
-          minLines: 4,
-          maxLines: 10,
-          textDirection: TextDirection.ltr,
-          decoration: InputDecoration(
-            helperText: tr(dialog, 'adAllowHint'),
-            helperMaxLines: 3,
-            border: const OutlineInputBorder(),
-          ),
-        ),
+  final values = await showForm(
+    context,
+    title: tr(context, 'adAllow'),
+    icon: Icons.verified_user_outlined,
+    fields: [
+      PromptField(
+        label: tr(context, 'adAllow'),
+        helper: tr(context, 'adAllowHint'),
+        initial: state.net.adAllow.join('\n'),
+        lines: 4,
+        maxLines: 10,
+        ltr: true,
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(MaterialLocalizations.of(dialog).cancelButtonLabel)),
-        FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(MaterialLocalizations.of(dialog).okButtonLabel)),
-      ],
-    ),
+    ],
   );
-  if (ok == true) {
-    final list = cleanAllowList(c.text.split(RegExp(r'[\s,;]+')));
-    await state.updateNet((o) => o.adAllow = list);
-  }
-  c.dispose();
+  if (values == null) return;
+  final list = cleanAllowList(values.first.split(RegExp(r'[\s,;]+')));
+  await state.updateNet((o) => o.adAllow = list);
 }
 
 /// How the ad lists stand: how many there are and how many names they hold, when they were fetched,

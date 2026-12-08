@@ -9,6 +9,8 @@ import '../core/platform.dart';
 import '../core/vpn_channel.dart';
 import '../l10n/extra.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/prompt_dialog.dart' show showPrompt;
+import '../widgets/ways_sheet.dart';
 import '../state/app_state.dart';
 
 /// Chooses which apps use the VPN: all, only the chosen ones, or all but the chosen ones.
@@ -24,7 +26,6 @@ class AppRoutingPage extends StatefulWidget {
 class _AppRoutingPageState extends State<AppRoutingPage> {
   List<AppEntry>? _apps;
   final _search = TextEditingController();
-  final _custom = TextEditingController();
   var _changed = false;
 
   AppState get state => widget.state;
@@ -42,7 +43,6 @@ class _AppRoutingPageState extends State<AppRoutingPage> {
   @override
   void dispose() {
     _search.dispose();
-    _custom.dispose();
     // A running connection picks the change up once, when the user leaves.
     if (_changed) state.reconnectIfConnected();
     super.dispose();
@@ -73,6 +73,24 @@ class _AppRoutingPageState extends State<AppRoutingPage> {
     if (picked != null) _addFiles(picked.paths.whereType<String>());
   }
 
+  Future<void> _addProgram() => showWays(
+        context,
+        title: tr(context, 'addProcess'),
+        ways: [
+          Way(
+            icon: Icons.edit_outlined,
+            title: tr(context, 'addProcess'),
+            onTap: () async {
+              final v = await showPrompt(context,
+                  title: tr(context, 'addProcess'), label: tr(context, 'addProcess'), icon: Icons.add, ltr: true);
+              final name = v?.trim() ?? '';
+              if (name.isNotEmpty) _toggle(name, true);
+            },
+          ),
+          Way(icon: Icons.folder_open, title: tr(context, 'pickProgram'), onTap: _pickProgram),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
     final o = state.net;
@@ -93,7 +111,14 @@ class _AppRoutingPageState extends State<AppRoutingPage> {
       AppMode.except: tr(context, 'appModeExcept'),
     };
     final page = Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'appRouting'))),
+      appBar: AppBar(
+        title: Text(tr(context, 'appRouting')),
+        actions: [
+          // Adding a program by its name or its file: two ways behind one button.
+          if (isDesktop)
+            IconButton(tooltip: tr(context, 'addProcess'), icon: const Icon(Icons.add), onPressed: _addProgram),
+        ],
+      ),
       body: ListenableBuilder(
         listenable: state,
         builder: (context, _) => Column(
@@ -127,28 +152,6 @@ class _AppRoutingPageState extends State<AppRoutingPage> {
                 ),
               ),
             ),
-            if (isDesktop)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                child: TextField(
-                  controller: _custom,
-                  onSubmitted: (v) {
-                    final name = v.trim();
-                    if (name.isNotEmpty) _toggle(name, true);
-                    _custom.clear();
-                  },
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.add),
-                    labelText: tr(context, 'addProcess'),
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      tooltip: tr(context, 'pickProgram'),
-                      icon: const Icon(Icons.folder_open),
-                      onPressed: _pickProgram,
-                    ),
-                  ),
-                ),
-              ),
             Expanded(
               child: _apps == null
                   ? const Center(child: CircularProgressIndicator())

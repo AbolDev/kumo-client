@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold, SwitchOption;
+import '../widgets/prompt_dialog.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -147,18 +148,13 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Future<bool> _confirm(String title, String body, String yes, String host) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: Text(tr(d, title, {'host': host})),
-        content: Text(tr(d, body)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d, false), child: Text(MaterialLocalizations.of(d).cancelButtonLabel)),
-          FilledButton(key: const ValueKey('sync-confirm'), onPressed: () => Navigator.pop(d, true), child: Text(tr(d, yes))),
-        ],
-      ),
-    );
-    return ok == true;
+    return showConfirm(context,
+        title: tr(context, title, {'host': host}),
+        message: tr(context, body),
+        icon: Icons.devices_outlined,
+        confirm: tr(context, yes),
+        cancel: MaterialLocalizations.of(context).cancelButtonLabel,
+        confirmKey: const ValueKey('sync-confirm'));
   }
 
   Future<void> _scan() async {
@@ -169,33 +165,27 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Future<void> _enter() async {
-    final controller = TextEditingController();
-    final text = await showDialog<String>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: Text(tr(d, 'syncEnter')),
-        content: TextField(
+    final values = await showForm(
+      context,
+      title: tr(context, 'syncEnter'),
+      icon: Icons.keyboard_outlined,
+      confirm: tr(context, 'syncContinue'),
+      cancel: MaterialLocalizations.of(context).cancelButtonLabel,
+      confirmKey: const ValueKey('sync-code-ok'),
+      fields: [
+        PromptField(
           key: const ValueKey('sync-code-field'),
-          controller: controller,
-          autofocus: true,
-          minLines: 2,
+          label: null,
+          hint: tr(context, 'syncEnterHint'),
+          lines: 2,
           maxLines: 4,
-          textDirection: TextDirection.ltr,
-          decoration: InputDecoration(hintText: tr(d, 'syncEnterHint'), border: const OutlineInputBorder()),
+          ltr: true,
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(d), child: Text(MaterialLocalizations.of(d).cancelButtonLabel)),
-          FilledButton(
-              key: const ValueKey('sync-code-ok'),
-              onPressed: () => Navigator.pop(d, controller.text),
-              child: Text(tr(d, 'syncContinue'))),
-        ],
-      ),
+      ],
     );
-    // Not disposed here: the field is still on the screen while the dialog closes.
+    final text = values?.first;
     if (text != null && text.trim().isNotEmpty && mounted) await _handleCode(text);
   }
-
   /// What came from the other device: what it holds is told first, and nothing is changed until the user says so.
   Future<void> _askApply(String text) async {
     if (!mounted) return;
@@ -209,60 +199,64 @@ class _SyncPageState extends State<SyncPage> {
     final go = await showDialog<bool>(
       context: context,
       builder: (d) => StatefulBuilder(
-        builder: (d, setDialog) => AlertDialog(
-          title: Text(tr(d, 'syncPreviewTitle')),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  tr(d, 'syncPreviewBody', {'servers': preview.servers + preview.cleanIps, 'subs': preview.subscriptions.length}) +
-                      (preview.hasSettings ? ' ${tr(d, 'syncPreviewSettings')}' : ''),
-                  key: const ValueKey('sync-preview'),
-                ),
-                if (preview.subscriptions.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(preview.subscriptions.take(5).join(', '), style: Theme.of(d).textTheme.bodySmall, maxLines: 3, overflow: TextOverflow.ellipsis),
-                ],
-                const SizedBox(height: 12),
-                RadioListTile<bool>(
-                  key: const ValueKey('sync-add'),
-                  contentPadding: EdgeInsets.zero,
-                  value: false,
-                  groupValue: replace,
-                  onChanged: (v) => setDialog(() => replace = v!),
-                  title: Text(tr(d, 'syncAdd')),
-                  subtitle: Text(tr(d, 'syncAddDesc')),
-                ),
-                RadioListTile<bool>(
-                  key: const ValueKey('sync-replace'),
-                  contentPadding: EdgeInsets.zero,
-                  value: true,
-                  groupValue: replace,
-                  onChanged: (v) => setDialog(() => replace = v!),
-                  title: Text(tr(d, 'syncReplace')),
-                  subtitle: Text(tr(d, 'syncReplaceDesc')),
-                ),
-                if (preview.hasSettings)
-                  CheckboxListTile(
-                    key: const ValueKey('sync-take-settings'),
-                    contentPadding: EdgeInsets.zero,
-                    value: withSettings,
-                    onChanged: (v) => setDialog(() => withSettings = v ?? false),
-                    title: Text(tr(d, 'syncTakeSettings')),
-                  ),
+        builder: (d, setDialog) => PromptShell(
+          title: tr(d, 'syncPreviewTitle'),
+          icon: Icons.devices_outlined,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr(d, 'syncPreviewBody', {'servers': preview.servers + preview.cleanIps, 'subs': preview.subscriptions.length}) +
+                    (preview.hasSettings ? ' ${tr(d, 'syncPreviewSettings')}' : ''),
+                key: const ValueKey('sync-preview'),
+              ),
+              if (preview.subscriptions.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(preview.subscriptions.take(5).join(', '),
+                    style: Theme.of(d).textTheme.bodySmall?.copyWith(color: Theme.of(d).colorScheme.onSurfaceVariant),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis),
               ],
-            ),
+              const SizedBox(height: 12),
+              RadioListTile<bool>(
+                key: const ValueKey('sync-add'),
+                contentPadding: EdgeInsets.zero,
+                value: false,
+                groupValue: replace,
+                onChanged: (v) => setDialog(() => replace = v!),
+                title: Text(tr(d, 'syncAdd')),
+                subtitle: Text(tr(d, 'syncAddDesc')),
+              ),
+              RadioListTile<bool>(
+                key: const ValueKey('sync-replace'),
+                contentPadding: EdgeInsets.zero,
+                value: true,
+                groupValue: replace,
+                onChanged: (v) => setDialog(() => replace = v!),
+                title: Text(tr(d, 'syncReplace')),
+                subtitle: Text(tr(d, 'syncReplaceDesc')),
+              ),
+              if (preview.hasSettings)
+                CheckboxListTile(
+                  key: const ValueKey('sync-take-settings'),
+                  contentPadding: EdgeInsets.zero,
+                  value: withSettings,
+                  onChanged: (v) => setDialog(() => withSettings = v ?? false),
+                  title: Text(tr(d, 'syncTakeSettings')),
+                ),
+            ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(d, false), child: Text(MaterialLocalizations.of(d).cancelButtonLabel)),
-            FilledButton(key: const ValueKey('sync-apply'), onPressed: () => Navigator.pop(d, true), child: Text(tr(d, 'syncApply'))),
-          ],
+          actions: PromptButtons(
+            cancel: MaterialLocalizations.of(d).cancelButtonLabel,
+            confirm: tr(d, 'syncApply'),
+            confirmKey: const ValueKey('sync-apply'),
+            onCancel: () => Navigator.pop(d, false),
+            onConfirm: () => Navigator.pop(d, true),
+          ),
         ),
       ),
-    );
-    if (go != true || !mounted) return;
+    );    if (go != true || !mounted) return;
     final done = await state.applySync(text, replace: replace, settings: withSettings);
     if (!mounted) return;
     if (done == null) {

@@ -13,6 +13,7 @@ import '../core/rule_services.dart';
 import '../core/vpn_channel.dart';
 import '../l10n/extra.dart';
 import '../widgets/app_icon.dart';
+import '../widgets/prompt_dialog.dart' show PromptButtons, PromptShell;
 
 /// Whether this device can list its apps for a rule: a phone does, a computer lists the programs that run.
 bool get canPickApps => isDesktop || Platform.isAndroid;
@@ -487,65 +488,62 @@ class _ImportDialogState extends State<_ImportDialog> {
     final scheme = Theme.of(context).colorScheme;
     final found = parseRulesText(_text.text);
     final empty = _text.text.trim().isEmpty;
-    return AlertDialog(
-      icon: Icon(Icons.file_download_outlined, size: 32, color: scheme.primary),
-      title: Text(tr(context, 'rlImportTitle'), textAlign: TextAlign.center),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 280, maxWidth: 480),
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(tr(context, 'rlImportHint'), style: TextStyle(color: scheme.onSurfaceVariant, height: 1.4)),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _text,
-              minLines: 5,
-              maxLines: 10,
-              keyboardType: TextInputType.multiline,
-              autocorrect: false,
-              enableSuggestions: false,
-              textDirection: TextDirection.ltr,
-              onChanged: (_) => setState(() {}),
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                hintText: '[block]\nads.example.com\n\n[proxy]\nservice:telegram\n\n[direct]\napp:com.bank.app',
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, children: [
-              TextButton.icon(onPressed: _paste, icon: const Icon(Icons.content_paste), label: Text(tr(context, 'rlImportPaste'))),
-              TextButton.icon(onPressed: _file, icon: const Icon(Icons.folder_open), label: Text(tr(context, 'rlImportFile'))),
-            ]),
-            const SizedBox(height: 4),
-            Text(
-              empty
-                  ? tr(context, 'rlImportNone')
-                  : found.count == 0
-                      ? tr(context, 'rlImportNothingValid')
-                      : tr(context, 'rlImportFound', {
-                          'n': found.count,
-                          'b': found.rules.block.length,
-                          'p': found.rules.proxy.length,
-                          'd': found.rules.direct.length,
-                        }),
-              style: TextStyle(color: found.count > 0 ? scheme.primary : scheme.onSurfaceVariant),
-            ),
-            if (found.skipped > 0)
-              Text(tr(context, 'rlImportSkipped', {'n': found.skipped}), style: TextStyle(color: scheme.error)),
-          ]),
+    return PromptShell(
+      title: tr(context, 'rlImportTitle'),
+      icon: Icons.file_download_outlined,
+      message: tr(context, 'rlImportHint'),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(
+          controller: _text,
+          minLines: 5,
+          maxLines: 10,
+          keyboardType: TextInputType.multiline,
+          autocorrect: false,
+          enableSuggestions: false,
+          textDirection: TextDirection.ltr,
+          onChanged: (_) => setState(() {}),
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: scheme.surfaceContainerHighest,
+            contentPadding: const EdgeInsets.all(18),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+            focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: scheme.primary, width: 2)),
+            hintText: '[block]\nads.example.com\n\n[proxy]\nservice:telegram\n\n[direct]\napp:com.bank.app',
+          ),
         ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, children: [
+          TextButton.icon(onPressed: _paste, icon: const Icon(Icons.content_paste), label: Text(tr(context, 'rlImportPaste'))),
+          TextButton.icon(onPressed: _file, icon: const Icon(Icons.folder_open), label: Text(tr(context, 'rlImportFile'))),
+        ]),
+        const SizedBox(height: 4),
+        Text(
+          empty
+              ? tr(context, 'rlImportNone')
+              : found.count == 0
+                  ? tr(context, 'rlImportNothingValid')
+                  : tr(context, 'rlImportFound', {
+                      'n': found.count,
+                      'b': found.rules.block.length,
+                      'p': found.rules.proxy.length,
+                      'd': found.rules.direct.length,
+                    }),
+          style: TextStyle(color: found.count > 0 ? scheme.primary : scheme.onSurfaceVariant),
+        ),
+        if (found.skipped > 0)
+          Text(tr(context, 'rlImportSkipped', {'n': found.skipped}), style: TextStyle(color: scheme.error)),
+      ]),
+      actions: PromptButtons(
+        cancel: MaterialLocalizations.of(context).cancelButtonLabel,
+        confirm: tr(context, 'rlImportBtn'),
+        onCancel: () => Navigator.pop(context),
+        onConfirm: found.count == 0 ? null : () => Navigator.pop(context, found.rules),
       ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(MaterialLocalizations.of(context).cancelButtonLabel)),
-        FilledButton(
-          onPressed: found.count == 0 ? null : () => Navigator.pop(context, found.rules),
-          child: Text(tr(context, 'rlImportBtn')),
-        ),
-      ],
     );
   }
 }
-
 /// Saves a text of rules to a file the user chooses; true when it was saved.
 Future<bool> saveRulesFile(String text) async {
   final bytes = utf8.encode(text);

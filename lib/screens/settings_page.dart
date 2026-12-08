@@ -61,65 +61,35 @@ class _SettingsPageState extends State<SettingsPage> {
   /// Edits the page used by the real delay test. Any answer counts as a reply, so the status
   /// code does not matter; a link is required.
   Future<void> _editDelayUrl(S t) async {
-    final controller = TextEditingController(text: state.delayUrl);
-    String? error;
-    final saved = await showDialog<String>(
-      context: context,
-      builder: (dialog) => StatefulBuilder(
-        builder: (context, setLocal) {
-          void submit() {
-            final v = controller.text.trim();
-            final uri = Uri.tryParse(v);
-            final ok = (v.startsWith('http://') || v.startsWith('https://')) &&
-                uri != null &&
-                uri.host.isNotEmpty;
-            if (ok) {
-              Navigator.pop(dialog, v);
-            } else {
-              setLocal(() => error = t.invalidUrl);
-            }
-          }
-
-          return AlertDialog(
-            title: Text(t.delayUrlTitle),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  textDirection: TextDirection.ltr,
-                  keyboardType: TextInputType.url,
-                  onSubmitted: (_) => submit(),
-                  decoration: InputDecoration(border: const OutlineInputBorder(), errorText: error),
-                ),
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.restart_alt),
-                    label: Text(t.resetDefault),
-                    onPressed: () => controller.text = defaultDelayUrl,
-                  ),
-                ),
-                Text(tr(context, 'delayUrlNote'), style: Theme.of(context).textTheme.bodySmall),
-              ],
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(t.cancel)),
-              FilledButton(onPressed: submit, child: Text(t.save)),
-            ],
-          );
-        },
-      ),
+    final values = await showForm(
+      context,
+      title: t.delayUrlTitle,
+      icon: Icons.speed,
+      message: tr(context, 'delayUrlNote'),
+      confirm: t.save,
+      fields: [
+        PromptField(
+          label: t.delayUrlTitle,
+          initial: state.delayUrl,
+          keyboard: TextInputType.url,
+          ltr: true,
+          resetTo: defaultDelayUrl,
+          resetLabel: t.resetDefault,
+        ),
+      ],
+      check: (v) async {
+        final uri = Uri.tryParse(v.first.trim());
+        final ok = (v.first.trim().startsWith('http://') || v.first.trim().startsWith('https://')) &&
+            uri != null &&
+            uri.host.isNotEmpty;
+        return ok ? null : PromptProblem(t.invalidUrl);
+      },
     );
-    controller.dispose();
-    if (saved != null) {
-      state.setDelayUrl(saved);
+    if (values != null) {
+      state.setDelayUrl(values.first.trim());
       _refresh.value++;
     }
   }
-
   Future<String?> _password(String title, {String? hint}) async {
     return showPrompt(
       context,
@@ -256,43 +226,36 @@ class _SettingsPageState extends State<SettingsPage> {
     final picked = await showDialog<String>(
       context: context,
       builder: (dialog) {
-        return AlertDialog(
-          title: Text(tr(context, 'appIcon')),
-          contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-          content: Builder(builder: (context) {
-            // The icons share the whole width of the dialog (the screen less the dialog's
-            // 40 margins and the 20 of padding on each side), three or more to a row.
-            final width = (MediaQuery.sizeOf(dialog).width - 120).clamp(240.0, 440.0);
-            const gap = 10.0;
-            final cols = (width / 104).floor().clamp(3, 6);
-            final size = (width - gap * (cols - 1)) / cols;
-            return SizedBox(
-              width: width,
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final (i, group) in AppIcon.groups.indexed) ...[
-                      Padding(
-                        padding: EdgeInsets.only(top: i == 0 ? 0 : 18, bottom: 10),
-                        child: Text(titles[i], style: Theme.of(dialog).textTheme.titleSmall),
-                      ),
-                      Wrap(
-                        spacing: gap,
-                        runSpacing: gap,
-                        children: [for (final id in group) _iconChoice(dialog, id, size)],
-                      ),
-                    ],
-                  ],
+        // The icons share the whole width of the dialog (the screen less the dialog's margins and padding), three or
+        // more to a row.
+        final width = (MediaQuery.sizeOf(dialog).width - 88).clamp(200.0, 392.0);
+        const gap = 10.0;
+        final cols = (width / 96).floor().clamp(3, 5);
+        final size = (width - gap * (cols - 1)) / cols;
+        return PromptShell(
+          title: tr(context, 'appIcon'),
+          icon: Icons.apps,
+          actions: OutlinedButton(
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(MaterialLocalizations.of(dialog).cancelButtonLabel),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (i, group) in AppIcon.groups.indexed) ...[
+                Padding(
+                  padding: EdgeInsets.only(top: i == 0 ? 0 : 18, bottom: 10),
+                  child: Text(titles[i], style: Theme.of(dialog).textTheme.titleSmall),
                 ),
-              ),
-            );
-          }),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialog),
-                child: Text(MaterialLocalizations.of(dialog).cancelButtonLabel)),
-          ],
+                Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [for (final id in group) _iconChoice(dialog, id, size)],
+                ),
+              ],
+            ],
+          ),
         );
       },
     );
