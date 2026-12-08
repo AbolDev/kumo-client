@@ -515,7 +515,7 @@ class KumoActivity : FlutterActivity() {
                 "mozillaWebFetch" -> MozillaFetchHost.fetch(
                     call.argument<String>("method") ?: "GET",
                     call.argument<String>("url") ?: "",
-                    call.argument<Map<String, String>>("headers") ?: emptyMap(),
+                    call.argument<Map<String, String>>("headers") ?: emptyMap<String, String>(),
                     call.argument<String>("body"),
                     result,
                 )
