@@ -35,6 +35,9 @@ type Config struct {
 	// Frag cuts the hello of the TLS connection into two records, sent apart, for a network that filters by the name in it.
 	Frag bool
 
+	// HTTP1Only sends every TCP connection as an HTTP/1.1 CONNECT of its own, and carries no UDP (which needs HTTP/2).
+	HTTP1Only bool
+
 	// MaxConns is the most connections to the proxy that carry TCP (4 when 0).
 	MaxConns int
 
@@ -105,6 +108,9 @@ func New(cfg Config) (*Client, error) {
 	return cl, nil
 }
 
+// HTTP1Only says whether the client carries no HTTP/2 (so no UDP either).
+func (cl *Client) HTTP1Only() bool { return cl.cfg.HTTP1Only }
+
 // Close ends every connection.
 func (cl *Client) Close() {
 	cl.tcp.close()
@@ -122,6 +128,9 @@ func (cl *Client) DialTCP(ctx context.Context, addr string) (net.Conn, error) {
 		return nil, fmt.Errorf("the proxy of Mozilla does not carry port %d", port)
 	}
 	target := net.JoinHostPort(host, ps)
+	if cl.cfg.HTTP1Only {
+		return cl.dialH1(ctx, target)
+	}
 	if t := cl.h2Down.Load(); t != 0 {
 		if time.Since(time.Unix(0, t)) > h2Retry {
 			cl.probeH2()

@@ -522,7 +522,9 @@ void main() {
     group('with the helper', () {
       final saved = mozillaHelper;
       final savedFile = mozillaPassFile;
+      final savedH2 = mozillaH2;
       tearDown(() {
+        mozillaH2 = savedH2;
         mozillaHelper = saved;
         mozillaPassFile = savedFile;
       });
@@ -542,6 +544,7 @@ void main() {
         expect(m['pass'], pass);
         expect(m['pass_file'], '/data/mozilla_pass.txt');
         expect(m['frag'], isTrue);
+        expect(m['h2'], isFalse);
       });
 
       test('engine=http and the computers without the helper keep the outbound of the core', () {
@@ -555,8 +558,21 @@ void main() {
         expect(b.canSingBox, isTrue);
       });
 
-      test('only the UDP ports the proxy does not carry are refused', () {
+      test('while the helper does not use HTTP/2 all the UDP is refused', () {
         mozillaHelper = true;
+        mozillaH2 = false;
+        final c = parseLink('mozilla://edge.example.net:443?pass=$pass&cc=DE')!;
+        final cfg = jsonDecode(buildSingBoxConfig([c], viaXray: true, xrayPort: 1080, options: NetOptions()..tun = true))
+            as Map<String, dynamic>;
+        final rules = ((cfg['route'] as Map)['rules'] as List).cast<Map>();
+        final refuse = rules.where((r) => r['network'] == 'udp' && r['action'] == 'reject').toList();
+        expect(refuse, hasLength(1));
+        expect(refuse.single.containsKey('port_range'), isFalse);
+      });
+
+      test('with HTTP/2 only the UDP ports the proxy does not carry are refused', () {
+        mozillaHelper = true;
+        mozillaH2 = true;
         final c = parseLink('mozilla://edge.example.net:443?pass=$pass&cc=DE')!;
         final cfg = jsonDecode(buildSingBoxConfig([c], viaXray: true, xrayPort: 1080, options: NetOptions()..tun = true))
             as Map<String, dynamic>;

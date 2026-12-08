@@ -714,7 +714,7 @@ String buildSingBoxConfig(
   // so that the app falls back to TCP in the moment instead of waiting for a timeout (and some never do).
   // (With the helper, kumo-dns carries the UDP of the ports Mozilla's proxy takes, so only the other ports are refused.)
   if (tcpOnly && o.tun) {
-    rules.add(useXray
+    rules.add(useXray && mozillaH2
         ? {'network': 'udp', 'port_range': mozillaUdpRefused, 'action': 'reject'}
         : {'network': 'udp', 'action': 'reject'});
   }

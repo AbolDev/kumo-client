@@ -163,6 +163,7 @@ ProxyConfig? _mozillaServer(String link) {
                 'pass': pass,
                 'ua': mozillaUserAgent,
                 'frag': u.queryParameters['frag'] != '0',
+                'h2': mozillaH2,
               },
             },
           }

@@ -22,6 +22,7 @@ type mozillaSpec struct {
 	PassFile string `json:"pass_file"` // the app writes a renewed pass here
 	UA       string `json:"ua"`
 	Frag     bool   `json:"frag"` // the hello of TLS in two records, sent apart
+	H2       bool   `json:"h2"`   // HTTP/2 to the proxy (off: TCP as HTTP/1.1 CONNECT, no UDP)
 }
 
 // mozClient is the client of the mode "mozilla" (nil in the other modes), which also carries the UDP of SOCKS5 associations.
@@ -33,7 +34,7 @@ func startMozilla(c *config) (dialFunc, func(), error) {
 		return nil, nil, errors.New("no proxy of Mozilla in the configuration")
 	}
 	mozilla.Logf = logf
-	cl, err := mozilla.New(mozilla.Config{Host: m.Host, Port: m.Port, Pass: m.Pass, PassFile: m.PassFile, UserAgent: m.UA, Frag: m.Frag})
+	cl, err := mozilla.New(mozilla.Config{Host: m.Host, Port: m.Port, Pass: m.Pass, PassFile: m.PassFile, UserAgent: m.UA, Frag: m.Frag, HTTP1Only: !m.H2})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -98,7 +99,7 @@ func (a *mozAssoc) handle(pkt []byte, from net.Addr) bool {
 	if port == 53 {
 		return false
 	}
-	if !mozilla.UDPPortAllowed(port) {
+	if !mozilla.UDPPortAllowed(port) || mozClient.HTTP1Only() {
 		return true
 	}
 	key := net.JoinHostPort(host, strconv.Itoa(port))

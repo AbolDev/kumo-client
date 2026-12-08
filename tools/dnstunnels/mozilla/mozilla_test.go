@@ -407,6 +407,54 @@ func TestProxyWithoutHTTP2FallsBackToHTTP1(t *testing.T) {
 	}
 }
 
+func TestHTTP1OnlyNeverTriesHTTP2(t *testing.T) {
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{testCert(t)}, NextProtos: []string{"h2", "http/1.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var mu sync.Mutex
+	var protos []string
+	go func() {
+		for {
+			nc, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer nc.Close()
+				_ = nc.SetDeadline(time.Now().Add(10 * time.Second))
+				if tc, ok := nc.(*tls.Conn); ok && tc.Handshake() == nil {
+					mu.Lock()
+					protos = append(protos, tc.ConnectionState().NegotiatedProtocol)
+					mu.Unlock()
+				}
+				br := bufio.NewReader(nc)
+				req, err := http.ReadRequest(br)
+				if err != nil || req.Method != "CONNECT" {
+					return
+				}
+				_, _ = io.WriteString(nc, "HTTP/1.1 200 Connection established\r\n\r\n")
+				_, _ = io.Copy(nc, br)
+			}()
+		}
+	}()
+	cl := newClient(t, ln.Addr().(*net.TCPAddr).Port, Config{Pass: "pass-h1", HTTP1Only: true})
+	c, err := cl.DialTCP(ctx5(t), "example.com:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	if cl.h2Fails.Load() != 0 || cl.h2OK.Load() {
+		t.Fatal("HTTP/2 was tried")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(protos) != 1 || protos[0] == "h2" {
+		t.Fatalf("protocols negotiated: %v", protos)
+	}
+}
+
 func TestVarints(t *testing.T) {
 	for _, v := range []uint64{0, 1, 63, 64, 16383, 16384, 1<<30 - 1, 1 << 30, 1<<62 - 1} {
 		b := appendVarint(nil, v)
