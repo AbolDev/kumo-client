@@ -191,9 +191,24 @@ class MozillaController extends ChangeNotifier {
     final send = through == null ? base : mozillaRelayed(base, through);
     // Challenge solving goes the same way as the calls (the client hands its own transport over), so the cookie it earns is
     // accepted on the same exit.
-    final MozillaChallengeFn? onChallenge = _sendOverride == null ? (s) => solveFastlyChallenge(s) : null;
+    // When the edge's check is a CAPTCHA its picture is shown to the user, who types what it says (the page of the app that is
+    // open sets [captchaPrompt]); with nobody to ask, the check is left to the browser's transport.
+    final MozillaChallengeFn? onChallenge = _sendOverride == null
+        ? (s) => solveFastlyChallenge(s, captchaSolver: captchaPrompt == null ? null : _askCaptcha)
+        : null;
     return MozillaClient(send,
         hawk: _hawk, onChallenge: onChallenge, onBlocked: _webHost == null ? null : () => _browserSend(send));
+  }
+
+  /// Shows a CAPTCHA picture (a data URL) to the user and gives back what they typed, null when they give up. Set by the page
+  /// of the app that is open (null while there is none).
+  Future<String?> Function(String imageDataUrl)? captchaPrompt;
+
+  Future<String> _askCaptcha(String image) async {
+    final ask = captchaPrompt;
+    final answer = ask == null ? null : await ask(image);
+    if (answer == null || answer.trim().isEmpty) throw const MozillaCaptchaCancelled();
+    return answer.trim();
   }
 
   /// The transport of the browser engine: the page of the account site is opened in it (it solves the edge's check by itself, as a
@@ -272,6 +287,7 @@ class MozillaController extends ChangeNotifier {
       };
       return (key, cause is MozillaNoRouteException ? '' : cause.runtimeType.toString());
     }
+    if (e is MozillaCaptchaCancelled) return ('mozCaptchaCancelled', '');
     if (e is MozillaBlockedException || e is MozillaCaptchaRequired) return ('mozBlocked', '');
     if (e is MozillaBrowserException) {
       return (e.failure == MozillaBrowserFailure.refused ? 'mozBrowserRefused' : 'mozBrowserFailed', '');

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../core/mozilla/mozilla_client.dart' show MozillaQuota, mozillaRecommendedCode, mozillaRelayAddress;
@@ -39,10 +42,61 @@ class _MozillaPageState extends State<MozillaPage> {
   void initState() {
     super.initState();
     moz.load();
+    moz.captchaPrompt = _askCaptcha;
+  }
+
+  /// Shows the picture of the CAPTCHA that Mozilla's edge asks for and returns what the user types (null when they give up).
+  Future<String?> _askCaptcha(String image) async {
+    if (!mounted) return null;
+    final input = TextEditingController();
+    Uint8List? bytes;
+    try {
+      bytes = base64Decode(image.substring(image.indexOf(',') + 1));
+    } catch (_) {
+      bytes = null;
+    }
+    final answer = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: Text(tr(c, 'mozCaptchaTitle')),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(tr(c, 'mozCaptchaHelp'), style: Theme.of(c).textTheme.bodySmall),
+            const SizedBox(height: 12),
+            if (bytes != null)
+              Center(
+                child: Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.all(8),
+                  child: Image.memory(bytes, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined)),
+                ),
+              ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: input,
+              autofocus: true,
+              textDirection: TextDirection.ltr,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(labelText: tr(c, 'mozCaptchaLabel'), border: const OutlineInputBorder()),
+              onSubmitted: (v) => Navigator.pop(c, v.trim()),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(MaterialLocalizations.of(c).cancelButtonLabel)),
+          TextButton(onPressed: () => Navigator.pop(c, input.text.trim()), child: Text(tr(c, 'mozConfirm'))),
+        ],
+      ),
+    );
+    input.dispose();
+    return answer == null || answer.isEmpty ? null : answer;
   }
 
   @override
   void dispose() {
+    if (moz.captchaPrompt == _askCaptcha) moz.captchaPrompt = null;
     _email.dispose();
     _password.dispose();
     super.dispose();

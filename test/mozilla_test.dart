@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kumo/core/mozilla/mozilla_challenge.dart' show MozillaCaptchaRequired;
+import 'package:kumo/core/mozilla/mozilla_challenge.dart' show MozillaCaptchaCancelled, MozillaCaptchaRequired;
 import 'package:kumo/core/mozilla/mozilla_client.dart';
 import 'package:kumo/core/mozilla/mozilla_crypto.dart';
 
@@ -292,6 +292,19 @@ void main() {
       expect(browser.calls.length, 2);
       // No cookie of the app's own solving goes with the page's calls.
       expect(browser.calls.first.headers.containsKey('Cookie'), isFalse);
+    });
+
+    test('a CAPTCHA the user gives up ends the call and does not move it to the browser', () async {
+      final fake = _Fake([const MozillaResponse(406, '')]);
+      var asked = 0;
+      final client = MozillaClient(fake.send,
+          onChallenge: (_) async => throw const MozillaCaptchaCancelled(),
+          onBlocked: () async {
+            asked++;
+            return fake.send;
+          });
+      await expectLater(client.signIn('user@example.com', 'secret'), throwsA(isA<MozillaCaptchaCancelled>()));
+      expect(asked, 0);
     });
 
     test('with no browser transport the unsolved challenge stays a block', () async {

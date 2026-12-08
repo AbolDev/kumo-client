@@ -6,7 +6,7 @@ import 'package:pointycastle/export.dart';
 
 import 'mozilla_client.dart';
 
-export 'mozilla_client.dart' show MozillaCaptchaRequired;
+export 'mozilla_client.dart' show MozillaCaptchaRequired, MozillaCaptchaCancelled;
 
 // The Fastly anti-bot challenge that guards api.accounts.firefox.com.
 // When the account server answers HTTP 406, the client must fetch the challenge page, solve one or more
@@ -41,6 +41,8 @@ Future<Map<String, Cookie>> solveFastlyChallenge(
     } on MozillaNetworkException {
       rethrow;
     } on MozillaCaptchaRequired {
+      rethrow;
+    } on MozillaCaptchaCancelled {
       rethrow;
     } on MozillaException {
       // A step the edge refused (the script or the post-back of a challenge: that is what it does to a request that reaches it
