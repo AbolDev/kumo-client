@@ -75,9 +75,21 @@ type Client struct {
 	h2OK    atomic.Bool // a CONNECT has been answered over HTTP/2 at least once
 	h2Fails atomic.Int32 // the CONNECTs in a row that HTTP/2 did not carry
 	probing atomic.Bool
+
+	// warm are connections to the proxy whose TLS is up and that wait for their CONNECT (HTTP/1.1 only): a tunnel then costs one
+	// round trip instead of three, which is what a page that opens a dozen of them needs.
+	warmMu  sync.Mutex
+	warm    []*h1conn
+	warming int
+	closed  bool
 }
 
 const h2Retry = 3 * time.Minute
+
+const (
+	warmTarget = 3                // how many are kept ready
+	warmMaxAge = 15 * time.Second // older ones are given up (the proxy closes idle connections)
+)
 
 // dialError is a failure of the connection to the proxy itself (as against an answer of the proxy to a request).
 type dialError struct {
@@ -115,6 +127,13 @@ func (cl *Client) HTTP1Only() bool { return cl.cfg.HTTP1Only }
 func (cl *Client) Close() {
 	cl.tcp.close()
 	cl.udp.close()
+	cl.warmMu.Lock()
+	cl.closed = true
+	for _, hc := range cl.warm {
+		_ = hc.raw.Close()
+	}
+	cl.warm = nil
+	cl.warmMu.Unlock()
 }
 
 // DialTCP opens a connection to addr (host:port) through the proxy.
@@ -254,7 +273,85 @@ func (c *tracedConn) end(why string) {
 	})
 }
 
+// h1conn is a connection to the proxy with its TLS up, before any CONNECT.
+type h1conn struct {
+	raw net.Conn
+	tc  net.Conn
+	at  time.Time
+}
+
+// connectH1 makes a tunnel to target: on a connection that was made ready beforehand when there is one, else on a new one.
 func (cl *Client) connectH1(ctx context.Context, target, token string) (net.Conn, error) {
+	if hc := cl.takeWarm(); hc != nil {
+		cl.warmUp()
+		c, err := cl.connectOn(ctx, hc, target, token)
+		var se *StatusError
+		if err == nil || errors.As(err, &se) {
+			return c, err
+		}
+		// The proxy had closed it while it waited: a new one.
+	}
+	hc, err := cl.openH1(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cl.warmUp()
+	return cl.connectOn(ctx, hc, target, token)
+}
+
+// takeWarm gives the newest ready connection (and ends the ones that waited too long), or nil.
+func (cl *Client) takeWarm() *h1conn {
+	cl.warmMu.Lock()
+	defer cl.warmMu.Unlock()
+	var got *h1conn
+	for len(cl.warm) > 0 {
+		hc := cl.warm[len(cl.warm)-1]
+		cl.warm = cl.warm[:len(cl.warm)-1]
+		if time.Since(hc.at) > warmMaxAge {
+			_ = hc.raw.Close()
+			continue
+		}
+		got = hc
+		break
+	}
+	for _, hc := range cl.warm {
+		if time.Since(hc.at) > warmMaxAge {
+			_ = hc.raw.Close()
+		}
+	}
+	return got
+}
+
+// warmUp makes connections ready in the background, up to [warmTarget].
+func (cl *Client) warmUp() {
+	cl.warmMu.Lock()
+	n := warmTarget - len(cl.warm) - cl.warming
+	if cl.closed || n <= 0 {
+		cl.warmMu.Unlock()
+		return
+	}
+	cl.warming += n
+	cl.warmMu.Unlock()
+	for i := 0; i < n; i++ {
+		go func() {
+			hc, err := cl.openH1(context.Background())
+			cl.warmMu.Lock()
+			cl.warming--
+			if err != nil || cl.closed {
+				cl.warmMu.Unlock()
+				if hc != nil {
+					_ = hc.raw.Close()
+				}
+				return
+			}
+			cl.warm = append(cl.warm, hc)
+			cl.warmMu.Unlock()
+		}()
+	}
+}
+
+// openH1 connects to the proxy and does the TLS (no CONNECT yet).
+func (cl *Client) openH1(ctx context.Context) (*h1conn, error) {
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var d net.Dialer
@@ -279,6 +376,18 @@ func (cl *Client) connectH1(ctx context.Context, target, token string) (net.Conn
 		_ = raw.Close()
 		return nil, &dialError{"tls", err}
 	}
+	_ = raw.SetDeadline(time.Time{})
+	return &h1conn{raw: raw, tc: tc, at: time.Now()}, nil
+}
+
+// connectOn sends the CONNECT for target on a connection that is ready and reads the answer.
+func (cl *Client) connectOn(ctx context.Context, hc *h1conn, target, token string) (net.Conn, error) {
+	raw, tc := hc.raw, hc.tc
+	dl := time.Now().Add(15 * time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
+		dl = d
+	}
+	_ = raw.SetDeadline(dl)
 	req := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\nProxy-Authorization: Bearer " + token +
 		"\r\nUser-Agent: " + cl.cfg.UserAgent + "\r\n\r\n"
 	if _, err := io.WriteString(tc, req); err != nil {

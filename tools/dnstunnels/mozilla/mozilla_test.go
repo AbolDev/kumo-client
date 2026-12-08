@@ -450,8 +450,14 @@ func TestHTTP1OnlyNeverTriesHTTP2(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(protos) != 1 || protos[0] == "h2" {
-		t.Fatalf("protocols negotiated: %v", protos)
+	// (More than one: connections are also made ready beforehand.)
+	if len(protos) == 0 {
+		t.Fatal("no connection was made")
+	}
+	for _, p := range protos {
+		if p == "h2" {
+			t.Fatalf("protocols negotiated: %v", protos)
+		}
 	}
 }
 
