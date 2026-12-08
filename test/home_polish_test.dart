@@ -56,6 +56,17 @@ void main() {
           findsNWidgets(2));
     });
 
+    testWidgets('no speed lines when the graph is turned off in the settings', (tester) async {
+      final s = _state()
+        ..vpn = const VpnState(VpnStatus.started)
+        ..showSpeedGraph = false;
+      s.downHistory.addAll([10, 2000, 4000, 100]);
+      s.upHistory.addAll([5, 5, 900, 20]);
+      await _show(tester, s);
+      expect(find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('spark-')),
+          findsNothing);
+    });
+
     testWidgets('a tick on the group that holds the server in use', (tester) async {
       final s = _state();
       await _show(tester, s);

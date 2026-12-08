@@ -515,6 +515,9 @@ class AppState extends ChangeNotifier {
   String themeColor = 'teal';
   bool blackTheme = false;
 
+  /// The small line of the recent speed in the boxes of the home screen.
+  bool showSpeedGraph = true;
+
   /// Warn when a subscription is nearly out of data or about to expire (a notification on
   /// Android, a banner on Windows).
   bool usageAlerts = true;
@@ -1160,6 +1163,7 @@ class AppState extends ChangeNotifier {
       vpnGateUpdated = (j['vpnGateUpdated'] as num?)?.toInt() ?? 0;
       themeColor = j['themeColor'] == 'system' ? 'system' : 'teal';
       blackTheme = flag('blackTheme', false);
+      showSpeedGraph = flag('showSpeedGraph', true);
       usageAlerts = flag('usageAlerts', true);
       measurePing = flag('measurePing', true);
       final si = j['subInterval'];
@@ -1241,6 +1245,7 @@ class AppState extends ChangeNotifier {
           'vpnGateUpdated': vpnGateUpdated,
           'themeColor': themeColor,
           'blackTheme': blackTheme,
+          'showSpeedGraph': showSpeedGraph,
           'usageAlerts': usageAlerts,
           'measurePing': measurePing,
           'subInterval': subInterval,
@@ -1290,6 +1295,8 @@ class AppState extends ChangeNotifier {
         if (value) buzz();
       case 'blackTheme':
         blackTheme = value;
+      case 'showSpeedGraph':
+        showSpeedGraph = value;
       case 'measurePing':
         measurePing = value;
       case 'usageAlerts':

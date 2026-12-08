@@ -768,7 +768,7 @@ class _ConnectCard extends StatelessWidget {
                             active: on,
                             speed: on ? _rate(tr.down) : '-',
                             total: on ? _bytes(tr.downTotal) : '-',
-                            history: on ? List.of(state.downHistory) : const [])),
+                            history: on && state.showSpeedGraph ? List.of(state.downHistory) : const [])),
                     const SizedBox(width: 12),
                     Expanded(
                         child: _TrafficBox(
@@ -778,7 +778,7 @@ class _ConnectCard extends StatelessWidget {
                             active: on,
                             speed: on ? _rate(tr.up) : '-',
                             total: on ? _bytes(tr.upTotal) : '-',
-                            history: on ? List.of(state.upHistory) : const [])),
+                            history: on && state.showSpeedGraph ? List.of(state.upHistory) : const [])),
                   ],
                 );
               },
@@ -1158,7 +1158,7 @@ class _TrafficBox extends StatelessWidget {
           top: 8,
           end: 2,
           width: 54,
-          height: 44,
+          height: 38,
           child: ExcludeSemantics(
             child: IgnorePointer(
               child: CustomPaint(key: ValueKey('spark-$label'), painter: _SparkPainter(history, color)),
