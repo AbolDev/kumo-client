@@ -1,14 +1,18 @@
 package mozilla
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
@@ -46,13 +50,39 @@ func UDPPortAllowed(port int) bool {
 	return port == 80 || port == 443 || port == 3478 || port == 8080 || port == 8443 || (port >= 49152 && port <= 65534)
 }
 
+// Logf, when set, gets the notes about the connections to the proxy (the stage that failed, a change of the way).
+var Logf func(format string, a ...any)
+
+func logf(format string, a ...any) {
+	if Logf != nil {
+		Logf(format, a...)
+	}
+}
+
 // Client is the pools of connections to the proxy.
 type Client struct {
 	cfg  Config
 	auth *auth
 	tcp  *pool
 	udp  *pool
+
+	// h2Down is when (unix nanoseconds) HTTP/2 to the proxy was found not to work; until h2Retry TCP goes as HTTP/1.1 CONNECT, one
+	// connection each, the way an HTTP proxy is used, and a probe in the background looks again after that.
+	h2Down  atomic.Int64
+	h2OK    atomic.Bool // a CONNECT has been answered over HTTP/2 at least once
+	probing atomic.Bool
 }
+
+const h2Retry = 3 * time.Minute
+
+// dialError is a failure of the connection to the proxy itself (as against an answer of the proxy to a request).
+type dialError struct {
+	stage string
+	err   error
+}
+
+func (e *dialError) Error() string { return e.stage + ": " + e.err.Error() }
+func (e *dialError) Unwrap() error { return e.err }
 
 // New makes a client; nothing is connected until the first stream is asked for.
 func New(cfg Config) (*Client, error) {
@@ -90,15 +120,133 @@ func (cl *Client) DialTCP(ctx context.Context, addr string) (net.Conn, error) {
 	if !TCPPortAllowed(port) {
 		return nil, fmt.Errorf("the proxy of Mozilla does not carry port %d", port)
 	}
-	return cl.open(ctx, cl.tcp, func(token string) []hpack.HeaderField {
+	target := net.JoinHostPort(host, ps)
+	if t := cl.h2Down.Load(); t != 0 {
+		if time.Since(time.Unix(0, t)) > h2Retry {
+			cl.probeH2()
+		}
+		return cl.dialH1(ctx, target)
+	}
+	s, err := cl.open(ctx, cl.tcp, func(token string) []hpack.HeaderField {
 		return []hpack.HeaderField{
 			{Name: ":method", Value: "CONNECT"},
-			{Name: ":authority", Value: net.JoinHostPort(host, ps)},
+			{Name: ":authority", Value: target},
 			{Name: "proxy-authorization", Value: "Bearer " + token, Sensitive: true},
 			{Name: "user-agent", Value: cl.cfg.UserAgent},
 		}
 	})
+	if err == nil {
+		cl.h2OK.Store(true)
+		return s, nil
+	}
+	var de *dialError
+	if ctx.Err() == nil && (errors.As(err, &de) || errors.Is(err, ErrNoAnswer)) {
+		if !cl.h2OK.Load() {
+			// HTTP/2 never worked with this proxy (or from here): the next ones go the other way, and so does this one.
+			logf("HTTP/2 to the proxy does not work (%v): using HTTP/1.1 CONNECT", err)
+			cl.h2Down.Store(time.Now().UnixNano())
+		}
+		if de != nil || cl.h2Down.Load() != 0 {
+			return cl.dialH1(ctx, target)
+		}
+	}
+	return nil, err
 }
+
+// probeH2 looks, in the background, whether HTTP/2 works now, and goes back to it when it does.
+func (cl *Client) probeH2() {
+	if !cl.probing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer cl.probing.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		c, err := cl.dial(ctx, false)
+		if err != nil {
+			cl.h2Down.Store(time.Now().UnixNano())
+			return
+		}
+		c.fail(errors.New("probe"))
+		logf("HTTP/2 to the proxy works again")
+		cl.h2Down.Store(0)
+	}()
+}
+
+// dialH1 opens a connection to target with an HTTP/1.1 CONNECT through the proxy.
+func (cl *Client) dialH1(ctx context.Context, target string) (net.Conn, error) {
+	var last error
+	for attempt := 0; attempt < 2; attempt++ {
+		token := cl.auth.token()
+		c, err := cl.connectH1(ctx, target, token)
+		if err == nil {
+			return c, nil
+		}
+		last = err
+		var se *StatusError
+		if !(errors.As(err, &se) && (se.Code == 401 || se.Code == 403 || se.Code == 407) && cl.auth.token() != token) {
+			break
+		}
+	}
+	logf("HTTP/1.1 CONNECT %s: %v", target, last)
+	return nil, last
+}
+
+func (cl *Client) connectH1(ctx context.Context, target, token string) (net.Conn, error) {
+	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var d net.Dialer
+	raw, err := d.DialContext(dctx, "tcp", cl.authority())
+	if err != nil {
+		return nil, &dialError{"tcp", err}
+	}
+	if t, ok := raw.(*net.TCPConn); ok {
+		_ = t.SetNoDelay(true)
+		_ = t.SetKeepAlive(true)
+		_ = t.SetKeepAlivePeriod(20 * time.Second)
+	}
+	var nc net.Conn = raw
+	if cl.cfg.Frag {
+		nc = &fragConn{Conn: raw}
+	}
+	if dl, ok := dctx.Deadline(); ok {
+		_ = raw.SetDeadline(dl)
+	}
+	tc, err := cl.handshake(dctx, nc, []string{"http/1.1"})
+	if err != nil {
+		_ = raw.Close()
+		return nil, &dialError{"tls", err}
+	}
+	req := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\nProxy-Authorization: Bearer " + token +
+		"\r\nUser-Agent: " + cl.cfg.UserAgent + "\r\n\r\n"
+	if _, err := io.WriteString(tc, req); err != nil {
+		_ = raw.Close()
+		return nil, &dialError{"connect", err}
+	}
+	br := bufio.NewReader(tc)
+	resp, err := http.ReadResponse(br, &http.Request{Method: "CONNECT"})
+	if err != nil {
+		_ = raw.Close()
+		return nil, &dialError{"answer", err}
+	}
+	if resp.StatusCode != 200 {
+		_ = raw.Close()
+		return nil, &StatusError{Code: resp.StatusCode}
+	}
+	_ = raw.SetDeadline(time.Time{})
+	if br.Buffered() > 0 {
+		return &bufConn{Conn: tc, br: br}, nil
+	}
+	return tc, nil
+}
+
+// bufConn is a connection whose first bytes were already read into a buffer.
+type bufConn struct {
+	net.Conn
+	br *bufio.Reader
+}
+
+func (b *bufConn) Read(p []byte) (int, error) { return b.br.Read(p) }
 
 func (cl *Client) authority() string {
 	return net.JoinHostPort(cl.cfg.Host, strconv.Itoa(cl.cfg.Port))
@@ -228,6 +376,10 @@ func (p *pool) acquire(ctx context.Context) (*conn, error) {
 	if c := p.best(p.spread); c != nil {
 		return c, nil
 	}
+	if !p.needConnect && p.cl.h2Down.Load() != 0 {
+		// Found not to work while this one waited for its turn.
+		return nil, &dialError{"h2", errors.New("HTTP/2 to the proxy does not work")}
+	}
 	p.mu.Lock()
 	full := len(p.conns) >= p.max
 	p.mu.Unlock()
@@ -253,12 +405,13 @@ func (p *pool) acquire(ctx context.Context) (*conn, error) {
 
 // dial connects to the proxy, does TLS with the hello of Firefox and runs HTTP/2.
 func (cl *Client) dial(ctx context.Context, needConnect bool) (*conn, error) {
-	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	t0 := time.Now()
+	dctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	var d net.Dialer
 	raw, err := d.DialContext(dctx, "tcp", cl.authority())
 	if err != nil {
-		return nil, err
+		return nil, &dialError{"tcp", err}
 	}
 	if t, ok := raw.(*net.TCPConn); ok {
 		_ = t.SetNoDelay(true)
@@ -269,29 +422,38 @@ func (cl *Client) dial(ctx context.Context, needConnect bool) (*conn, error) {
 	if cl.cfg.Frag {
 		nc = &fragConn{Conn: raw}
 	}
-	tc, err := cl.handshake(dctx, nc)
+	// (A handshake that is not finished in time is cut by the deadline: the context alone does not stop a read.)
+	if dl, ok := dctx.Deadline(); ok {
+		_ = raw.SetDeadline(dl)
+	}
+	tc, err := cl.handshake(dctx, nc, []string{"h2"})
 	if err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, &dialError{"tls", err}
 	}
+	tTLS := time.Since(t0)
+	_ = raw.SetDeadline(time.Time{})
 	c, err := newConn(tc)
 	if err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, &dialError{"preface", err}
 	}
-	if err := c.waitReady(dctx); err != nil {
+	rctx, rcancel := context.WithTimeout(dctx, 4*time.Second)
+	defer rcancel()
+	if err := c.waitReady(rctx); err != nil {
 		c.fail(err)
-		return nil, err
+		return nil, &dialError{"settings", err}
 	}
 	if needConnect && !c.connectOK {
 		c.fail(ErrNoConnectProtocol)
 		return nil, ErrNoConnectProtocol
 	}
+	logf("HTTP/2 to the proxy is up (TLS %v, settings %v, extended CONNECT %v)", tTLS.Round(time.Millisecond), time.Since(t0).Round(time.Millisecond), c.connectOK)
 	return c, nil
 }
 
-// handshake does TLS with the hello of Firefox, asking for HTTP/2.
-func (cl *Client) handshake(ctx context.Context, nc net.Conn) (net.Conn, error) {
+// handshake does TLS with the hello of Firefox, asking for [alpn].
+func (cl *Client) handshake(ctx context.Context, nc net.Conn, alpn []string) (net.Conn, error) {
 	uc := utls.UClient(nc, &utls.Config{ServerName: cl.cfg.Host, InsecureSkipVerify: cl.cfg.Insecure}, utls.HelloCustom)
 	spec, err := utls.UTLSIdToSpec(utls.HelloFirefox_Auto)
 	if err != nil {
@@ -299,7 +461,7 @@ func (cl *Client) handshake(ctx context.Context, nc net.Conn) (net.Conn, error) 
 	}
 	for _, e := range spec.Extensions {
 		if a, ok := e.(*utls.ALPNExtension); ok {
-			a.AlpnProtocols = []string{"h2"}
+			a.AlpnProtocols = alpn
 		}
 	}
 	if err := uc.ApplyPreset(&spec); err != nil {
@@ -308,8 +470,8 @@ func (cl *Client) handshake(ctx context.Context, nc net.Conn) (net.Conn, error) 
 	if err := uc.HandshakeContext(ctx); err != nil {
 		return nil, err
 	}
-	if p := uc.ConnectionState().NegotiatedProtocol; p != "h2" {
-		return nil, fmt.Errorf("the proxy did not take HTTP/2 (it chose %q)", p)
+	if p := uc.ConnectionState().NegotiatedProtocol; p != alpn[0] {
+		return nil, fmt.Errorf("the proxy did not take %s (it chose %q)", alpn[0], p)
 	}
 	return uc, nil
 }

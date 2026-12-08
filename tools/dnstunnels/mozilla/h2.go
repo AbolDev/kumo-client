@@ -34,6 +34,8 @@ const (
 	deadAfter  = 30 * time.Second
 	idleClose  = 2 * time.Minute
 	writeLimit = 20 * time.Second
+	// headLimit is how long the proxy has to answer a CONNECT (it answers when it has reached the destination).
+	headLimit = 12 * time.Second
 )
 
 var (
@@ -42,6 +44,8 @@ var (
 	// ErrNoConnectProtocol is a server that does not take the extended CONNECT (no CONNECT-UDP).
 	ErrNoConnectProtocol = errors.New("the proxy does not offer the extended CONNECT")
 	errIdle              = errors.New("the connection was not used")
+	// ErrNoAnswer is a CONNECT the proxy did not answer in time.
+	ErrNoAnswer = errors.New("the proxy did not answer the CONNECT")
 )
 
 // StatusError is an answer other than 200 to a CONNECT.
@@ -411,11 +415,16 @@ func (c *conn) open(ctx context.Context, fields []hpack.HeaderField) (*stream, e
 	if err != nil {
 		return nil, err
 	}
+	answer := time.NewTimer(headLimit)
+	defer answer.Stop()
 	select {
 	case <-s.headC:
 	case <-ctx.Done():
 		_ = s.Close()
 		return nil, ctx.Err()
+	case <-answer.C:
+		_ = s.Close()
+		return nil, ErrNoAnswer
 	case <-c.done:
 		return nil, c.failure()
 	}

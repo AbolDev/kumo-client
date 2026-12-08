@@ -1,6 +1,7 @@
 package mozilla
 
 import (
+	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -346,6 +348,62 @@ func TestUDPNeedsTheExtendedConnect(t *testing.T) {
 	cl := newClient(t, startFake(t, &fake{connectProtocol: false}), Config{Pass: "p"})
 	if _, err := cl.DialUDP(ctx5(t), "198.51.100.7", 443); !errors.Is(err, ErrNoConnectProtocol) {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// A proxy that speaks HTTP/1.1 only (what the first Kumo used): the client finds HTTP/2 does not work and goes on with CONNECT.
+func TestProxyWithoutHTTP2FallsBackToHTTP1(t *testing.T) {
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{testCert(t)}, NextProtos: []string{"http/1.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var mu sync.Mutex
+	var seen []string
+	go func() {
+		for {
+			nc, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer nc.Close()
+				_ = nc.SetDeadline(time.Now().Add(10 * time.Second))
+				br := bufio.NewReader(nc)
+				req, err := http.ReadRequest(br)
+				if err != nil || req.Method != "CONNECT" {
+					return
+				}
+				mu.Lock()
+				seen = append(seen, req.Host+" "+req.Header.Get("Proxy-Authorization"))
+				mu.Unlock()
+				_, _ = io.WriteString(nc, "HTTP/1.1 200 Connection established\r\n\r\n")
+				_, _ = io.Copy(nc, br)
+			}()
+		}
+	}()
+	cl := newClient(t, ln.Addr().(*net.TCPAddr).Port, Config{Pass: "pass-h1"})
+	for i := 0; i < 2; i++ {
+		c, err := cl.DialTCP(ctx5(t), "example.com:443")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Write([]byte("hello")); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, 5)
+		if _, err := io.ReadFull(c, got); err != nil || string(got) != "hello" {
+			t.Fatalf("got %q, %v", got, err)
+		}
+		_ = c.Close()
+	}
+	if cl.h2Down.Load() == 0 {
+		t.Fatal("HTTP/2 was not marked as not working")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 2 || seen[0] != "example.com:443 Bearer pass-h1" {
+		t.Fatalf("what the proxy saw: %v", seen)
 	}
 }
 
