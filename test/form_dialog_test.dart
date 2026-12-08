@@ -210,8 +210,7 @@ void main() {
       );
       await _tapOpen(tester);
       expect(tester.takeException(), isNull);
-      final dialog = tester.getSize(find.byType(Dialog));
-      expect(dialog.width, lessThanOrEqualTo(size.width));
+      expect(tester.getSize(find.byType(TextField).first).width, lessThanOrEqualTo(size.width - 40));
     });
   }
 
@@ -227,7 +226,7 @@ void main() {
       ),
     );
     await _tapOpen(tester);
-    expect(tester.getSize(find.byType(Dialog)).width, lessThanOrEqualTo(440 + 48));
+    expect(tester.getSize(find.byType(TextField)).width, lessThanOrEqualTo(440));
   });
 
   testWidgets('showConfirm answers true on the confirm button and false otherwise', (tester) async {
