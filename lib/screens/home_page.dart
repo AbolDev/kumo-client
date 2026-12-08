@@ -1571,9 +1571,12 @@ class _SelectionBar extends StatelessWidget {
         IconButton(
           tooltip: tr(context, 'selectCopyLinks'),
           icon: const Icon(Icons.copy),
-          onPressed: () {
-            Clipboard.setData(ClipboardData(text: items().map((e) => e.config.link).join('\n')));
-            toast(context, S.of(context).copied, kind: ToastKind.ok);
+          onPressed: () async {
+            final done = await copyToClipboard(items().map((e) => e.config.link).join('\n'));
+            if (context.mounted) {
+              toast(context, done ? S.of(context).copied : tr(context, 'copyTooBig'),
+                  kind: done ? ToastKind.ok : ToastKind.error);
+            }
             after();
           },
         ),

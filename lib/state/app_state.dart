@@ -2886,7 +2886,8 @@ class AppState extends ChangeNotifier {
       // (Or AmneziaWG servers in a group: kumo-awg takes the port and the ones after it.)
       final awgGroup = _awgGroupOf(chosen);
       final xrayPort = viaXray || awgGroup.isNotEmpty ? await _helperPort(awgGroup.length) : null;
-      final parts = _standbyParts(chosen, routing, sets, xrayPort, resolved: await _resolveAhead(chosen));
+      final parts = _standbyParts(chosen, routing, sets, xrayPort,
+          resolved: await _resolveAhead(chosen), api: await _helperPort(0));
       // Something changed while this was being prepared.
       if (!net.keepProxy || !_idle || _preparing) return;
       final ok = await VpnChannel.startStandby(parts.config,
@@ -3048,7 +3049,7 @@ class AppState extends ChangeNotifier {
   /// the tunnel, the kill switch and the system proxy, with the login when one is set.
   ({String config, String? xrayConfig, int api, String secret, XrayAuth? xrayAuth}) _standbyParts(List<ProxyConfig> chosen,
       ProviderRouting? routing, Map<String, String> sets, int? xrayPort,
-      {List<ProxyConfig>? resolved}) {
+      {List<ProxyConfig>? resolved, int? api}) {
     final o = NetOptions()
       ..load(net.toJson())
       ..tun = false
@@ -3058,8 +3059,9 @@ class AppState extends ChangeNotifier {
     final awgGroup = _awgGroupOf(chosen);
     final viaXray = xrayPort != null && awgGroup.isEmpty;
     final viaHelper = xrayPort != null;
-    // The port of the control API is only used on the desktop; any free one will do.
-    final api = 20000 + Random().nextInt(20000);
+    // The port of the control API is only used on the desktop, but the core listens on it everywhere and does not start when
+    // it is taken: the caller gives one that could be listened on a moment ago (a blind draw sometimes met a port in use).
+    final apiPort = api ?? 20000 + Random().nextInt(20000);
     final secret = _randomSecret();
     final xrayAuth = viaHelper ? _newXrayAuth() : null;
     final config = buildSingBoxConfig(resolved ?? chosen,
@@ -3067,7 +3069,7 @@ class AppState extends ChangeNotifier {
         xrayAuth: xrayAuth,
         options: o,
         ruleSets: sets,
-        apiPort: api,
+        apiPort: apiPort,
         apiSecret: secret,
         windows: isDesktop,
         chain: chain,
@@ -3082,7 +3084,7 @@ class AppState extends ChangeNotifier {
           : awgGroup.isNotEmpty
               ? buildAwgGroupConfig(awgGroup, xrayPort, auth: xrayAuth)
               : buildXrayConfig(chosen.first, xrayPort, options: o, auth: xrayAuth),
-      api: api,
+      api: apiPort,
       secret: secret,
       xrayAuth: xrayAuth,
     );
@@ -3267,7 +3269,7 @@ class AppState extends ChangeNotifier {
       final awgPortNew = awgGroup.isEmpty ? null : await _helperPort(awgGroup.length);
       // The phone keeps the proxy alone after the tunnel stops; the desktop does it from here.
       final standby = !isDesktop && net.keepProxy
-          ? _standbyParts(chosen, routing, sets, viaXray ? xrayPortNew : null, resolved: resolved)
+          ? _standbyParts(chosen, routing, sets, viaXray ? xrayPortNew : null, resolved: resolved, api: await _helperPort(0))
           : null;
       if (awgPortNew != null) {
         // kumo-awg has a login on its ports, which the SOCKS outbounds of the group know. (_xrayPort stays empty: the app's own

@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'extra_awg.dart';
+import 'extra_copy.dart';
 import 'extra_disguise.dart';
 import 'extra_donate.dart';
 import 'extra_langs.dart';
@@ -33,12 +34,13 @@ String trFor(String lang, String key, [Map<String, Object>? args]) {
 }
 
 const _extra = <String, Map<String, String>>{
-  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu, ...extraSettingsUiRu},
-  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi, ...extraSettingsUiVi},
-  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh, ...extraSettingsUiZh},
-  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr, ...extraSettingsUiAr},
+  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu, ...extraSettingsUiRu, ...extraCopyRu},
+  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi, ...extraSettingsUiVi, ...extraCopyVi},
+  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh, ...extraSettingsUiZh, ...extraCopyZh},
+  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr, ...extraSettingsUiAr, ...extraCopyAr},
   'en': {
     ...extraSettingsUiEn,
+    ...extraCopyEn,
     ...extraAwgEn,
     ...extraWarpOwnEn,
     ...extraSpeedPathEn,
@@ -164,6 +166,7 @@ const _extra = <String, Map<String, String>>{
   },
   'fa': {
     ...extraSettingsUiFa,
+    ...extraCopyFa,
     ...extraAwgFa,
     ...extraWarpOwnFa,
     ...extraSpeedPathFa,

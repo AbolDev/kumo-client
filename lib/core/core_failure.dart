@@ -150,7 +150,17 @@ bool isCoreLogNoise(String raw, {bool starting = false}) {
   final t = raw.toLowerCase();
   if (_any(t, ['fatal', 'panic', 'segmentation', 'stack overflow', 'out of memory'])) return false;
   final connection =
-      _any(t, ['dns: exchange failed', 'open connection to', 'process connection from', 'connection upload closed', 'connection download closed']);
+      _any(t, [
+        'dns: exchange failed',
+        'open connection to',
+        'process connection from',
+        'connection upload closed',
+        'connection download closed',
+        // Xray's own lines about a connection it took ("from tcp:... accepted tcp:example.com:443 [socks-in >> proxy]"): the core was
+        // running and answering, and what it last said is not why it stopped (the system or a security program ended it).
+        ' accepted tcp:',
+        ' accepted udp:',
+      ]);
   if (starting) return connection;
   return connection || RegExp(r'(^|\n)\s*(error|warn|info|debug)<?').hasMatch(t);
 }

@@ -7,6 +7,7 @@ import 'package:gal/gal.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../l10n/extra.dart';
 import '../l10n/strings.dart';
 
 /// What a message is about: it gets a mark and a colour.
@@ -38,6 +39,21 @@ void toast(BuildContext context, String text,
     ));
 }
 
+/// The most characters put on the clipboard in one go: the system takes the text through a transaction of about a megabyte, and a
+/// larger one is refused ("TransactionTooLargeException", from copying the links of a hundred OpenVPN servers).
+const clipboardLimit = 200000;
+
+/// Copies [text] to the clipboard. False when it is too big for it, or the system refuses it (nothing is thrown).
+Future<bool> copyToClipboard(String text) async {
+  if (text.length > clipboardLimit) return false;
+  try {
+    await Clipboard.setData(ClipboardData(text: text));
+    return true;
+  } on PlatformException {
+    return false;
+  }
+}
+
 /// Bottom sheet with the ways to share [text] (a config link or a subscription link).
 Future<void> showShareSheet(BuildContext context,
     {required String text, required String copyLabel}) {
@@ -53,10 +69,12 @@ Future<void> showShareSheet(BuildContext context,
             leading: const Icon(Icons.copy),
             title: Text(copyLabel),
             onTap: () async {
-              await Clipboard.setData(ClipboardData(text: text));
+              final done = await copyToClipboard(text);
               if (!sheet.mounted) return;
               Navigator.pop(sheet);
-              if (context.mounted) toast(context, t.copied);
+              if (context.mounted) {
+                done ? toast(context, t.copied) : toast(context, tr(context, 'copyTooBig'), kind: ToastKind.error);
+              }
             },
           ),
           ListTile(

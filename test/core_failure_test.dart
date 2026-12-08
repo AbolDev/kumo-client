@@ -76,6 +76,12 @@ void main() {
     test('the last words of a core that only lost connections are noise; a FATAL never is', () {
       expect(isCoreLogNoise('ERROR [606535037 617ms] dns: exchange failed for a.example. IN A: v2ray-http-upgrade: unexpected EOF'), isTrue);
       expect(isCoreLogNoise('ERROR connection: open connection to cp.cloudflare.com:80 using outbound/vless[proxy]: timeout'), isTrue);
+      // Xray that was running and answering when it ended: its last lines are connections it took, not a reason.
+      expect(
+          isCoreLogNoise('2026/12/03 09:28:26.849903 [Warning] core: Xray 26.10.21 started\n'
+              '2026/12/03 09:28:27.371656 from tcp:127.0.0.1:50000 accepted tcp:mcs.example.com:443 [socks-in >> proxy]'),
+          isTrue);
+      expect(isCoreLogNoise('Failed to start: app/proxyman/inbound: failed to listen TCP on 58148', starting: true), isFalse);
       expect(isCoreLogNoise('FATAL start service: boom'), isFalse);
       expect(isCoreLogNoise('panic: runtime error'), isFalse);
       // At the start, a plain ERROR line may be what stopped the core: only the lines about one connection are noise.
