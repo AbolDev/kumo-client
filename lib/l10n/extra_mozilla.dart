@@ -456,7 +456,7 @@ const extraMozillaAr = <String, String>{
   'mozCaptchaTitle': 'تحقق من موزيلا',
   'mozCaptchaHelp': 'يريد خادم موزيلا التأكد أنك شخص حقيقي. اكتب النص الظاهر في الصورة.',
   'mozCaptchaLabel': 'النص في الصورة',
-  'mozCaptchaCancelled': 'لم تتم الإجابة عن التحقق فتوقف تسجيل الدخول.'
+  'mozCaptchaCancelled': 'لم تتم الإجابة عن التحقق فتوقف تسجيل الدخول.',
   'mozWrongLogin': 'البريد أو كلمة المرور غير صحيحة.',
   'mozTooMany': 'محاولات كثيرة. أعد المحاولة بعد قليل.',
   'mozBadCode': 'الرمز خاطئ أو انتهت صلاحيته.',
