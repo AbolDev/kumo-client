@@ -62,8 +62,8 @@ void main() {
   });
 
   testWidgets('a larger text size makes a middle-sized description fold', (tester) async {
-    const middle = 'A description that takes two lines at the usual size of the text but not at a much larger one, as '
-        'people who read big letters see it on their phones.';
+    // (the test font is wide: this is about two lines at the usual size)
+    const middle = 'Takes two lines at the usual size of the letters, not at a much larger size.';
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final row = app(SwitchOption(value: false, onChanged: (_) {}, title: const Text('Option'), subtitle: const Text(middle)));
     await tester.pumpWidget(row);
