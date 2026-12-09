@@ -5,19 +5,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../core/ad_lists.dart' show cleanAllowList;
+import '../core/chain.dart' show ChainRule;
 import '../core/net_options.dart';
 import '../core/rule_sets.dart' show AdsStatus, adsStatus;
 import '../core/platform.dart';
-import '../core/proxy_config.dart';
 import '../core/singbox_config.dart' show parseExtraJson;
 import '../core/vpn_channel.dart';
 import '../l10n/extra.dart';
 import '../l10n/strings.dart';
 import '../state/app_state.dart';
-import '../widgets/flag_name.dart';
 import '../widgets/option_tile.dart';
 import '../widgets/prompt_dialog.dart';
 import 'app_routing_page.dart';
+import 'chain_sheet.dart';
 import 'routing_rules_page.dart';
 import 'share_sheet.dart';
 
@@ -307,21 +307,39 @@ List<Widget> networkSections(
           onChanged: (v) => state.updateNet((o) => o.fingerprint = v ?? ''),
         ),
       ),
+      // The chain of the whole app; groups and servers have their own, set from their menus (see chain_sheet.dart).
       ValueOption(
         icon: const Icon(Icons.link),
         title: Text(tr(context, 'chain')),
-        subtitle: Text(o.chain.isEmpty
-            ? tr(context, 'chainDesc')
-            : (parseLink(o.chain)?.name ?? tr(context, 'chainNone'))),
-        trailing: o.chain.isEmpty
+        subtitle: Text(chainSummary(context, state.chains.global)),
+        trailing: state.chains.global.isEmpty
             ? null
             : IconButton(
                 tooltip: MaterialLocalizations.of(context).clearButtonTooltip,
                 icon: const Icon(Icons.close),
-                onPressed: () => state.updateNet((o) => o.chain = ''),
+                onPressed: () => state.updateChains((b) => b.global = const ChainRule()),
               ),
-        onTap: () => pickChain(context, state),
+        onTap: () => showChainSheet(context, state, ChainScope.global()),
       ),
+      if (state.chains.count > 0)
+        ValueOption(
+          icon: const Icon(Icons.layers_clear_outlined),
+          title: Text(tr(context, 'chainClearAll')),
+          subtitle: Text(tr(context, 'chainClearAllDesc', {'n': state.chains.count})),
+          onTap: () async {
+            final t = S.of(context);
+            final ok = await showConfirm(context,
+                title: tr(context, 'chainClearAll'),
+                message: tr(context, 'chainClearAllAsk'),
+                icon: Icons.layers_clear_outlined,
+                confirm: t.delete,
+                cancel: t.cancel,
+                destructive: true);
+            if (!ok) return;
+            await state.updateChains((b) => b.clear());
+            if (context.mounted) toast(context, tr(context, 'chainClearedAll'));
+          },
+        ),
       const SettingsHeading(null),
       reset('advanced'),
     ]),
@@ -707,59 +725,6 @@ Future<void> _leakCheck(BuildContext context, AppState state) async {
       ),
     ),
   );
-}
-
-/// Asks which server the traffic goes through first (the proxy chain) and sets it.
-Future<void> pickChain(BuildContext context, AppState state) async {
-  final choices = [
-    for (final g in state.groups)
-      if (g.kind != GroupKind.collector && g.kind != GroupKind.warp && g.kind != GroupKind.mozilla)
-        for (final c in g.configs)
-          if (c.canSingBox && c.outbound['type'] != 'wireguard') c,
-  ];
-  final picked = await showDialog<ProxyConfig>(
-    context: context,
-    builder: (dialog) {
-      var query = '';
-      return StatefulBuilder(
-        builder: (context, setState) {
-          final shown = choices
-              .where((c) => c.name.toLowerCase().contains(query.toLowerCase()))
-              .take(200)
-              .toList();
-          return AlertDialog(
-            title: Text(tr(context, 'chainPick')),
-            content: SizedBox(
-              width: 360,
-              height: 420,
-              child: Column(children: [
-                TextField(
-                  onChanged: (v) => setState(() => query = v),
-                  decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: ListView(children: [
-                    for (final c in shown)
-                      ListTile(
-                        dense: true,
-                        title: FlagName(c.name),
-                        subtitle: Text('${c.label} · ${c.maskedAddress}',
-                            textDirection: TextDirection.ltr),
-                        onTap: () => Navigator.pop(dialog, c),
-                      ),
-                  ]),
-                ),
-              ]),
-            ),
-          );
-        },
-      );
-    },
-  );
-  if (picked != null) await state.updateNet((o) => o.chain = picked.link);
 }
 
 /// Chooses the countries whose sites go direct.

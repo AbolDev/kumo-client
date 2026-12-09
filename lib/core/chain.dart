@@ -1,0 +1,274 @@
+import 'proxy_config.dart';
+
+// Proxy chains: the traffic of a server goes through other servers on the way in (before it), on the way out (after it), or both.
+//
+//   you -> [before ...] -> the server -> [after ...] -> the internet
+//
+// The first hops are what the server is reached through (the old "chain"); the last ones are what the traffic leaves through,
+// so the sites see the address of the last hop. A hop is the text of a link, or [chainWarp] (the way of WARP in use).
+//
+// A rule is set for the whole app, for a group of servers (a subscription) or for one server, and the nearest one wins, for
+// each side on its own.
+
+/// The hop that stands for the way of WARP in use, whichever it is when the connection is made.
+const chainWarp = 'kumo:warp';
+
+/// The most servers one connection goes through, the server itself counted (so two hops besides it).
+const chainMaxNodes = 3;
+
+/// What one place (the app, a group, a server) says of the two sides. For each side: null = take it from the next place,
+/// empty = no hops, else the hops, nearest to you first.
+class ChainRule {
+  const ChainRule({this.before, this.after});
+
+  final List<String>? before;
+  final List<String>? after;
+
+  /// Says nothing: everything is taken from the next place.
+  bool get isEmpty => before == null && after == null;
+
+  ChainRule withBefore(List<String>? hops) => ChainRule(before: hops, after: after);
+  ChainRule withAfter(List<String>? hops) => ChainRule(before: before, after: hops);
+
+  Map<String, dynamic> toJson() => {
+        if (before != null) 'before': before,
+        if (after != null) 'after': after,
+      };
+
+  /// Reads what [toJson] wrote; anything else is a rule that says nothing.
+  static ChainRule fromJson(Object? j) {
+    if (j is! Map) return const ChainRule();
+    List<String>? side(Object? v) => v is List ? [for (final e in v) if (e is String && e.isNotEmpty) e] : null;
+    return ChainRule(before: side(j['before']), after: side(j['after']));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChainRule && _same(before, other.before) && _same(after, other.after);
+
+  @override
+  int get hashCode => Object.hash(before?.join('\n'), after?.join('\n'));
+}
+
+bool _same(List<String>? a, List<String>? b) {
+  if (a == null || b == null) return a == b;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Where a side of the chain was set.
+enum ChainSource { none, config, group, global }
+
+/// What the three places add up to for one server.
+class ChainPath {
+  const ChainPath(this.before, this.after, this.beforeFrom, this.afterFrom);
+
+  static const none = ChainPath([], [], ChainSource.none, ChainSource.none);
+
+  final List<String> before;
+  final List<String> after;
+  final ChainSource beforeFrom;
+  final ChainSource afterFrom;
+
+  bool get isEmpty => before.isEmpty && after.isEmpty;
+  int get hops => before.length + after.length;
+}
+
+/// The rules of the app, of the groups and of the servers.
+class ChainBook {
+  ChainRule global = const ChainRule();
+
+  /// By the id of the group.
+  final Map<String, ChainRule> groups = {};
+
+  /// By the link of the server.
+  final Map<String, ChainRule> configs = {};
+
+  bool get isEmpty => global.isEmpty && groups.isEmpty && configs.isEmpty;
+
+  /// Everything that is set, as one number (for the places that must notice a change).
+  int get count => (global.isEmpty ? 0 : 1) + groups.length + configs.length;
+
+  void clear() {
+    global = const ChainRule();
+    groups.clear();
+    configs.clear();
+  }
+
+  void setGroup(String id, ChainRule rule) {
+    if (rule.isEmpty) {
+      groups.remove(id);
+    } else {
+      groups[id] = rule;
+    }
+  }
+
+  void setConfig(String key, ChainRule rule) {
+    if (rule.isEmpty) {
+      configs.remove(key);
+    } else {
+      configs[key] = rule;
+    }
+  }
+
+  /// The server that was under [from] is now under [to] (its link was edited): its rule goes along.
+  void moveConfig(String from, String to) {
+    if (from == to) return;
+    final rule = configs.remove(from);
+    if (rule != null) configs[to] = rule;
+  }
+
+  /// The rules of the servers that are no longer in any list are dropped; [keys] are those that are.
+  void keepConfigs(Set<String> keys) => configs.removeWhere((k, _) => !keys.contains(k));
+
+  ChainPath resolve({String? group, String? config}) {
+    final g = group == null ? null : groups[group];
+    final c = config == null ? null : configs[config];
+    (List<String>, ChainSource) side(List<String>? Function(ChainRule r) of) {
+      final fromConfig = c == null ? null : of(c);
+      if (fromConfig != null) return (fromConfig, ChainSource.config);
+      final fromGroup = g == null ? null : of(g);
+      if (fromGroup != null) return (fromGroup, ChainSource.group);
+      final fromGlobal = of(global);
+      if (fromGlobal != null) return (fromGlobal, ChainSource.global);
+      return (const <String>[], ChainSource.none);
+    }
+
+    final (before, beforeFrom) = side((r) => r.before);
+    final (after, afterFrom) = side((r) => r.after);
+    return ChainPath(before, after, beforeFrom, afterFrom);
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (!global.isEmpty) 'global': global.toJson(),
+        if (groups.isNotEmpty) 'groups': {for (final e in groups.entries) e.key: e.value.toJson()},
+        if (configs.isNotEmpty) 'configs': {for (final e in configs.entries) e.key: e.value.toJson()},
+      };
+
+  void load(Object? j) {
+    clear();
+    if (j is! Map) return;
+    global = ChainRule.fromJson(j['global']);
+    void into(Object? v, Map<String, ChainRule> to) {
+      if (v is! Map) return;
+      for (final e in v.entries) {
+        final rule = ChainRule.fromJson(e.value);
+        if (e.key is String && !rule.isEmpty) to[e.key as String] = rule;
+      }
+    }
+
+    into(j['groups'], groups);
+    into(j['configs'], configs);
+  }
+}
+
+/// Why a chain cannot be made.
+enum ChainProblem {
+  /// More servers than [chainMaxNodes].
+  tooLong,
+
+  /// A hop is the server itself, or one hop is there twice.
+  loop,
+
+  /// A hop is not a valid link (or WARP is not set up).
+  unreadable,
+
+  /// The server or a hop is carried by a program of its own (OpenVPN, AmneziaWG on a computer, DNS tunnels, Mozilla's proxy),
+  /// which has no way to be put in a chain.
+  cannotChain,
+
+  /// The server runs on one core and the hop can only be carried by the other.
+  otherCore,
+}
+
+class ChainIssue {
+  const ChainIssue(this.problem, [this.hop = '']);
+  final ChainProblem problem;
+
+  /// The hop it is about (a link text or [chainWarp]); empty when it is about the chain as a whole.
+  final String hop;
+}
+
+/// A chain ready to be built: the servers before and after, already read.
+class ChainPlan {
+  const ChainPlan({this.entry = const [], this.exit = const [], this.issues = const []});
+
+  static const none = ChainPlan();
+
+  final List<ProxyConfig> entry;
+  final List<ProxyConfig> exit;
+  final List<ChainIssue> issues;
+
+  bool get isEmpty => entry.isEmpty && exit.isEmpty;
+
+  /// The connection must not be made with this server: part of what was asked for cannot be done, and going out without it
+  /// would show the real address.
+  bool get blocked => issues.isNotEmpty;
+
+  /// Tells this plan from another in a key of a running core.
+  String get signature => '${[for (final c in entry) c.link]}|${[for (final c in exit) c.link]}|${[for (final i in issues) i.problem.name]}';
+}
+
+/// Reads a hop into a server ([chainWarp] into the way of WARP in use); null when it cannot be.
+typedef HopLookup = ProxyConfig? Function(String hop);
+
+/// The `_via` and `_noise` keys of an Xray outbound of the app's own making (see singbox_config.dart): outbounds with their own
+/// second layer, which a hop cannot be.
+const _xrayLayerKeys = ['_via', '_noise'];
+
+bool _carriedAlone(ProxyConfig c) => c.isOpenVpn || c.viaAwgHelper || c.isDnsTunnel || c.isMozilla;
+
+/// Whether [c] can be in a chain (or have one): not one that a program of its own carries.
+bool chainable(ProxyConfig c) => !_carriedAlone(c);
+
+/// Reads [path] for [server] and checks it. [xray] is true when [server] is carried by Xray (one server on its own, on that
+/// core), where every hop must be carried by it too; otherwise the core is sing-box.
+ChainPlan planChain(ProxyConfig server, ChainPath path, {required HopLookup lookup, required bool xray}) {
+  if (path.isEmpty) return ChainPlan.none;
+  final issues = <ChainIssue>[];
+  if (_carriedAlone(server)) {
+    // What the app or a group says for all its servers does not reach one that has no way to be chained (it goes out as it
+    // is); only a chain set for this very server is an error.
+    final own = path.beforeFrom == ChainSource.config || path.afterFrom == ChainSource.config;
+    return own ? const ChainPlan(issues: [ChainIssue(ChainProblem.cannotChain)]) : ChainPlan.none;
+  }
+  if (path.hops > chainMaxNodes - 1) issues.add(const ChainIssue(ChainProblem.tooLong));
+  final seen = <String>{server.link};
+  ProxyConfig? read(String hop) {
+    final c = lookup(hop);
+    if (c == null) {
+      issues.add(ChainIssue(ChainProblem.unreadable, hop));
+      return null;
+    }
+    if (!seen.add(c.link)) {
+      issues.add(ChainIssue(ChainProblem.loop, hop));
+      return null;
+    }
+    if (_carriedAlone(c)) {
+      issues.add(ChainIssue(ChainProblem.cannotChain, hop));
+      return null;
+    }
+    if (xray) {
+      final o = c.xrayOutbound;
+      if (o == null || _xrayLayerKeys.any(o.containsKey)) {
+        issues.add(ChainIssue(ChainProblem.otherCore, hop));
+        return null;
+      }
+    } else if (!c.canSingBox) {
+      issues.add(ChainIssue(ChainProblem.otherCore, hop));
+      return null;
+    }
+    return c;
+  }
+
+  final entry = path.before.map(read).whereType<ProxyConfig>().toList();
+  final exit = path.after.map(read).whereType<ProxyConfig>().toList();
+  // With an Xray server that has a second layer of its own the chain would need a third; it is not built.
+  if (xray && server.xrayOutbound != null && _xrayLayerKeys.any(server.xrayOutbound!.containsKey)) {
+    issues.add(const ChainIssue(ChainProblem.cannotChain));
+  }
+  return ChainPlan(entry: entry, exit: exit, issues: issues);
+}

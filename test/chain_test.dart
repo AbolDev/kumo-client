@@ -1,0 +1,221 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kumo/core/chain.dart';
+import 'package:kumo/core/proxy_config.dart';
+import 'package:kumo/core/singbox_config.dart';
+
+ProxyConfig _vless(String host, [String name = 'n']) =>
+    parseLink('vless://11111111-2222-3333-4444-555555555555@$host:443?security=tls&sni=$host&type=ws&path=%2F#$name')!;
+
+ProxyConfig? _lookup(String hop) => hop == chainWarp ? null : parseLink(hop);
+
+void main() {
+  group('resolving', () {
+    test('the nearest place that says something wins, for each side on its own', () {
+      final book = ChainBook()
+        ..global = const ChainRule(before: ['g'], after: ['ga'])
+        ..setGroup('sub', const ChainRule(before: ['s']))
+        ..setConfig('link', const ChainRule(after: []));
+      final p = book.resolve(group: 'sub', config: 'link');
+      expect(p.before, ['s']);
+      expect(p.beforeFrom, ChainSource.group);
+      expect(p.after, isEmpty);
+      expect(p.afterFrom, ChainSource.config);
+      final other = book.resolve(group: 'other', config: 'x');
+      expect(other.before, ['g']);
+      expect(other.beforeFrom, ChainSource.global);
+      expect(other.after, ['ga']);
+    });
+
+    test('an empty list says "no hops" and stops the inheriting', () {
+      final book = ChainBook()
+        ..global = const ChainRule(before: ['g'])
+        ..setGroup('sub', const ChainRule(before: []));
+      expect(book.resolve(group: 'sub').before, isEmpty);
+      expect(book.resolve(group: 'sub').beforeFrom, ChainSource.group);
+      expect(book.resolve().before, ['g']);
+    });
+
+    test('a rule that says nothing is not kept', () {
+      final book = ChainBook()
+        ..setGroup('a', const ChainRule(before: ['x']))
+        ..setGroup('a', const ChainRule());
+      expect(book.isEmpty, isTrue);
+    });
+
+    test('nothing set resolves to no chain', () {
+      expect(ChainBook().resolve(group: 'a', config: 'b').isEmpty, isTrue);
+    });
+  });
+
+  group('saving', () {
+    test('what is written is read back', () {
+      final book = ChainBook()
+        ..global = const ChainRule(before: ['a'])
+        ..setGroup('sub', const ChainRule(after: [chainWarp]))
+        ..setConfig('vless://x', const ChainRule(before: [], after: ['b', 'c']));
+      final again = ChainBook()..load(jsonDecode(jsonEncode(book.toJson())));
+      expect(again.global, book.global);
+      expect(again.groups['sub'], book.groups['sub']);
+      expect(again.configs['vless://x'], book.configs['vless://x']);
+      expect(again.configs['vless://x']!.before, isEmpty);
+    });
+
+    test('junk is read as no chain', () {
+      final book = ChainBook()..load('nonsense');
+      expect(book.isEmpty, isTrue);
+      book.load({
+        'global': 5,
+        'groups': {'a': 'x', 'b': {'before': 'x', 'after': [1, '', 'ok']}},
+      });
+      expect(book.global.isEmpty, isTrue);
+      expect(book.groups.keys, ['b']);
+      expect(book.groups['b']!.after, ['ok']);
+      expect(book.groups['b']!.before, isNull);
+    });
+
+    test('the rule of a server goes with it when its link is edited', () {
+      final book = ChainBook()..setConfig('old', const ChainRule(before: ['a']));
+      book.moveConfig('old', 'new');
+      expect(book.configs.keys, ['new']);
+      expect(book.configs['new']!.before, ['a']);
+    });
+  });
+
+  group('checking', () {
+    final server = _vless('server.example.com');
+    final a = _vless('a.example.com', 'A');
+    final b = _vless('b.example.com', 'B');
+
+    ChainPlan plan(List<String> before, List<String> after, {bool xray = false, ChainSource from = ChainSource.config}) =>
+        planChain(server, ChainPath(before, after, from, from), lookup: _lookup, xray: xray);
+
+    test('a good chain is read into its servers', () {
+      final p = plan([a.link], [b.link]);
+      expect(p.blocked, isFalse);
+      expect(p.entry.single.link, a.link);
+      expect(p.exit.single.link, b.link);
+    });
+
+    test('no chain is no plan', () {
+      expect(plan([], []).isEmpty, isTrue);
+    });
+
+    test('too many servers are refused', () {
+      final p = plan([a.link, b.link], [_vless('c.example.com').link]);
+      expect(p.issues.map((i) => i.problem), contains(ChainProblem.tooLong));
+      expect(p.blocked, isTrue);
+    });
+
+    test('a hop that is the server, or is there twice, is a loop', () {
+      expect(plan([server.link], []).issues.single.problem, ChainProblem.loop);
+      expect(plan([a.link], [a.link]).issues.single.problem, ChainProblem.loop);
+    });
+
+    test('a hop that cannot be read is refused (and is not left out)', () {
+      final p = plan(['not a link'], []);
+      expect(p.issues.single.problem, ChainProblem.unreadable);
+      expect(p.blocked, isTrue);
+      expect(plan([chainWarp], []).issues.single.problem, ChainProblem.unreadable);
+    });
+
+    test('the same chain with the WARP hop read by the lookup', () {
+      final warp = _vless('warp.example.com', 'WARP');
+      final p = planChain(server, ChainPath([], [chainWarp], ChainSource.group, ChainSource.group),
+          lookup: (h) => h == chainWarp ? warp : null, xray: false);
+      expect(p.blocked, isFalse);
+      expect(p.exit.single.link, warp.link);
+    });
+
+    test('a server carried by a program of its own: only a chain set for it is an error', () {
+      final alone = ProxyConfig(
+          link: 'mozilla://h:1', protocol: 'mozilla', name: 'm', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {});
+      final inherited = planChain(alone, ChainPath([a.link], const [], ChainSource.global, ChainSource.none),
+          lookup: _lookup, xray: false);
+      expect(inherited.blocked, isFalse);
+      expect(inherited.isEmpty, isTrue);
+      final own = planChain(alone, ChainPath([a.link], const [], ChainSource.config, ChainSource.none),
+          lookup: _lookup, xray: false);
+      expect(own.issues.single.problem, ChainProblem.cannotChain);
+    });
+  });
+
+  group('sing-box', () {
+    Map<String, dynamic> byTag(Map<String, dynamic> config, String tag) =>
+        (config['outbounds'] as List).cast<Map<String, dynamic>>().firstWhere((o) => o['tag'] == tag);
+
+    test('a chain is dialled one through the next, and the last one is the proxy', () {
+      final s = _vless('server.example.com');
+      final a = _vless('a.example.com', 'A');
+      final b = _vless('b.example.com', 'B');
+      final json = jsonDecode(buildSingBoxConfig([s], chains: [ChainPlan(entry: [a], exit: [b])])) as Map<String, dynamic>;
+      final first = byTag(json, 'proxy-c0');
+      final middle = byTag(json, 'proxy-c1');
+      final last = byTag(json, 'proxy');
+      expect(first['server'], 'a.example.com');
+      expect(first.containsKey('detour'), isFalse);
+      expect(middle['server'], 'server.example.com');
+      expect(middle['detour'], 'proxy-c0');
+      expect(last['server'], 'b.example.com');
+      expect(last['detour'], 'proxy-c1');
+    });
+
+    test('no chain leaves the server as it was', () {
+      final s = _vless('server.example.com');
+      final json = jsonDecode(buildSingBoxConfig([s])) as Map<String, dynamic>;
+      expect(byTag(json, 'proxy')['server'], 'server.example.com');
+      expect(byTag(json, 'proxy').containsKey('detour'), isFalse);
+    });
+
+    test('in a group each server has its own chain, and one whose chain cannot be made stays out', () {
+      final s0 = _vless('s0.example.com');
+      final s1 = _vless('s1.example.com');
+      final s2 = _vless('s2.example.com');
+      final a = _vless('a.example.com', 'A');
+      final json = jsonDecode(buildSingBoxConfig([
+        s0,
+        s1,
+        s2
+      ], chains: [
+        ChainPlan(entry: [a]),
+        ChainPlan.none,
+        const ChainPlan(issues: [ChainIssue(ChainProblem.loop)]),
+      ])) as Map<String, dynamic>;
+      final group = byTag(json, 'proxy');
+      expect(group['type'], 'urltest');
+      expect(group['outbounds'], ['server-0', 'server-1']);
+      expect(byTag(json, 'server-0')['detour'], 'server-0-c0');
+      expect(byTag(json, 'server-0-c0')['server'], 'a.example.com');
+      expect(byTag(json, 'server-1').containsKey('detour'), isFalse);
+    });
+  });
+
+  group('Xray', () {
+    Map<String, dynamic> byTag(Map<String, dynamic> config, String tag) =>
+        (config['outbounds'] as List).cast<Map<String, dynamic>>().firstWhere((o) => o['tag'] == tag);
+    String? dialer(Map<String, dynamic> o) =>
+        ((o['streamSettings'] as Map?)?['sockopt'] as Map?)?['dialerProxy'] as String?;
+
+    test('each server dials through the one before it, and the last is the first outbound as proxy', () {
+      final s = _vless('server.example.com');
+      final a = _vless('a.example.com', 'A');
+      final b = _vless('b.example.com', 'B');
+      final json = jsonDecode(buildXrayConfig(s, 34567, chain: ChainPlan(entry: [a], exit: [b]))) as Map<String, dynamic>;
+      final outbounds = (json['outbounds'] as List).cast<Map<String, dynamic>>();
+      expect(outbounds.first['tag'], 'proxy');
+      expect(dialer(byTag(json, 'hop0')), isNull);
+      expect(dialer(byTag(json, 'hop1')), 'hop0');
+      expect(dialer(byTag(json, 'proxy')), 'hop1');
+      final proxyHost = (((byTag(json, 'proxy')['settings'] as Map)['vnext'] as List).first as Map)['address'];
+      expect(proxyHost, 'b.example.com');
+    });
+
+    test('no chain is the same outbound as before', () {
+      final s = _vless('server.example.com');
+      final json = jsonDecode(buildXrayConfig(s, 34567)) as Map<String, dynamic>;
+      expect((json['outbounds'] as List).first['tag'], 'proxy');
+      expect(dialer(byTag(json, 'proxy')), isNull);
+    });
+  });
+}

@@ -22,6 +22,7 @@ import '../core/device_sync.dart';
 import '../core/latency_tester.dart';
 import '../core/collector_sources.dart';
 import '../core/desktop_vpn.dart';
+import '../core/chain.dart';
 import '../core/net_options.dart';
 import '../core/platform.dart';
 import '../core/proxy_config.dart';
@@ -600,6 +601,56 @@ class AppState extends ChangeNotifier {
 
   /// Network options (tunnel, proxy port, per-app routing, DNS, ...). Change them with [updateNet].
   final net = NetOptions();
+
+  /// The proxy chains: what the app, each group and each server goes through before and after (see core/chain.dart).
+  /// Change them with [updateChains].
+  final chains = ChainBook();
+
+  /// The group a server is in (null when it is in none of the lists).
+  ServerGroup? groupOf(ProxyConfig c) {
+    for (final g in [collector, warpGroup, mozillaGroup, manual, cleanGroup, ...subscriptions]) {
+      if (g.configs.contains(c)) return g;
+    }
+    return null;
+  }
+
+  /// What the three places say for [c]: the chain it goes through.
+  ChainPath chainPathOf(ProxyConfig c) => chains.resolve(group: groupOf(c)?.id, config: c.link);
+
+  /// A hop read into a server: a link, or the way of WARP in use for [chainWarp]; null when it cannot be read.
+  ProxyConfig? chainHop(String hop) => hop == chainWarp ? (warp.enabled ? warp.config : null) : parseLink(hop);
+
+  /// The chain of one server, read and checked. [xray] is true when the server is carried by Xray (on its own).
+  ChainPlan chainPlanOf(ProxyConfig c, {required bool xray}) =>
+      planChain(c, chainPathOf(c), lookup: chainHop, xray: xray);
+
+  /// The chain of each of [chosen], in the same order. One server on its own may run on Xray, a group never does.
+  List<ChainPlan> chainPlans(List<ProxyConfig> chosen) {
+    if (chains.isEmpty) return List.filled(chosen.length, ChainPlan.none);
+    final xray = chosen.length == 1 && chosen.first.useXray(net.core);
+    return [for (final c in chosen) chainPlanOf(c, xray: xray)];
+  }
+
+  /// The servers of [chosen] that cannot be used with their chain are told in the log. True when none is left to connect
+  /// with (the only server is one of them, or all of a group): the connection is not made, since going out without the
+  /// chain would show the real address.
+  bool _chainsBlock(List<ProxyConfig> chosen, List<ChainPlan> plans) {
+    for (var i = 0; i < plans.length && i < chosen.length; i++) {
+      final p = plans[i];
+      if (p.blocked) {
+        log('Chain: ${chosen[i].name} is left out: ${p.issues.map((e) => e.problem.name + (e.hop.isEmpty ? '' : ' (${e.hop == chainWarp ? 'WARP' : (parseLink(e.hop)?.name ?? e.hop)})')).join(', ')}');
+      }
+    }
+    return plans.isNotEmpty && plans.every((p) => p.blocked);
+  }
+
+  /// Changes the chains; a connection that runs is made again (the servers it goes through are not the same).
+  Future<void> updateChains(void Function(ChainBook book) change, {bool reconnect = true}) async {
+    change(chains);
+    _saveSettings();
+    if (reconnect && connected) await _reconnect();
+    _syncStandby();
+  }
 
   /// Local control API of the running core (live connections); set while connecting.
   int? apiPort;
@@ -1194,6 +1245,12 @@ class AppState extends ChangeNotifier {
       }
       final n = j['net'];
       if (n is Map<String, dynamic>) net.load(n);
+      chains.load(j['chains']);
+      // The one server of the network settings that every connection went through first is now a rule of the app.
+      if (net.chain.isNotEmpty) {
+        if (chains.global.before == null) chains.global = chains.global.withBefore([net.chain]);
+        net.chain = '';
+      }
     } catch (_) {
       // keep the default
     }
@@ -1264,6 +1321,7 @@ class AppState extends ChangeNotifier {
           'alertSeen': _alertSeen,
           'delayUrl': delayUrl,
           'net': net.toJson(),
+          'chains': chains.toJson(),
         };
 
   /// Changes one of the switches in Settings.
@@ -2367,6 +2425,10 @@ class AppState extends ChangeNotifier {
       VpnChannel.deleteFile(name).catchError((_) {});
     }
     subscriptions.remove(g);
+    if (chains.groups.containsKey(g.id)) {
+      chains.groups.remove(g.id);
+      _saveSettings();
+    }
     if (selected != null && !all.contains(selected)) selected = null;
     _save();
     notifyListeners();
@@ -2392,6 +2454,11 @@ class AppState extends ChangeNotifier {
     } else {
       g.configs[i] = updated;
       if (identical(selected, old)) selected = updated;
+      // The chain set for this server stays with it under its new link.
+      if (chains.configs.containsKey(old.link)) {
+        chains.moveConfig(old.link, updated.link);
+        _saveSettings();
+      }
     }
     _save();
     notifyListeners();
@@ -2915,7 +2982,12 @@ class AppState extends ChangeNotifier {
       ..tun = false
       ..killSwitch = false;
     // (A server a helper carries has no outbound of its own: its link tells it from the others.)
-    return jsonEncode([for (final c in chosen) c.canSingBox ? '${c.outbound}' : c.link, o.toJson(), routing?.toJson()]);
+    return jsonEncode([
+      for (final c in chosen) c.canSingBox ? '${c.outbound}' : c.link,
+      o.toJson(),
+      routing?.toJson(),
+      for (final p in chainPlans(chosen)) p.signature,
+    ]);
   }
 
   /// The servers the standby core runs, when it is up and they are all still in the lists.
@@ -2939,6 +3011,11 @@ class AppState extends ChangeNotifier {
       // pings does not restart it.
       final chosen = selected == null ? (_standbyServers ?? _chosenServers()) : _chosenServers();
       if (chosen.any((c) => c.isOpenVpn)) {
+        await VpnChannel.stopStandby();
+        return;
+      }
+      // (Each chain that cannot be made is told in the log; with none left the proxy is not kept.)
+      if (_chainsBlock(chosen, chainPlans(chosen))) {
         await VpnChannel.stopStandby();
         return;
       }
@@ -3128,7 +3205,7 @@ class AppState extends ChangeNotifier {
       ..load(net.toJson())
       ..tun = false
       ..killSwitch = false;
-    final chain = o.chain.isEmpty ? null : parseLink(o.chain);
+    final plans = chainPlans(chosen);
     // A port for a helper: Xray (or kumo-awg) for the one server, or kumo-awg for the AmneziaWG servers of a group.
     final awgGroup = _awgGroupOf(chosen);
     final viaXray = xrayPort != null && awgGroup.isEmpty;
@@ -3146,7 +3223,7 @@ class AppState extends ChangeNotifier {
         apiPort: apiPort,
         apiSecret: secret,
         windows: isDesktop,
-        chain: chain,
+        chains: plans,
         viaXray: viaXray,
         routing: routing,
         localLogin: true,
@@ -3157,7 +3234,7 @@ class AppState extends ChangeNotifier {
           ? null
           : awgGroup.isNotEmpty
               ? buildAwgGroupConfig(awgGroup, xrayPort, auth: xrayAuth)
-              : buildXrayConfig(chosen.first, xrayPort, options: o, auth: xrayAuth),
+              : buildXrayConfig(chosen.first, xrayPort, options: o, auth: xrayAuth, chain: plans.first),
       api: apiPort,
       secret: secret,
       xrayAuth: xrayAuth,
@@ -3241,6 +3318,13 @@ class AppState extends ChangeNotifier {
       _show(VpnStatus.stopped);
       return;
     }
+    // A server that cannot be used with its chain stays out; with none left nothing is connected (going out without the
+    // chain would show the real address). Each one is told in the log, and the card of it in the list shows why.
+    if (_chainsBlock(chosen, chainPlans(chosen))) {
+      _preparing = false;
+      _show(VpnStatus.stopped);
+      return;
+    }
 
     _connectAsked = DateTime.now();
     final target = selected;
@@ -3319,7 +3403,7 @@ class AppState extends ChangeNotifier {
       apiPort = await _freePort();
       apiSecret = _randomSecret();
       await _ensureProxyPort();
-      final chain = net.chain.isEmpty ? null : parseLink(net.chain);
+      final plans = chainPlans(chosen);
       // One chosen server runs on Xray when only Xray can carry it, or when Xray is the default
       // core and can. A group of servers (automatic mode) is always sing-box.
       final viaXray = chosen.length == 1 && chosen.first.useXray(net.core);
@@ -3338,7 +3422,7 @@ class AppState extends ChangeNotifier {
           apiPort: apiPort,
           apiSecret: apiSecret,
           windows: isDesktop,
-          chain: chain,
+          chains: plans,
           viaXray: viaXray,
           routing: routing,
           ovpnInterface: ovpnInterface,
@@ -3378,7 +3462,7 @@ class AppState extends ChangeNotifier {
         await VpnChannel.start(
           config(port),
           serverNames: names,
-          xrayConfig: buildXrayConfig(chosen.first, port, options: net, auth: xrayAuth),
+          xrayConfig: buildXrayConfig(chosen.first, port, options: net, auth: xrayAuth, chain: plans.first),
           xrayPort: port,
           showSpeed: showSpeed,
           showVolume: showVolume,

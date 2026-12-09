@@ -6,14 +6,14 @@ import '../widgets/ways_sheet.dart';
 import '../widgets/kumo_mark.dart';
 
 import '../core/net_options.dart' show fingerprints;
-import '../core/proxy_config.dart' show parseLink;
 import '../core/usage_stats.dart' show formatBytes;
 import '../core/warp/warp_register.dart' show WarpAccount, parseWarpAccount, warpLicenseOf, zeroTrustTeamOf;
 import '../core/warp/warp_store.dart';
 import '../l10n/extra.dart';
 import '../state/app_state.dart';
 import '../state/warp_controller.dart';
-import 'network_settings.dart' show pickChain;
+import '../core/chain.dart' show ChainRule;
+import 'chain_sheet.dart';
 
 /// The progress of the making of a WARP account: a bar and how far it is, with a word that it can take a while.
 class WarpSetupProgress extends StatelessWidget {
@@ -379,28 +379,23 @@ class _WarpPageState extends State<WarpPage> {
                   if (warp.org.isEmpty) _scanTile(context, wide: true),
                 ]),
                 ..._section(context, tr(context, 'warpSecMore'), [
-                  // Two hops: WARP is reached through another server (the same setting as the proxy chain of the
-                  // network options). The chain is for the WireGuard ways: the MASQUE ones go through Xray, which
-                  // does not take it.
+                  // Two hops: WARP is reached through another server, or leaves through one: the chain of the WARP group
+                  // (see chain_sheet.dart; the one of the whole app is in the network settings).
                   ListTile(
                     leading: const Icon(Icons.alt_route),
-                    title: Text(tr(context, 'warpChain')),
-                    subtitle: Text(widget.state.net.chain.isEmpty
-                        ? tr(context, 'warpChainDesc')
-                        : (parseLink(widget.state.net.chain)?.name ?? tr(context, 'chainNone'))),
-                    trailing: widget.state.net.chain.isEmpty
+                    title: Text(tr(context, 'chainWarpRow')),
+                    subtitle: Text(chainSummary(context, widget.state.chains.groups[widget.state.warpGroup.id] ?? const ChainRule(),
+                        empty: 'chainWarpDesc')),
+                    trailing: !widget.state.chains.groups.containsKey(widget.state.warpGroup.id)
                         ? null
                         : IconButton(
                             icon: const Icon(Icons.close),
-                            onPressed: () => widget.state.updateNet((o) => o.chain = ''),
+                            onPressed: () => widget.state.updateChains((b) => b.setGroup(widget.state.warpGroup.id, const ChainRule())),
                           ),
-                    onTap: warp.busy || warp.scanning ? null : () => pickChain(context, widget.state),
+                    onTap: warp.busy || warp.scanning
+                        ? null
+                        : () => showChainSheet(context, widget.state, ChainScope.group(widget.state.warpGroup)),
                   ),
-                  if (widget.state.net.chain.isNotEmpty && (warp.currentMethod ?? '').startsWith('masque'))
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Text(tr(context, 'warpChainMasque'), style: TextStyle(color: scheme.error)),
-                    ),
                   ListTile(
                     leading: const Icon(Icons.fingerprint),
                     title: Text(tr(context, 'warpFingerprint')),

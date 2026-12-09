@@ -20,6 +20,7 @@ import 'package:window_manager/window_manager.dart';
 import '../core/qr_decode.dart';
 import '../core/tv.dart';
 import '../core/sources.dart' show SubInfo, cleanUserAgent, headerLines, parseHeaderLines;
+import '../core/chain.dart' show chainable;
 import '../core/config_decryptor.dart';
 import '../core/error_hint.dart';
 import '../core/proxy_config.dart';
@@ -29,6 +30,7 @@ import '../l10n/extra.dart';
 import '../l10n/strings.dart';
 import '../state/app_state.dart';
 import '../widgets/flag_name.dart';
+import 'chain_sheet.dart';
 import 'free_connections_page.dart';
 import 'safety_sheet.dart';
 import '../widgets/core_crash_notice.dart';
@@ -1876,6 +1878,7 @@ enum _GroupAction {
   deleteAll,
   warpOff,
   mozillaOff,
+  chain,
 }
 
 /// Asks before every config added by hand is removed. Always asked, whatever the setting for single
@@ -2009,6 +2012,8 @@ class _GroupHeader extends StatelessWidget {
         state.warp.disable();
       case _GroupAction.mozillaOff:
         state.mozilla.disable();
+      case _GroupAction.chain:
+        showChainSheet(context, state, ChainScope.group(group));
     }
   }
 
@@ -2073,12 +2078,18 @@ class _GroupHeader extends StatelessWidget {
             ? _freeSubtitle(context, t, scheme)
             : null);
     final testing = state.tests[group.id]?.running ?? false;
-    final Widget? under = !testing
+    // The chain this group has of its own (one badge for the group, not one on each of its servers).
+    final chainBadge = ChainBadge.forGroup(context, state, group);
+    final Widget? under = !testing && chainBadge == null
         ? info
         : Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
-            children: [if (info != null) info, _TestProgress(state: state, group: group)],
+            children: [
+              if (info != null) info,
+              if (testing) _TestProgress(state: state, group: group),
+              if (chainBadge != null) chainBadge,
+            ],
           );
     return Semantics(
       expanded: open,
@@ -2149,6 +2160,11 @@ class _GroupHeader extends StatelessWidget {
                     PopupMenuItem(
                         value: _GroupAction.info,
                         child: _MenuRow(Icons.info_outline, tr(context, 'subInfo'))),
+                    // (The servers of Mozilla's proxy are carried by a program of their own: no chain for them.)
+                    if (group.kind == GroupKind.warp)
+                      PopupMenuItem(
+                          value: _GroupAction.chain,
+                          child: _MenuRow(Icons.alt_route, tr(context, 'chainMenuGroup'))),
                     if (group.kind == GroupKind.warp)
                       PopupMenuItem(
                           value: _GroupAction.warpOff,
@@ -2192,6 +2208,9 @@ class _GroupHeader extends StatelessWidget {
                 PopupMenuItem(
                     value: _GroupAction.info,
                     child: _MenuRow(Icons.info_outline, tr(context, 'subInfo'))),
+              PopupMenuItem(
+                  value: _GroupAction.chain,
+                  child: _MenuRow(Icons.alt_route, tr(context, 'chainMenuGroup'))),
               if (isSub) ...[
                 PopupMenuItem(
                     value: _GroupAction.edit,
@@ -2414,7 +2433,7 @@ class _FractionClipper extends CustomClipper<Rect> {
   bool shouldReclip(_FractionClipper old) => old.fraction != fraction;
 }
 
-enum _ConfigAction { edit, share, tcping, realDelay, safety, delete, ovpnLogin }
+enum _ConfigAction { edit, share, tcping, realDelay, safety, delete, ovpnLogin, chain }
 
 class _ConfigTile extends StatelessWidget {
   const _ConfigTile(
@@ -2471,6 +2490,8 @@ class _ConfigTile extends StatelessWidget {
         }
       case _ConfigAction.safety:
         await showSafetySheet(context, state, config);
+      case _ConfigAction.chain:
+        await showChainSheet(context, state, ChainScope.config(group, config));
     }
   }
 
@@ -2510,25 +2531,28 @@ class _ConfigTile extends StatelessWidget {
                 ),
               ),
           ]),
-          subtitle: Text.rich(
-            TextSpan(children: [
-              if (ms != null)
+          subtitle: subtitleWithChain(
+            Text.rich(
+              TextSpan(children: [
+                if (ms != null)
+                  TextSpan(
+                    text: ms < 0 ? t.timeout : '$ms ms',
+                    style: TextStyle(
+                        color: ms < 0 ? Colors.red : _latencyColor(ms),
+                        fontWeight: FontWeight.w600),
+                  ),
                 TextSpan(
-                  text: ms < 0 ? t.timeout : '$ms ms',
-                  style: TextStyle(
-                      color: ms < 0 ? Colors.red : _latencyColor(ms),
-                      fontWeight: FontWeight.w600),
-                ),
-              TextSpan(
-                  text:
-                      '${ms == null ? '' : ' · '}${ms != null && ms >= 0 && config.domesticOnly ? '${tr(context, 'delayDomestic')} · ' : ''}'
-                      '${config.label} · ${config.maskedAddress}'),
-            ]),
-            textDirection: TextDirection.ltr,
-            textAlign: TextAlign.start,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
+                    text:
+                        '${ms == null ? '' : ' · '}${ms != null && ms >= 0 && config.domesticOnly ? '${tr(context, 'delayDomestic')} · ' : ''}'
+                        '${config.label} · ${config.maskedAddress}'),
+              ]),
+              textDirection: TextDirection.ltr,
+              textAlign: TextAlign.start,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+            ),
+            ChainBadge.forConfig(context, state, group, config),
           ),
           onTap: selecting
               ? onPick
@@ -2572,6 +2596,11 @@ class _ConfigTile extends StatelessWidget {
                   PopupMenuItem(
                       value: _ConfigAction.share,
                       child: _MenuRow(Icons.share, t.share)),
+                  if (chainable(config))
+                    PopupMenuItem(
+                        key: const ValueKey('menu-chain'),
+                        value: _ConfigAction.chain,
+                        child: _MenuRow(Icons.alt_route, tr(context, 'chainMenuConfig'))),
                   if (!config.isOpenVpn) ...[
                     PopupMenuItem(
                         value: _ConfigAction.tcping,

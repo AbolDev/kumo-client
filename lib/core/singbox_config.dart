@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'awg.dart';
+import 'chain.dart';
 import 'net_options.dart';
 import 'proxy_config.dart';
 import 'routing_rules.dart';
@@ -42,8 +43,12 @@ typedef XrayAuth = ({String user, String pass});
 
 /// Builds the Xray configuration for one server: a local SOCKS inbound on 127.0.0.1:[port] that
 /// forwards everything to it. sing-box connects to that port.
+///
+/// With a [chain], the servers of its `entry` are what [server] is dialled through (one through the other, the first one
+/// dials the network) and the servers of its `exit` are dialled through [server]; the last one of all is the outbound
+/// that the traffic goes to. (Each of them is an outbound of Xray with a `dialerProxy` to the one before it.)
 String buildXrayConfig(ProxyConfig server, int port,
-    {String logLevel = 'error', NetOptions? options, XrayAuth? auth}) {
+    {String logLevel = 'error', NetOptions? options, XrayAuth? auth, ChainPlan chain = ChainPlan.none}) {
   assert(server.canXray);
   // A server of AmneziaWG on a computer: the helper is kumo-awg, sing-box with the endpoint, so its configuration is one of
   // sing-box (a SOCKS inbound and the endpoint).
@@ -230,7 +235,9 @@ String buildXrayConfig(ProxyConfig server, int port,
     },
     'inbounds': inbounds,
     'outbounds': [
-      if (via == null)
+      if (!chain.isEmpty)
+        ..._xrayChain(outbound, chain)
+      else if (via == null)
         {...outbound, 'tag': 'proxy'}
       else ...[
         // The inner tunnel opens its connection through the outer one.
@@ -254,8 +261,36 @@ String buildXrayConfig(ProxyConfig server, int port,
   return const JsonEncoder.withIndent('  ').convert(config);
 }
 
+/// The outbounds of a chain for Xray: [server] (already adjusted) between the servers before it and after it. The one the
+/// traffic leaves by is first, as `proxy` (Xray sends what no rule names to the first outbound), the others are `hop0`, `hop1`
+/// ... in the order of the chain; each one but the first opens its connection through the one before it.
+List<Map<String, dynamic>> _xrayChain(Map<String, dynamic> server, ChainPlan chain) {
+  Map<String, dynamic> copy(Map<String, dynamic> o) => jsonDecode(jsonEncode(o)) as Map<String, dynamic>;
+  final nodes = [
+    for (final c in chain.entry) copy(c.xrayOutbound!),
+    server,
+    for (final c in chain.exit) copy(c.xrayOutbound!),
+  ];
+  final tags = [for (var i = 0; i < nodes.length; i++) i == nodes.length - 1 ? 'proxy' : 'hop$i'];
+  final out = <Map<String, dynamic>>[];
+  for (var i = 0; i < nodes.length; i++) {
+    final stream = nodes[i]['streamSettings'] is Map<String, dynamic>
+        ? nodes[i]['streamSettings'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    out.add({
+      ...nodes[i],
+      'tag': tags[i],
+      if (i > 0)
+        'streamSettings': mergeJson(stream, {
+          'sockopt': {'dialerProxy': tags[i - 1]},
+        }),
+    });
+  }
+  return [out.last, ...out.take(out.length - 1)];
+}
+
 /// Protocols that run over TLS on TCP, where uTLS and fragmenting apply.
-const _tlsTcp = {'vless', 'vmess', 'trojan'};
+const _tlsTcp ={'vless', 'vmess', 'trojan'};
 
 /// [layers] (a server and the outbounds it is dialled through, the server first) with the advanced
 /// options applied the way a connection applies them; for tests that try other options.
@@ -472,7 +507,7 @@ String buildSingBoxConfig(
   int? apiPort,
   String? apiSecret,
   bool windows = false,
-  ProxyConfig? chain,
+  List<ChainPlan> chains = const [],
   bool viaXray = false,
   ProviderRouting? routing,
   bool localLogin = false,
@@ -485,15 +520,46 @@ String buildSingBoxConfig(
   // order they have here (the order buildAwgGroupConfig is given them in).
   final awgServers = [for (final s in servers) if (s.viaAwgHelper) s];
   final o = options ?? NetOptions();
-  final useChain = chain != null && !chain.needsXray && chain.outbound['type'] != 'wireguard';
-  final detour = useChain ? 'chain-entry' : null;
   final outbounds = <Map<String, dynamic>>[];
   final endpoints = <Map<String, dynamic>>[];
   // The only server is a WireGuard one with no IPv6 address of its own (see [_ipv4Only]).
   var noIpv6 = false;
 
-  /// Adds one server (and the layers it is dialled through) under [tag].
-  void addServer(ProxyConfig s, String tag) {
+  /// Adds one server of a chain (and the layers it is dialled through) under [tag]; the traffic reaches it through [detour]
+  /// (the tag of the server before it), or directly when that is null. [main] is the server the user chose, the one that
+  /// takes the options of Settings (the hops of a chain take only the socket ones).
+  void addNode(ProxyConfig s, String tag, String? detour, {required bool main}) {
+    final layers = [s.outbound, ...s.inner];
+    if (layers.first['type'] == 'wireguard') {
+      // WireGuard is an endpoint in sing-box, usable like an outbound by its tag. A second WireGuard
+      // under it (Warp-in-Warp) is another endpoint that this one is dialled through.
+      final two = layers.length > 1 && layers[1]['type'] == 'wireguard';
+      // Only when it is the only server: in a group another server may carry the IPv6 this one cannot.
+      final first = main && servers.length == 1 ? _ipv4Only(layers.first) : layers.first;
+      if (!identical(first, layers.first)) noIpv6 = true;
+      endpoints.add(_tweak({...first, 'tag': tag}, o, detour: two ? '$tag-l1' : detour, dials: !two && detour == null, first: false));
+      if (two) {
+        endpoints.add(_tweak({...layers[1], 'tag': '$tag-l1'}, o, detour: detour, dials: detour == null, first: false));
+      }
+      return;
+    }
+    for (var i = 0; i < layers.length; i++) {
+      final last = i == layers.length - 1;
+      final layerTag = i == 0 ? tag : '$tag-l$i';
+      outbounds.add(_tweak(
+        {...layers[i], 'tag': layerTag},
+        o,
+        detour: last ? detour : '$tag-l${i + 1}',
+        dials: last && detour == null,
+        first: main && i == 0,
+      ));
+    }
+  }
+
+  /// Adds one server under [tag], with the servers of its chain: [plan.entry] before it, each reached through the one
+  /// before, and [plan.exit] after it, each one dialled through the one before it, so that the last of them is what the
+  /// traffic leaves by (and carries [tag], the name the rest of the configuration knows the server by).
+  void addServer(ProxyConfig s, String tag, [ChainPlan plan = ChainPlan.none]) {
     if (s.viaAwgHelper) {
       outbounds.add({
         'type': 'socks',
@@ -505,32 +571,16 @@ String buildSingBoxConfig(
       });
       return;
     }
-    final layers = [s.outbound, ...s.inner];
-    if (layers.first['type'] == 'wireguard') {
-      // WireGuard is an endpoint in sing-box, usable like an outbound by its tag. A second WireGuard
-      // under it (Warp-in-Warp) is another endpoint that this one is dialled through.
-      final two = layers.length > 1 && layers[1]['type'] == 'wireguard';
-      // Only when it is the only server: in a group another server may carry the IPv6 this one cannot.
-      final first = servers.length == 1 ? _ipv4Only(layers.first) : layers.first;
-      if (!identical(first, layers.first)) noIpv6 = true;
-      endpoints.add(_tweak({...first, 'tag': tag}, o, detour: two ? '$tag-l1' : detour, first: false));
-      if (two) {
-        endpoints.add(_tweak({...layers[1], 'tag': '$tag-l1'}, o, detour: detour, first: false));
-      }
-      return;
-    }
-    for (var i = 0; i < layers.length; i++) {
-      final last = i == layers.length - 1;
-      final layerTag = i == 0 ? tag : '$tag-l$i';
-      outbounds.add(_tweak(
-        {...layers[i], 'tag': layerTag},
-        o,
-        detour: last ? detour : '$tag-l${i + 1}',
-        dials: last,
-        first: i == 0,
-      ));
+    final nodes = [...plan.entry, s, ...plan.exit];
+    String? before;
+    for (var i = 0; i < nodes.length; i++) {
+      final nodeTag = i == nodes.length - 1 ? tag : '$tag-c$i';
+      addNode(nodes[i], nodeTag, before, main: i == plan.entry.length);
+      before = nodeTag;
     }
   }
+
+  ChainPlan planOf(int i) => i < chains.length ? chains[i] : ChainPlan.none;
 
   final useXray =
       viaXray || (servers.length == 1 && servers.first.needsXray);
@@ -547,15 +597,18 @@ String buildSingBoxConfig(
       if (xrayAuth != null) ...{'username': xrayAuth.user, 'password': xrayAuth.pass},
     });
   } else if (servers.length == 1) {
-    addServer(servers.first, 'proxy');
+    addServer(servers.first, 'proxy', planOf(0));
   } else {
     final tags = <String>[];
     var n = 0;
-    for (final s in servers) {
+    for (var i = 0; i < servers.length; i++) {
+      final s = servers[i];
       if (!s.canSingBox && !(s.viaAwgHelper && awgPort != null)) continue;
+      // A server whose chain cannot be made stays out (it would go out without it).
+      if (planOf(i).blocked) continue;
       final tag = 'server-${n++}';
       tags.add(tag);
-      addServer(s, tag);
+      addServer(s, tag, planOf(i));
     }
     outbounds.insert(0, {
       'type': 'urltest',
@@ -567,9 +620,6 @@ String buildSingBoxConfig(
       'idle_timeout': '30m',
       'tolerance': 80,
     });
-  }
-  if (useChain) {
-    outbounds.add(_tweak({...chain.outbound, 'tag': 'chain-entry'}, o, first: false));
   }
   outbounds.add({'type': 'direct', 'tag': 'direct'});
 

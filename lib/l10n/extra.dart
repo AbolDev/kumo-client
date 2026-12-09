@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'extra_awg.dart';
+import 'extra_chain.dart';
 import 'extra_copy.dart';
 import 'extra_disguise.dart';
 import 'extra_donate.dart';
@@ -35,13 +36,14 @@ String trFor(String lang, String key, [Map<String, Object>? args]) {
 }
 
 const _extra = <String, Map<String, String>>{
-  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraMozillaRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu, ...extraSettingsUiRu, ...extraCopyRu},
-  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraMozillaVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi, ...extraSettingsUiVi, ...extraCopyVi},
-  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraMozillaZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh, ...extraSettingsUiZh, ...extraCopyZh},
-  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraMozillaAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr, ...extraSettingsUiAr, ...extraCopyAr},
+  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraMozillaRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu, ...extraSettingsUiRu, ...extraCopyRu, ...extraChainRu},
+  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraMozillaVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi, ...extraSettingsUiVi, ...extraCopyVi, ...extraChainVi},
+  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraMozillaZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh, ...extraSettingsUiZh, ...extraCopyZh, ...extraChainZh},
+  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraMozillaAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr, ...extraSettingsUiAr, ...extraCopyAr, ...extraChainAr},
   'en': {
     ...extraSettingsUiEn,
     ...extraCopyEn,
+    ...extraChainEn,
     ...extraAwgEn,
     ...extraWarpOwnEn,
     ...extraMozillaEn,
@@ -169,6 +171,7 @@ const _extra = <String, Map<String, String>>{
   'fa': {
     ...extraSettingsUiFa,
     ...extraCopyFa,
+    ...extraChainFa,
     ...extraAwgFa,
     ...extraWarpOwnFa,
     ...extraMozillaFa,
