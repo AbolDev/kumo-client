@@ -637,6 +637,9 @@ class OvpnServer {
 
 /// `openvpn://BASE64URL(configuration)?user=..&pass=..&kpass=..#name`. The configuration is read again
 /// here (it is not trusted because a link says it was checked): only what [parseOvpn] keeps is used.
+/// A server of the VPN Gate list (see vpngate.dart: its names have "VPN Gate" after the flag).
+bool _isVpnGateName(String name) => name.contains('VPN Gate');
+
 ProxyConfig? _openvpn(String link) {
   final hash = link.indexOf('#');
   final head = hash < 0 ? link : link.substring(0, hash);
@@ -670,8 +673,10 @@ ProxyConfig? _openvpn(String link) {
     port: first.port,
     outbound: const {},
     ovpn: OvpnServer(profile,
-        username: query['user'] ?? profile.username,
-        password: query['pass'] ?? profile.password,
+        // The servers of VPN Gate all take the login it publishes, vpn / vpn: it is filled in, not asked for. (By the name, which
+        // the list of VPN Gate gives them: their links stay as they are, and so do the chains and the choice kept by them.)
+        username: query['user'] ?? profile.username ?? (_isVpnGateName(name) ? 'vpn' : null),
+        password: query['pass'] ?? profile.password ?? (_isVpnGateName(name) ? 'vpn' : null),
         keyPassword: query['kpass']),
   );
 }
