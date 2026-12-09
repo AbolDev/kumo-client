@@ -591,7 +591,11 @@ jobs:
         run: |
           cd slipstream-dl && unzip -o -q slipstream-windows-x86_64.zip -d x
           cp x/slipstream-client.exe ../windows/core/kumo-slipstream.exe
-      - run: flutter build windows --release --dart-define=KUMO_COMMIT=${{ github.sha }} --dart-define=KUMO_BUILD=kumo-windows-${{ matrix.arch }} --no-pub ${{ matrix.target }}
+      # The WebView2 plugin (webview_windows) is written with the /await coroutines, which a newer Visual Studio refuses unless
+      # this is defined (cl.exe reads the CL variable).
+      - env:
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+        run: flutter build windows --release --dart-define=KUMO_COMMIT=${{ github.sha }} --dart-define=KUMO_BUILD=kumo-windows-${{ matrix.arch }} --no-pub ${{ matrix.target }}
 
       # The Visual C++ runtime next to kumo.exe (the installer and the portable zip both carry it), so that the app
       # starts on a Windows that never had it installed.
@@ -706,6 +710,10 @@ jobs:
       # Windows), so this is a plain build on the ARM64 runner.
       - name: Build
         shell: pwsh
+        # The WebView2 plugin (webview_windows) uses the /await coroutines, which the newer Visual Studio of this runner refuses
+        # unless this is defined (cl.exe reads the CL variable).
+        env:
+          CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
         run: |
           flutter build windows --release --dart-define=KUMO_COMMIT=${{ github.sha }} --dart-define=KUMO_BUILD=kumo-windows-arm64 --no-pub
           if ($LASTEXITCODE -ne 0) { throw 'flutter build failed' }
