@@ -1,7 +1,7 @@
 /// The script that drives freesocks.org in a WebView (the one of Android and the one of Windows run this same text, so the two
 /// cannot drift apart). It does the next step of the sign-up or of the sign-in every 0.6 seconds, finding each part by what is on
-/// the page (the ids the page gives its own parts, never the words, which change with the language), so that the user only does
-/// what a program may not do for them: the check "I'm human".
+/// the page (the ids the page gives its own parts, never the words, which change with the language). The Cap PoW CAPTCHA is
+/// solved by clicking its trigger through the open shadow DOM; if the trigger is not found, the user is asked to tick it.
 ///
 /// It reports to `window.KumoFreeSocks` with `status(code)`, `account(number)`, `found(url)` and `switched(method)`; the host
 /// makes that object ([freeSocksShim] on Windows, a JavaScript interface on Android). `__CFG__` is replaced by [freeSocksConfig].
@@ -59,6 +59,18 @@ const freeSocksScript = r'''
         var m = /freesocks\.org(?:\/|%2F)api(?:\/|%2F)v1(?:\/|%2F)sub(?:\/|%2F)([0-9a-fA-F]{20,64})/i.exec(parts.join(' '));
         return m ? 'https://freesocks.org/api/v1/sub/' + m[1] : null;
     }
+    // Cap PoW CAPTCHA: the shadow DOM is open, so the trigger can be clicked directly; the browser runs the PoW itself.
+    // Returns true when the widget is present (either already done or just triggered), false when it cannot be found.
+    function tryCapAuto() {
+        var cap = document.querySelector('cap-widget');
+        if (!cap || !cap.shadowRoot) return false;
+        var capDiv = cap.shadowRoot.querySelector('.captcha');
+        if (capDiv && capDiv.getAttribute('data-state') === 'done') return true;
+        var trigger = cap.shadowRoot.querySelector('.captcha-trigger');
+        if (!trigger) return false;
+        once('cap', function() { trigger.click(); });
+        return true;
+    }
     // The number of the account, shown once in a window: kept, downloaded (the page asks for that), and typed back.
     function stepNumber() {
         var acc = q('[data-testid=account-number]');
@@ -93,7 +105,7 @@ const freeSocksScript = r'''
         var b = qa('button', main)[0];
         if (!b) return true;
         if (b.disabled) {
-            status('human');
+            if (tryCapAuto()) { status('working'); } else { status('human'); }
         } else {
             status('working');
             once('create', function() { b.click(); });
@@ -155,7 +167,7 @@ const freeSocksScript = r'''
         var signin = qa('button', main)[1];
         if (!signin) return;
         if (signin.disabled) {
-            status('human');
+            if (tryCapAuto()) { status('working'); } else { status('human'); }
         } else {
             status('working');
             once('signin', function() { signin.click(); });
