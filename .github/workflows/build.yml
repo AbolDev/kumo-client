@@ -204,7 +204,17 @@ jobs:
           - {name: windows-x86_64, runner: windows-2025, target: x86_64-pc-windows-msvc, windows_platform: x64, vcpkg: x64-windows-static-md}
           - {name: windows-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, windows_platform: ARM64, vcpkg: arm64-windows-static-md}
     steps:
-      - name: Check out Slipstream
+      # What the project's action makes (the packed client and its checksum) is kept until the commit of Slipstream changes, so
+      # the builds of the app that wait for it do not build it again. Its own step uploads the artifact when it builds; with the
+      # cache, the upload is done here.
+      - id: cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: dist
+          key: slipstream-${{ matrix.name }}-${{ env.SLIPSTREAM_COMMIT }}-v1
+
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Check out Slipstream
         uses: actions/checkout@v6
         with:
           repository: Mygod/slipstream-rust
@@ -214,7 +224,7 @@ jobs:
       # The build script of picoquic asks for Visual Studio 2022; the runners now come with a newer one: the generator is the one
       # that is installed.
       - name: Use the Visual Studio of the runner
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationVersion
@@ -222,13 +232,22 @@ jobs:
           $year = @{ '17' = '2022'; '18' = '2026' }[$major]
           (Get-Content scripts/build_picoquic_windows.ps1 -Raw) -replace 'Visual Studio 17 2022', "Visual Studio $major $year" | Set-Content scripts/build_picoquic_windows.ps1
 
-      - name: Build it with the project's own action
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Build it with the project's own action
         uses: ./.github/actions/build-binary
         with:
           target: ${{ matrix.target }}
           artifact-name: slipstream-${{ matrix.name }}
           windows-platform: ${{ matrix.windows_platform }}
           vcpkg-triplet: ${{ matrix.vcpkg }}
+
+      - if: steps.cache.outputs.cache-hit == 'true'
+        name: Upload what the cache holds (as the project's action does)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: slipstream-${{ matrix.name }}
+          path: dist/slipstream-${{ matrix.name }}.*
+          if-no-files-found: error
 
   # The client of Slipstream for every Android CPU (named libslipstream.so so Android lets the app run it), with OpenSSL built for
   # the phone: see tools/build_slipstream_android.sh. Same as above: a failure does not stop the release.
