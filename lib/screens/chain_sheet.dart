@@ -89,8 +89,7 @@ class ChainBadge extends StatelessWidget {
     if (state.chains.isEmpty) return null;
     final resolved = state.chains.resolve(group: group.id, config: state.chainKeyOf(config));
     if (resolved.isEmpty) return null;
-    final plan = planChain(config, resolved,
-        lookup: state.chainHop, xray: config.useXray(state.net.core), openVpnChains: state.openVpnChains);
+    final plan = state.planChainHere(config, resolved, xray: config.useXray(state.net.core));
     // (Nothing is before a server whose program reaches the network by itself, whatever the app or the group says.)
     final path = state.leadsAloneHere(config) ? _afterOnly(resolved) : resolved;
     if (path.isEmpty) return null;
@@ -330,9 +329,7 @@ class _ChainSheetState extends State<_ChainSheet> {
     final tooLong = p.hops > chainMaxNodes - 1;
     // For one server the chain is read and checked as a connection would (see planChain).
     final issues = level == ChainLevel.config && !tooLong
-        ? planChain(scope.config!, effectivePath,
-                lookup: state.chainHop, xray: scope.config!.useXray(state.net.core), openVpnChains: state.openVpnChains)
-            .issues
+        ? state.planChainHere(scope.config!, effectivePath, xray: scope.config!.useXray(state.net.core)).issues
         : const <ChainIssue>[];
     final lastName = p.after.isNotEmpty
         ? chainHopName(p.after.last)

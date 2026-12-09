@@ -673,7 +673,12 @@ class AppState extends ChangeNotifier {
 
   /// The chain of one server, read and checked. [xray] is true when the server is carried by Xray (on its own).
   ChainPlan chainPlanOf(ProxyConfig c, {required bool xray, bool group = false}) =>
-      planChain(c, chainPathOf(c),
+      planChainHere(c, chainPathOf(c), xray: xray, group: group);
+
+  /// Plans [path] for [c] the way a connection on this system makes it (the programs this system runs; see planChain). The chain
+  /// sheet checks with this too, so that it says what a connection would do.
+  ChainPlan planChainHere(ProxyConfig c, ChainPath path, {required bool xray, bool group = false}) =>
+      planChain(c, path,
           lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains, ovpnBeside: Platform.isAndroid,
           manyHelpers: Platform.isAndroid || Platform.isWindows,
           ovpnHelpers: Platform.isAndroid);
