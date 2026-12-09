@@ -672,7 +672,8 @@ class AppState extends ChangeNotifier {
 
   /// The chain of one server, read and checked. [xray] is true when the server is carried by Xray (on its own).
   ChainPlan chainPlanOf(ProxyConfig c, {required bool xray, bool group = false}) =>
-      planChain(c, chainPathOf(c), lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains);
+      planChain(c, chainPathOf(c),
+          lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains, ovpnBeside: Platform.isAndroid);
 
   /// The chain a delay test of [c] goes through: the one a connection would make, so the number is that of the whole path. A chain
   /// with a program of its own in it other than as the first of the path is not made by a test (the program would have to be

@@ -358,7 +358,7 @@ bool chainable(ProxyConfig c, {bool openVpnChains = true}) {
 /// program runs for a connection, and only for a server connected alone: in a [group] such a hop cannot be. [openVpnChains] is false
 /// where OpenVPN is a connection of its own (the phone).
 ChainPlan planChain(ProxyConfig server, ChainPath path,
-    {required HopLookup lookup, required bool xray, bool group = false, bool openVpnChains = true}) {
+    {required HopLookup lookup, required bool xray, bool group = false, bool openVpnChains = true, bool ovpnBeside = false}) {
   if (path.isEmpty) return ChainPlan.none;
   final issues = <ChainIssue>[];
   final alone = carriedAlone(server);
@@ -399,7 +399,11 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
       final problem = switch (p) {
         _ when group || p == HelperPlace.alone => ChainProblem.cannotChain,
         HelperPlace.first when index != 0 => ChainProblem.leadOnly,
-        _ when helperAt >= 0 => ChainProblem.twoPrograms,
+        // (On the phone one server of kumo-dns, alone before OpenVPN with nothing after it, runs beside OpenVPN's own service:
+        // see ovpnServiceCarries.)
+        _ when helperAt >= 0 &&
+                !(ovpnBeside && alone && server.isOpenVpn && before.length == 1 && path.after.isEmpty && (c.isDnsTunnel || c.isMozilla)) =>
+            ChainProblem.twoPrograms,
         _ when byXray => ChainProblem.otherCore,
         _ when tcpOnly && _needsUdp(c) => ChainProblem.udpHop,
         _ => null,

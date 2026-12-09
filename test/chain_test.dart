@@ -256,7 +256,8 @@ void main() {
       });
       ProxyConfig? look(String h) => h == moz.link ? moz : _lookup(h);
       ChainPlan phone(ProxyConfig s, List<String> before, [List<String> after = const []]) =>
-          planChain(s, ChainPath(before, after, ChainSource.config, ChainSource.config), lookup: look, xray: false);
+          planChain(s, ChainPath(before, after, ChainSource.config, ChainSource.config),
+              lookup: look, xray: false, ovpnBeside: true);
       Map<String, dynamic> out(Map<String, dynamic> json, String tag) =>
           (json['outbounds'] as List).cast<Map<String, dynamic>>().firstWhere((o) => o['tag'] == tag);
 
