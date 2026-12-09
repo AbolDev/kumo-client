@@ -400,16 +400,13 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
       ovpnServiceCarries(before.map(lookup).whereType<ProxyConfig>().toList());
   // A second program, nearer you than [helperAt] ([twoHelpers]: the phone runs two).
   var leadAt = -1;
-  ProxyConfig? firstProgram;
   // Takes the hop at [index] as a program of its own; the problem when it cannot be one more.
-  ChainProblem? takeProgram(ProxyConfig c, int index) {
+  ChainProblem? takeProgram(int index) {
     if (helperAt < 0) {
       helperAt = index;
-      firstProgram = c;
       return null;
     }
-    // (Two OpenVPN would share the files of OvpnHelper; and with no second program, one only.)
-    if (!twoHelpers || leadAt >= 0 || (c.isOpenVpn && (firstProgram?.isOpenVpn ?? server.isOpenVpn))) {
+    if (!twoHelpers || leadAt >= 0) {
       return ChainProblem.twoPrograms;
     }
     if (index < helperAt) {
@@ -439,7 +436,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
         _ when tcpOnly && _needsUdp(c) => ChainProblem.udpHop,
         // (On the phone one server of kumo-dns, alone before OpenVPN with nothing after it, runs beside OpenVPN's own service.)
         _ when xrayBeside && index < before.length => null,
-        _ => takeProgram(c, index),
+        _ => takeProgram(index),
       };
       if (problem != null) {
         issues.add(ChainIssue(problem, hop));
@@ -471,7 +468,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
                       ? ChainProblem.noiseHop
                       : tcpOnly && _needsUdp(c)
                           ? ChainProblem.udpHop
-                          : takeProgram(c, index);
+                          : takeProgram(index);
       if (problem != null) {
         issues.add(ChainIssue(problem, hop));
         return null;

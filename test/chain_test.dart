@@ -299,6 +299,13 @@ void main() {
         expect(q.leadAt, 1);
         expect(q.leadUpstream, isTrue);
         expect(plan(tcp, [moz.link, masque.link], [b.link]).issues.single.problem, ChainProblem.twoPrograms);
+        // Two OpenVPN: one for each helper.
+        final other = ovpn('tcp');
+        ProxyConfig? look3(String h) => h == 'ovpn-other' ? other : look2(h);
+        final two = planChain(udp, ChainPath(const ['ovpn-other'], [b.link], ChainSource.config, ChainSource.config),
+            lookup: look3, xray: false, ovpnBeside: true, twoHelpers: true);
+        expect(two.blocked, isFalse);
+        expect(two.leadAt, 0);
         final json = jsonDecode(buildSingBoxConfig([udp],
             xrayPort: 31000,
             xrayAuth: (user: 'u', pass: 'p'),

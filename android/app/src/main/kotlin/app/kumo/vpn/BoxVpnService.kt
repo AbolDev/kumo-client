@@ -175,6 +175,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private var leadConfigPath: String? = null
     private var leadPort = 0
     @Volatile private var leadProcess: java.lang.Process? = null
+    @Volatile private var leadOvpnHelper: OvpnHelper? = null
     @Volatile private var xrayStopping = false
 
     // What the notification shows.
@@ -855,21 +856,21 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }
         // OpenVPN as a helper (mode "openvpn"): kumo-dns makes the SOCKS5 port of its tunnel, and OpenVPN is started beside it
         // (see OvpnHelper). The part of the configuration that is OpenVPN's is taken out before it is written back.
-        val ovpn = if (config.optString("mode") == "openvpn") OvpnHelper.prepare(this, config) else null
+        val ovpn = if (config.optString("mode") == "openvpn") OvpnHelper.prepare(this, config, if (lead) "lead" else "helper") else null
         File(configFile).writeText(config.toString())
 
         xrayStopping = false
         startHelperProcess(exe, configFile, lead)
         if (ovpn != null) {
             val dns = if (lead) leadProcess else xrayProcess
-            val helper = OvpnHelper(this, ovpn.configPath, ovpn.tunSocket, ovpn.user, ovpn.password, ovpn.keyPassword) { reason ->
+            val helper = OvpnHelper(this, ovpn.configPath, ovpn.tunSocket, ovpn.user, ovpn.password, ovpn.keyPassword, ovpn.tag) { reason ->
                 // OpenVPN ended on its own: its port leads nowhere now, so the helper is ended too, which ends the connection
                 // the way a helper that stops does.
                 Log.e(TAG, reason)
                 VpnBridge.addCoreLog(2, reason)
                 if ((xrayProcess === dns || leadProcess === dns) && !xrayStopping) runCatching { dns?.destroy() }
             }
-            ovpnHelper = helper
+            if (lead) leadOvpnHelper = helper else ovpnHelper = helper
             // Through servers before it: the core that reaches them starts after this, so OpenVPN is not waited for (it tries
             // again until the core's port answers).
             helper.start(wait = !ovpn.throughCore)
@@ -994,6 +995,8 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         ovpnHelper = null
         xrayProcess?.destroy()
         xrayProcess = null
+        leadOvpnHelper?.let { runCatching { it.stop() } }
+        leadOvpnHelper = null
         leadProcess?.destroy()
         leadProcess = null
     }

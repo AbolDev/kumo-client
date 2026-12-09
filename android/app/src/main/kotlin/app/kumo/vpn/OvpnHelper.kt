@@ -32,6 +32,8 @@ class OvpnHelper(
     private val user: String?,
     private val password: String?,
     private val keyPassword: String?,
+    /** Names its files (two OpenVPN can run, one for each helper of a chain). */
+    private val tag: String,
     /** Called when the program ends on its own after it was connected. */
     private val onExit: (String) -> Unit,
 ) : OvpnManagement.Handler {
@@ -59,7 +61,7 @@ class OvpnHelper(
     fun start(wait: Boolean = true, timeoutMs: Long = 60_000) {
         val exe = File(service.applicationInfo.nativeLibraryDir, "libopenvpn.so")
         check(exe.exists()) { "OpenVPN is missing (libopenvpn.so)" }
-        val socketPath = File(service.filesDir, "ovpn/helper-mgmt.sock").path
+        val socketPath = File(service.filesDir, "ovpn/$tag-mgmt.sock").path
         val mgmt = OvpnManagement(socketPath, this)
         mgmt.listen()
         management = mgmt
@@ -140,7 +142,7 @@ class OvpnHelper(
         tunFd = null
         // The configuration holds the certificates, and the logins: it is not kept.
         runCatching { File(configPath).delete() }
-        runCatching { File(service.filesDir, "ovpn/helper-socks.pw").delete() }
+        runCatching { File(service.filesDir, "ovpn/$tag-socks.pw").delete() }
     }
 
     private fun remember(line: String) {
@@ -302,26 +304,26 @@ class OvpnHelper(
          * configuration (with the way through the servers before it) and returns what [OvpnHelper] needs; the part is taken out of
          * [config], and kumo-dns is told where the tunnel will come.
          */
-        fun prepare(context: Context, config: JSONObject): Spec {
+        fun prepare(context: Context, config: JSONObject, tag: String = "helper"): Spec {
             val own = config.getJSONObject("kumo_ovpn")
             config.remove("kumo_ovpn")
             val dir = File(context.filesDir, "ovpn").apply { mkdirs() }
-            val tunSocket = File(dir, "helper-tun.sock").path
+            val tunSocket = File(dir, "$tag-tun.sock").path
             config.put("openvpn", JSONObject().put("fd_socket", tunSocket))
             val text = StringBuilder(own.getString("config").trimEnd()).append('\n')
             val socks = own.optJSONObject("socks")
             if (socks != null) {
-                val auth = File(dir, "helper-socks.pw")
+                val auth = File(dir, "$tag-socks.pw")
                 auth.writeText("${socks.optString("user")}\n${socks.optString("pass")}\n")
                 runCatching { Os.chmod(auth.path, 384) }
                 // (Any proxy of the user's file gives way to this one: it is the way the chain asks for.)
                 text.append("socks-proxy 127.0.0.1 ${socks.getInt("port")} \"${auth.path}\"\nsocks-proxy-retry\n")
             }
-            val file = File(dir, "helper.ovpn")
+            val file = File(dir, "$tag.ovpn")
             file.writeText(text.toString())
             runCatching { Os.chmod(file.path, 384) }
             fun opt(key: String) = if (own.isNull(key)) null else own.optString(key)
-            return Spec(file.path, tunSocket, opt("user"), opt("pass"), opt("key_pass"), socks != null)
+            return Spec(file.path, tunSocket, opt("user"), opt("pass"), opt("key_pass"), socks != null, tag)
         }
     }
 
@@ -333,5 +335,6 @@ class OvpnHelper(
         val password: String?,
         val keyPassword: String?,
         val throughCore: Boolean,
+        val tag: String,
     )
 }
