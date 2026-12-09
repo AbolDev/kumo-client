@@ -110,6 +110,9 @@ class DesktopVpn {
 
   Process? _core;
   Process? _xray;
+
+  /// The other helpers of a chain, nearer you than [_xray] (see ChainPlan.leads).
+  List<Process> _leads = [];
   HttpClient? _stats;
   int _gen = 0;
 
@@ -506,6 +509,8 @@ rm -rf "$T"
   Future<void> start(String configJson,
       {String? xrayConfig,
       int? xrayPort,
+      List<String> leadConfigs = const [],
+      List<int> leadPorts = const [],
       required int apiPort,
       String? apiSecret,
       int? systemProxyPort,
@@ -540,10 +545,21 @@ rm -rf "$T"
       }
       await Directory(dataDir).create(recursive: true);
       if (stale()) return;
-      if (xrayConfig != null && xrayPort != null) {
-        final file = '$dataDir${_sep}xray_config.json';
-        await _writeConfig(file, xrayConfig);
-        final xray = _xray = await _spawn(helperFor(xrayConfig), ['run', '-c', file], output);
+      // The other helpers of a chain first, nearest you first (each may go through the one before, over the core, which starts
+      // last), then the helper; each is waited for until its port answers.
+      final helpers = [
+        for (var i = 0; i < leadConfigs.length && i < leadPorts.length; i++) (leadConfigs[i], leadPorts[i], 'lead_config_$i.json'),
+        if (xrayConfig != null && xrayPort != null) (xrayConfig, xrayPort, 'xray_config.json'),
+      ];
+      for (final (helperConfig, helperPort, name) in helpers) {
+        final file = '$dataDir$_sep$name';
+        await _writeConfig(file, helperConfig);
+        final xray = await _spawn(helperFor(helperConfig), ['run', '-c', file], output);
+        if (name == 'xray_config.json') {
+          _xray = xray;
+        } else {
+          _leads.add(xray);
+        }
         var exited = false;
         int? xrayExit;
         xray.exitCode.then((c) {
@@ -555,7 +571,7 @@ rm -rf "$T"
         final end = DateTime.now().add(const Duration(seconds: 8));
         while (!listening && !exited && !stale() && DateTime.now().isBefore(end)) {
           try {
-            (await Socket.connect('127.0.0.1', xrayPort,
+            (await Socket.connect('127.0.0.1', helperPort,
                     timeout: const Duration(milliseconds: 300)))
                 .destroy();
             listening = true;
@@ -566,7 +582,7 @@ rm -rf "$T"
         if (stale()) return;
         if (!listening) {
           throw StateError(helperStartMessage(output.toString(),
-              exitCode: xrayExit, exited: exited, port: xrayPort, waited: const Duration(seconds: 8)));
+              exitCode: xrayExit, exited: exited, port: helperPort, waited: const Duration(seconds: 8)));
         }
       }
 
@@ -575,7 +591,7 @@ rm -rf "$T"
       if (_coreTun && Platform.isWindows && windowsOlderThan10(Platform.operatingSystemVersion)) {
         throw StateError('the whole-device mode needs windows 10 or newer (this is ${Platform.operatingSystemVersion})');
       }
-      if (xrayConfig != null) {
+      if (helpers.isNotEmpty) {
         // Xray talks to its server directly: its own traffic must not loop into the tunnel.
         final route = cfg['route'] as Map<String, dynamic>;
         (route['rules'] as List).insert(0, {
@@ -830,6 +846,8 @@ rm -rf "$T"
   Future<bool> startStandby(String configJson,
       {String? xrayConfig,
       int? xrayPort,
+      List<String> leadConfigs = const [],
+      List<int> leadPorts = const [],
       required int apiPort,
       String? apiSecret,
       bool holdProxy = false}) async {
@@ -1052,9 +1070,10 @@ rm -rf "$T"
     // leave the root core running.
     final wrapper = wasElevated ? _core : null;
     final core = _core;
-    final procs = [_core, _xray].whereType<Process>().toList();
+    final procs = [_core, _xray, ..._leads].whereType<Process>().toList();
     _core = null;
     _xray = null;
+    _leads = [];
     _stats?.close(force: true);
     _stats = null;
     if (wasElevated) {

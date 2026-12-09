@@ -368,7 +368,7 @@ bool chainable(ProxyConfig c, {bool openVpnChains = true}) {
 /// program runs for a connection, and only for a server connected alone: in a [group] such a hop cannot be. [openVpnChains] is false
 /// where OpenVPN is a connection of its own (the phone).
 ChainPlan planChain(ProxyConfig server, ChainPath path,
-    {required HopLookup lookup, required bool xray, bool group = false, bool openVpnChains = true, bool ovpnBeside = false, bool manyHelpers = false}) {
+    {required HopLookup lookup, required bool xray, bool group = false, bool openVpnChains = true, bool ovpnBeside = false, bool manyHelpers = false, bool ovpnHelpers = false}) {
   if (path.isEmpty) return ChainPlan.none;
   final issues = <ChainIssue>[];
   final alone = carriedAlone(server);
@@ -401,19 +401,24 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
       server.isOpenVpn &&
       path.after.isEmpty &&
       ovpnServiceCarries(before.map(lookup).whereType<ProxyConfig>().toList());
-  // The other programs, nearer you than [helperAt] ([manyHelpers]: the phone runs any number of them).
+  // The other programs, nearer you than [helperAt] ([manyHelpers]: the phone and Windows run any number of them).
   final leads = <int>[];
   // In a group one program runs for all its servers: in the servers before them that they all share (of the group, or of the whole
   // app), and only one. (OpenVPN only where it is a helper like the others, the phone.)
   bool sharedProgram(ProxyConfig c, int index) =>
-      index < before.length && path.beforeFrom != ChainSource.config && (manyHelpers || !c.isOpenVpn);
+      index < before.length && path.beforeFrom != ChainSource.config && (ovpnHelpers || !c.isOpenVpn);
   // Takes the hop at [index] as a program of its own; the problem when it cannot be one more.
-  ChainProblem? takeProgram(int index) {
+  // (OpenVPN is one of several programs only where it is a helper like the others, the phone: [ovpnHelpers].)
+  var programOvpn = alone && server.isOpenVpn;
+  ChainProblem? takeProgram(ProxyConfig c, int index) {
     if (helperAt < 0) {
       helperAt = index;
+      programOvpn = c.isOpenVpn;
       return null;
     }
     if (!manyHelpers || group) return ChainProblem.twoPrograms;
+    if (!ovpnHelpers && (programOvpn || c.isOpenVpn)) return ChainProblem.twoPrograms;
+    programOvpn = programOvpn || c.isOpenVpn;
     if (index < helperAt) {
       leads.add(index);
     } else {
@@ -442,7 +447,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
         _ when tcpOnly && _needsUdp(c) => ChainProblem.udpHop,
         // (On the phone one server of kumo-dns, alone before OpenVPN with nothing after it, runs beside OpenVPN's own service.)
         _ when xrayBeside && index < before.length => null,
-        _ => takeProgram(index),
+        _ => takeProgram(c, index),
       };
       if (problem != null) {
         issues.add(ChainIssue(problem, hop));
@@ -474,7 +479,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
                       ? ChainProblem.noiseHop
                       : tcpOnly && _needsUdp(c)
                           ? ChainProblem.udpHop
-                          : takeProgram(index);
+                          : takeProgram(c, index);
       if (problem != null) {
         issues.add(ChainIssue(problem, hop));
         return null;

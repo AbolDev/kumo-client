@@ -688,8 +688,9 @@ class _HopPickerState extends State<_HopPicker> {
   bool _fits(ProxyConfig c) {
     final s = widget.subject;
     // A server of a program of its own: beside a server that sing-box carries (only one such program runs for a connection).
-    // (The phone runs two such programs, and a server only Xray carries can be one of them: the sheet says what cannot be.)
-    final two = Platform.isAndroid;
+    // (The phone and Windows run several such programs, and a server only Xray carries can be one of them: the sheet says what
+    // cannot be.)
+    final two = Platform.isAndroid || Platform.isWindows;
     if (carriedAlone(c)) return s == null || two || (!carriedAlone(s) && s.canSingBox);
     if (s == null) return c.canSingBox || c.canXray;
     // (The hops of a server that a program of its own carries are dialled by sing-box, whichever core the server is on.)

@@ -674,7 +674,9 @@ class AppState extends ChangeNotifier {
   /// The chain of one server, read and checked. [xray] is true when the server is carried by Xray (on its own).
   ChainPlan chainPlanOf(ProxyConfig c, {required bool xray, bool group = false}) =>
       planChain(c, chainPathOf(c),
-          lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains, ovpnBeside: Platform.isAndroid, manyHelpers: Platform.isAndroid);
+          lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains, ovpnBeside: Platform.isAndroid,
+          manyHelpers: Platform.isAndroid || Platform.isWindows,
+          ovpnHelpers: Platform.isAndroid);
 
   /// The chain a delay test of [c] goes through: the one a connection would make, so the number is that of the whole path. A chain
   /// with a program of its own in it other than as the first of the path is not made by a test (the program would have to be
@@ -3644,6 +3646,12 @@ class AppState extends ChangeNotifier {
       ];
       final leadPorts = [for (final _ in leadNodes) await freshPort()];
       final leadAuths = [for (final _ in leadNodes) _newXrayAuth()];
+      final leadConfigs = [
+        for (var j = 0; j < leadNodes.length; j++)
+          leadNodes[j].isOpenVpn
+              ? ovpnHelperConfig(leadNodes[j], leadPorts[j], auth: leadAuths[j], upstream: leadUpstreams[j])
+              : buildXrayConfig(leadNodes[j], leadPorts[j], options: net, auth: leadAuths[j], upstream: leadUpstreams[j]),
+      ];
       for (final n in leadNodes.where((n) => n.isOpenVpn)) {
         final s = n.ovpn!;
         if (s.needsLogin || s.needsKeyPassword) {
@@ -3790,12 +3798,8 @@ class AppState extends ChangeNotifier {
               ? buildXrayConfig(hopHelper, port, options: net, auth: xrayAuth, upstream: upstream)
               : buildXrayConfig(chosen.first, port, options: net, auth: xrayAuth, chain: plans.first, upstream: upstream),
           xrayPort: port,
-          leadConfigs: [
-            for (var j = 0; j < leadNodes.length; j++)
-              leadNodes[j].isOpenVpn
-                  ? ovpnHelperConfig(leadNodes[j], leadPorts[j], auth: leadAuths[j], upstream: leadUpstreams[j])
-                  : buildXrayConfig(leadNodes[j], leadPorts[j], options: net, auth: leadAuths[j], upstream: leadUpstreams[j]),
-          ],
+          leadConfigs: leadConfigs,
+
           leadPorts: leadPorts,
           showSpeed: showSpeed,
           showVolume: showVolume,
@@ -3812,6 +3816,8 @@ class AppState extends ChangeNotifier {
         );
       } else {
         await VpnChannel.start(config(null),
+            leadConfigs: leadConfigs,
+            leadPorts: leadPorts,
             directPrograms: ovpnInterface == null ? const [] : const ['openvpn'],
             serverNames: names,
             showSpeed: showSpeed,

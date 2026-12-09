@@ -65,7 +65,7 @@ class VpnChannel {
   /// (the notification uses them to show the server that is in use).
   ///
   /// [xrayConfig] (with the SOCKS [xrayPort] sing-box connects to) starts the Xray process
-  /// that XHTTP servers need. [leadConfigs] (Android) start the other helpers on [leadPorts], nearer you in a chain than the
+  /// that XHTTP servers need. [leadConfigs] start the other helpers on [leadPorts], nearer you in a chain than the
   /// first, nearest first (see ChainPlan.leads).
   static Future<void> start(
     String configJson, {
@@ -94,6 +94,8 @@ class VpnChannel {
           holdProxy: holdProxy,
           xrayConfig: xrayConfig,
           xrayPort: xrayPort,
+          leadConfigs: leadConfigs,
+          leadPorts: leadPorts,
           apiPort: apiPort ?? 9090,
           apiSecret: apiSecret,
           systemProxyPort: systemProxyPort,
