@@ -173,12 +173,21 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      # Kept until its sources change (the build takes over a minute and is the same for every commit).
+      - id: cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: native-out
+          key: native-dns-${{ hashFiles('tools/build_dnstunnels.sh', 'tools/dnstunnels/**') }}-v1
+
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: stable
           cache: false
 
-      - name: Build kumo-dns for arm64, arm and x86_64
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Build kumo-dns for arm64, arm and x86_64
         shell: bash
         run: |
           set -euo pipefail
@@ -374,8 +383,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # Restores Gradle's dependency and build caches faster than setup-java's cache.
+      # Restores Gradle's dependency and build caches faster than setup-java's cache. Only the arm64 job writes them: the
+      # four jobs would each write a copy of the same files, and the repository's cache (10 GB) is full of them, which pushes
+      # the small caches of the native builds out.
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
+        with:
+          cache-read-only: ${{ matrix.name != 'arm64-v8a' }}
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
@@ -452,6 +465,8 @@ jobs:
           java-version: '17'
 
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
+        with:
+          cache-read-only: true
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
@@ -922,10 +937,11 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
+      # (The Flutter SDK is not kept in the cache here: it is 1.4 GB of the 10 GB the repository has, and fetching it is quick.)
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.27.4'
-          cache: true
+          cache: false
           pub-cache: true
 
       - run: flutter config --enable-macos-desktop
