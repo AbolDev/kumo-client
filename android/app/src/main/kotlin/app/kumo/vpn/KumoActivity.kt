@@ -163,6 +163,13 @@ class KumoActivity : FlutterActivity() {
                         intent.putExtra(BoxVpnService.EXTRA_XRAY_CONFIG_PATH, xrayFile.path)
                             .putExtra(BoxVpnService.EXTRA_XRAY_PORT, call.argument<Int>("xrayPort") ?: 0)
                     }
+                    val leadConfig = call.argument<String>("leadConfig")
+                    if (!leadConfig.isNullOrBlank()) {
+                        val leadFile = File(filesDir, "lead_config.json")
+                        leadFile.writeText(leadConfig)
+                        intent.putExtra(BoxVpnService.EXTRA_LEAD_CONFIG_PATH, leadFile.path)
+                            .putExtra(BoxVpnService.EXTRA_LEAD_PORT, call.argument<Int>("leadPort") ?: 0)
+                    }
                     // The configuration of the proxy kept running after the tunnel stops (none: off).
                     val standbyConfig = call.argument<String>("standbyConfig")
                     val standby = writeStandby(

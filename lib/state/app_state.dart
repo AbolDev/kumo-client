@@ -643,7 +643,7 @@ class AppState extends ChangeNotifier {
     if (chosen.length != 1) return false;
     final p = chainPlans(chosen).first;
     // (OpenVPN on the phone with servers after it is a helper too: its tunnel is a port of kumo-dns that only a connection makes.)
-    return p.helperHop || p.helperUpstream || (Platform.isAndroid && chosen.first.isOpenVpn && p.exit.isNotEmpty);
+    return p.helperHop || p.helperUpstream || p.leadAt >= 0 || (Platform.isAndroid && chosen.first.isOpenVpn && p.exit.isNotEmpty);
   }
 
   /// Where [c] can stand in a chain, when a program of its own carries it (see [helperPlace]).
@@ -673,7 +673,7 @@ class AppState extends ChangeNotifier {
   /// The chain of one server, read and checked. [xray] is true when the server is carried by Xray (on its own).
   ChainPlan chainPlanOf(ProxyConfig c, {required bool xray, bool group = false}) =>
       planChain(c, chainPathOf(c),
-          lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains, ovpnBeside: Platform.isAndroid);
+          lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains, ovpnBeside: Platform.isAndroid, twoHelpers: Platform.isAndroid);
 
   /// The chain a delay test of [c] goes through: the one a connection would make, so the number is that of the whole path. A chain
   /// with a program of its own in it other than as the first of the path is not made by a test (the program would have to be
@@ -3621,6 +3621,31 @@ class AppState extends ChangeNotifier {
       final helperNode = hp.helperAt >= 0 ? hp.path(chosen.first)[hp.helperAt] : null;
       final needsUp = hp.helperUpstream;
       final HelperUpstream? upstream = needsUp ? (port: await _helperPort(0), auth: _newXrayAuth()) : null;
+      // A second program of the chain (the phone), nearer you than the first: a port of its own, and the way through the servers
+      // before it (see ChainPlan.leadAt).
+      final leadNode = hp.leadAt >= 0 ? hp.path(chosen.first)[hp.leadAt] : null;
+      final taken = <int>{if (upstream != null) upstream.port};
+      Future<int> freshPort() async {
+        var p = await _helperPort(0);
+        while (taken.contains(p)) {
+          p = await _helperPort(0);
+        }
+        taken.add(p);
+        return p;
+      }
+
+      final HelperUpstream? leadUpstream = hp.leadUpstream ? (port: await freshPort(), auth: _newXrayAuth()) : null;
+      final leadPort = leadNode != null ? await freshPort() : null;
+      final leadAuth = leadNode != null ? _newXrayAuth() : null;
+      for (final n in [if (leadNode != null && leadNode.isOpenVpn) leadNode]) {
+        final s = n.ovpn!;
+        if (s.needsLogin || s.needsKeyPassword) {
+          _notice(s.needsLogin ? 'ovpnNeedsLogin' : 'ovpnNeedsKey');
+          ovpnLoginRequest.value = n;
+          _show(VpnStatus.stopped);
+          return;
+        }
+      }
       // An OpenVPN server is carried by the OpenVPN program, which is started first; sing-box then sends
       // everything out through its adapter. (When it goes through servers before it, the core is what it reaches them by: the
       // core is started first, with the adapter Kumo always makes, and OpenVPN after it.)
@@ -3706,12 +3731,15 @@ class AppState extends ChangeNotifier {
           routing: routing,
           ovpnInterface: ovpnInterface,
           awgPort: awg,
-          upstream: upstream);
+          upstream: upstream,
+          leadPort: leadPort,
+          leadAuth: leadAuth,
+          leadUpstream: leadUpstream);
       final proxyPort =
           isDesktop && !net.tun ? net.proxyPort : null;
       var xrayPortNew = runsHelper ? await _helperPort(0) : null;
       // (Two ports drawn one after the other may be the same one: the helper's is drawn again.)
-      while (xrayPortNew != null && xrayPortNew == upstream?.port) {
+      while (xrayPortNew != null && (taken.contains(xrayPortNew))) {
         xrayPortNew = await _helperPort(0);
       }
       final awgPortNew = awgGroup.isEmpty ? null : await _helperPort(awgGroup.length);
@@ -3755,6 +3783,12 @@ class AppState extends ChangeNotifier {
               ? buildXrayConfig(hopHelper, port, options: net, auth: xrayAuth, upstream: upstream)
               : buildXrayConfig(chosen.first, port, options: net, auth: xrayAuth, chain: plans.first, upstream: upstream),
           xrayPort: port,
+          leadConfig: leadNode == null
+              ? null
+              : leadNode.isOpenVpn
+                  ? ovpnHelperConfig(leadNode, leadPort!, auth: leadAuth!, upstream: leadUpstream)
+                  : buildXrayConfig(leadNode, leadPort!, options: net, auth: leadAuth, upstream: leadUpstream),
+          leadPort: leadPort,
           showSpeed: showSpeed,
           showVolume: showVolume,
           showName: showName,

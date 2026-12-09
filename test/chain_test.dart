@@ -283,6 +283,38 @@ void main() {
         expect(plan([masque.link]).blocked, isFalse);
         expect(plan([masque.link], [b.link]).issues.single.problem, ChainProblem.otherCore);
       });
+      test('two programs on the phone: a server only Xray carries, or one of kumo-dns, before it with servers after it', () {
+        final masque = ProxyConfig(link: 'masque://m', protocol: 'masque', name: 'mq', host: 'm', port: 443, outbound: const {},
+            xrayOutbound: const {'protocol': 'masque'});
+        ProxyConfig? look2(String h) => h == masque.link ? masque : look(h);
+        ChainPlan plan(ProxyConfig s, List<String> before, [List<String> after = const []]) =>
+            planChain(s, ChainPath(before, after, ChainSource.config, ChainSource.config),
+                lookup: look2, xray: false, ovpnBeside: true, twoHelpers: true);
+        final p = plan(udp, [masque.link], [b.link]);
+        expect(p.blocked, isFalse);
+        expect(p.leadAt, 0);
+        expect(p.helperAt, 1);
+        final q = plan(tcp, [a.link, moz.link], [b.link]);
+        expect(q.blocked, isFalse);
+        expect(q.leadAt, 1);
+        expect(q.leadUpstream, isTrue);
+        expect(plan(tcp, [moz.link, masque.link], [b.link]).issues.single.problem, ChainProblem.twoPrograms);
+        final json = jsonDecode(buildSingBoxConfig([udp],
+            xrayPort: 31000,
+            xrayAuth: (user: 'u', pass: 'p'),
+            chains: [q],
+            upstream: (port: 32000, auth: (user: 'x', pass: 'y')),
+            leadPort: 33000,
+            leadAuth: (user: 'l', pass: 'k'),
+            leadUpstream: (port: 34000, auth: (user: 'm', pass: 'n')))) as Map<String, dynamic>;
+        expect(out(json, 'helper-up')['server_port'], 33000);
+        expect(out(json, 'lead-up')['server'], a.host);
+        expect((json['inbounds'] as List).map((i) => i['tag']), containsAll(['lead-up-in', 'helper-up-in']));
+        final x = jsonDecode(buildXrayConfig(masque, 33000, auth: (user: 'l', pass: 'k'), upstream: (port: 34000, auth: (user: 'm', pass: 'n'))))
+            as Map<String, dynamic>;
+        expect(out(x, 'proxy')['streamSettings']['sockopt']['dialerProxy'], 'up');
+        expect(out(x, 'up')['settings']['servers'][0]['port'], 34000);
+      });
       test('one server of kumo-dns before it, alone, and only over TCP', () {
         final p = phone(tcp, [moz.link]);
         expect(p.blocked, isFalse);

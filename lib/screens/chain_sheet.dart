@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 
 import '../core/chain.dart';
@@ -686,10 +688,12 @@ class _HopPickerState extends State<_HopPicker> {
   bool _fits(ProxyConfig c) {
     final s = widget.subject;
     // A server of a program of its own: beside a server that sing-box carries (only one such program runs for a connection).
-    if (carriedAlone(c)) return s == null || (!carriedAlone(s) && s.canSingBox);
+    // (The phone runs two such programs, and a server only Xray carries can be one of them: the sheet says what cannot be.)
+    final two = Platform.isAndroid;
+    if (carriedAlone(c)) return s == null || two || (!carriedAlone(s) && s.canSingBox);
     if (s == null) return c.canSingBox || c.canXray;
     // (The hops of a server that a program of its own carries are dialled by sing-box, whichever core the server is on.)
-    return s.useXray(state.net.core) && !carriedAlone(s) ? c.canXray : c.canSingBox;
+    return s.useXray(state.net.core) && !carriedAlone(s) ? c.canXray : c.canSingBox || (two && c.canXray);
   }
 
   bool _matches(ProxyConfig c, String q) =>

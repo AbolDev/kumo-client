@@ -272,7 +272,7 @@ class ChainIssue {
 
 /// A chain ready to be built: the servers before and after, already read.
 class ChainPlan {
-  const ChainPlan({this.entry = const [], this.exit = const [], this.issues = const [], this.helperAt = -1});
+  const ChainPlan({this.entry = const [], this.exit = const [], this.issues = const [], this.helperAt = -1, this.leadAt = -1});
 
   static const none = ChainPlan();
 
@@ -284,6 +284,13 @@ class ChainPlan {
   /// does. The servers before it are what that program is told to dial through (a SOCKS5 port of the core), the ones after it
   /// are dialled over it.
   final int helperAt;
+
+  /// A second program of its own (on the phone), nearer you than [helperAt]; -1 when none. It is told to dial through the servers
+  /// before it, the way the first one is; the servers after it, up to the first program, are dialled over it.
+  final int leadAt;
+
+  /// The second program is told to go through servers before it.
+  bool get leadUpstream => leadAt > 0;
 
   bool get isEmpty => entry.isEmpty && exit.isEmpty;
 
@@ -302,7 +309,7 @@ class ChainPlan {
 
   /// Tells this plan from another in a key of a running core.
   String get signature =>
-      '${[for (final c in entry) c.link]}|${[for (final c in exit) c.link]}|${[for (final i in issues) i.problem.name]}|$helperAt';
+      '${[for (final c in entry) c.link]}|${[for (final c in exit) c.link]}|${[for (final i in issues) i.problem.name]}|$helperAt|$leadAt';
 }
 
 /// Reads a hop into a server ([chainWarp] into the way of WARP in use); null when it cannot be.
@@ -358,7 +365,7 @@ bool chainable(ProxyConfig c, {bool openVpnChains = true}) {
 /// program runs for a connection, and only for a server connected alone: in a [group] such a hop cannot be. [openVpnChains] is false
 /// where OpenVPN is a connection of its own (the phone).
 ChainPlan planChain(ProxyConfig server, ChainPath path,
-    {required HopLookup lookup, required bool xray, bool group = false, bool openVpnChains = true, bool ovpnBeside = false}) {
+    {required HopLookup lookup, required bool xray, bool group = false, bool openVpnChains = true, bool ovpnBeside = false, bool twoHelpers = false}) {
   if (path.isEmpty) return ChainPlan.none;
   final issues = <ChainIssue>[];
   final alone = carriedAlone(server);
@@ -384,9 +391,35 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
   var helperAt = alone ? before.length : -1;
   // Everything after a tunnel that only carries TCP goes over it.
   var tcpOnly = false;
-  // Before OpenVPN on the phone with nothing after it, the servers before it may be carried by Xray beside OpenVPN's own service
-  // (see ovpnServiceCarries): a server only Xray carries (WARP over MASQUE) can be there.
-  final xrayBeside = ovpnBeside && alone && server.isOpenVpn && path.after.isEmpty;
+  // Before OpenVPN on the phone with nothing after it, the servers before it may be carried by one program beside OpenVPN's own
+  // service (see ovpnServiceCarries): a server only Xray carries (WARP over MASQUE), or one server of kumo-dns, can be there.
+  final xrayBeside = ovpnBeside &&
+      alone &&
+      server.isOpenVpn &&
+      path.after.isEmpty &&
+      ovpnServiceCarries(before.map(lookup).whereType<ProxyConfig>().toList());
+  // A second program, nearer you than [helperAt] ([twoHelpers]: the phone runs two).
+  var leadAt = -1;
+  ProxyConfig? firstProgram;
+  // Takes the hop at [index] as a program of its own; the problem when it cannot be one more.
+  ChainProblem? takeProgram(ProxyConfig c, int index) {
+    if (helperAt < 0) {
+      helperAt = index;
+      firstProgram = c;
+      return null;
+    }
+    // (Two OpenVPN would share the files of OvpnHelper; and with no second program, one only.)
+    if (!twoHelpers || leadAt >= 0 || (c.isOpenVpn && (firstProgram?.isOpenVpn ?? server.isOpenVpn))) {
+      return ChainProblem.twoPrograms;
+    }
+    if (index < helperAt) {
+      leadAt = index;
+    } else {
+      leadAt = helperAt;
+      helperAt = index;
+    }
+    return null;
+  }
   ProxyConfig? read(String hop, int index) {
     final c = lookup(hop);
     if (c == null) {
@@ -402,20 +435,16 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
       final problem = switch (p) {
         _ when group || p == HelperPlace.alone => ChainProblem.cannotChain,
         HelperPlace.first when index != 0 => ChainProblem.leadOnly,
-        // (On the phone one server of kumo-dns, alone before OpenVPN with nothing after it, runs beside OpenVPN's own service:
-        // see ovpnServiceCarries.)
-        _ when helperAt >= 0 &&
-                !(ovpnBeside && alone && server.isOpenVpn && before.length == 1 && path.after.isEmpty && (c.isDnsTunnel || c.isMozilla)) =>
-            ChainProblem.twoPrograms,
         _ when byXray => ChainProblem.otherCore,
         _ when tcpOnly && _needsUdp(c) => ChainProblem.udpHop,
-        _ => null,
+        // (On the phone one server of kumo-dns, alone before OpenVPN with nothing after it, runs beside OpenVPN's own service.)
+        _ when xrayBeside && index < before.length => null,
+        _ => takeProgram(c, index),
       };
       if (problem != null) {
         issues.add(ChainIssue(problem, hop));
         return null;
       }
-      helperAt = index;
       if (_tcpOnly(c)) tcpOnly = true;
       return c;
     }
@@ -429,9 +458,25 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
         issues.add(ChainIssue(ChainProblem.noiseHop, hop));
         return null;
       }
-    } else if (!c.canSingBox && !(xrayBeside && index < before.length && c.canXray)) {
-      issues.add(ChainIssue(ChainProblem.otherCore, hop));
-      return null;
+    } else if (!c.canSingBox) {
+      // A server only Xray carries, where the core carries the hops: beside OpenVPN's own service (see above), or on the phone an
+      // Xray of its own, a program like kumo-dns (told to go through the servers before it, so noise only first).
+      final problem = !c.canXray
+          ? ChainProblem.otherCore
+          : xrayBeside && index < before.length
+              ? null
+              : !twoHelpers
+                  ? ChainProblem.otherCore
+                  : index != 0 && _hasNoise(c.xrayOutbound!)
+                      ? ChainProblem.noiseHop
+                      : tcpOnly && _needsUdp(c)
+                          ? ChainProblem.udpHop
+                          : takeProgram(c, index);
+      if (problem != null) {
+        issues.add(ChainIssue(problem, hop));
+        return null;
+      }
+      return c;
     }
     if (tcpOnly && _needsUdp(c)) {
       issues.add(ChainIssue(ChainProblem.udpHop, hop));
@@ -443,16 +488,13 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
   final entry = [
     for (var i = 0; i < before.length; i++) read(before[i], i),
   ].whereType<ProxyConfig>().toList();
-  // (Beside OpenVPN's service only if all of them can be carried so; otherwise the core carries them, and it cannot carry that one.)
-  if (xrayBeside && !ovpnServiceCarries(entry)) {
-    for (final c in entry.where((c) => !c.canSingBox)) {
-      issues.add(ChainIssue(ChainProblem.otherCore, c.link));
-    }
-  }
   // The server itself goes over a tunnel before it that only carries TCP; or it is such a tunnel, and the hops after it go over it.
   if (tcpOnly && _needsUdp(server)) issues.add(ChainIssue(ChainProblem.udpHop, server.link));
   if (alone && _tcpOnly(server)) tcpOnly = true;
-  if (alone) helperAt = entry.length;
+  if (alone) {
+    if (leadAt >= 0 && leadAt >= entry.length) leadAt = -1; // (a hop that was left out: the plan is blocked anyway)
+    helperAt = entry.length;
+  }
   final exit = [
     for (var i = 0; i < path.after.length; i++) read(path.after[i], before.length + 1 + i),
   ].whereType<ProxyConfig>().toList();
@@ -461,5 +503,5 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
   if (byXray && entry.isNotEmpty && own != null && _hasNoise(own)) {
     issues.add(const ChainIssue(ChainProblem.noiseEntry));
   }
-  return ChainPlan(entry: entry, exit: exit, issues: issues, helperAt: helperAt);
+  return ChainPlan(entry: entry, exit: exit, issues: issues, helperAt: helperAt, leadAt: leadAt);
 }

@@ -268,6 +268,38 @@ String buildXrayConfig(ProxyConfig server, int port,
     ],
     if (rules.isNotEmpty) 'routing': {'rules': rules},
   };
+  // A helper hop of a chain on the phone ([upstream]): what faces the network (the outer tunnel, or the loopback relay's way out)
+  // dials through the SOCKS5 port of the core that leads to the servers before it.
+  if (upstream != null && chain.isEmpty) {
+    final outs = config['outbounds'] as List;
+    final facingTag = outs.any((x) => (x as Map)['tag'] == 'relay-out')
+        ? 'relay-out'
+        : via != null
+            ? 'via'
+            : 'proxy';
+    for (final x in outs.cast<Map<String, dynamic>>()) {
+      if (x['tag'] != facingTag) continue;
+      x['streamSettings'] = mergeJson(
+          x['streamSettings'] is Map<String, dynamic> ? x['streamSettings'] as Map<String, dynamic> : <String, dynamic>{}, {
+        'sockopt': {'dialerProxy': 'up'},
+      });
+    }
+    outs.add({
+      'protocol': 'socks',
+      'tag': 'up',
+      'settings': {
+        'servers': [
+          {
+            'address': '127.0.0.1',
+            'port': upstream.port,
+            'users': [
+              {'user': upstream.auth.user, 'pass': upstream.auth.pass},
+            ],
+          },
+        ],
+      },
+    });
+  }
   return const JsonEncoder.withIndent('  ').convert(config);
 }
 
@@ -565,6 +597,9 @@ String buildSingBoxConfig(
   String? ovpnInterface,
   int? awgPort,
   HelperUpstream? upstream,
+  int? leadPort,
+  XrayAuth? leadAuth,
+  HelperUpstream? leadUpstream,
 }) {
   assert(servers.isNotEmpty);
   // The AmneziaWG servers of a group on a computer are carried by kumo-awg, one SOCKS port each from [awgPort] on, in the
@@ -658,15 +693,39 @@ String buildSingBoxConfig(
   final helperRuns = helperPlan.helperAt >= 0 && !helperPlan.blocked && (ovpnInterface != null || xrayPort != null);
   final helperUp = helperRuns && helperPlan.helperUpstream;
   if (helperUp && upstream == null) throw ArgumentError('a chain before a program of its own needs the upstream port');
+  // A second program, nearer you (see ChainPlan.leadAt): a SOCKS5 port of its own, told to go through [leadUpstream].
+  final lead = helperRuns ? helperPlan.leadAt : -1;
+  if (lead >= 0 && leadPort == null) throw ArgumentError('a second program of a chain needs its port');
+  final leadUp = lead > 0;
+  if (leadUp && leadUpstream == null) throw ArgumentError('a chain before a second program needs its upstream port');
   if (helperRuns) {
     final nodes = helperPlan.path(servers.first);
     final h = helperPlan.helperAt;
     final mainAt = helperPlan.entry.length;
     // The servers before the program, each through the one before it; the last one is what the inbound of the program leads to.
+    // (With a second program: the servers before it lead out of the inbound of that one; it is a SOCKS5 port, and the ones after
+    // it up to the first program are dialled over it.)
+    String? leadUpTag;
+    for (var i = 0; i < lead; i++) {
+      final t = i == lead - 1 ? 'lead-up' : 'lead-up-c$i';
+      addNode(nodes[i], t, leadUpTag, main: i == mainAt);
+      leadUpTag = t;
+    }
     String? up;
-    for (var i = 0; i < h; i++) {
+    for (var i = lead < 0 ? 0 : lead; i < h; i++) {
       final t = i == h - 1 ? 'helper-up' : 'helper-up-c$i';
-      addNode(nodes[i], t, up, main: i == mainAt);
+      if (i == lead) {
+        outbounds.add({
+          'type': 'socks',
+          'tag': t,
+          'server': '127.0.0.1',
+          'server_port': leadPort,
+          'version': '5',
+          if (leadAuth != null) ...{'username': leadAuth.user, 'password': leadAuth.pass},
+        });
+      } else {
+        addNode(nodes[i], t, up, main: i == mainAt);
+      }
       up = t;
     }
     final base = ovpnInterface != null
@@ -751,6 +810,18 @@ String buildSingBoxConfig(
   ];
   // The way out of the program of the path (see helperRuns above), with a login of its own so that no other program uses it. It takes
   // UDP too (OpenVPN over UDP, AmneziaWG).
+  if (leadUp) {
+    inbounds.add({
+      'type': 'socks',
+      'tag': 'lead-up-in',
+      'listen': '127.0.0.1',
+      'listen_port': leadUpstream!.port,
+      if (!windows) 'reuse_addr': true,
+      'users': [
+        {'username': leadUpstream.auth.user, 'password': leadUpstream.auth.pass},
+      ],
+    });
+  }
   if (helperUp) {
     inbounds.add({
       'type': 'socks',
@@ -854,6 +925,7 @@ String buildSingBoxConfig(
   final rules = <Map<String, dynamic>>[
     // What the program of the path dials goes to the servers before it, whatever the rules below say of its address.
     if (helperUp) {'inbound': ['helper-up-in'], 'action': 'route', 'outbound': 'helper-up'},
+    if (leadUp) {'inbound': ['lead-up-in'], 'action': 'route', 'outbound': 'lead-up'},
     {'action': 'sniff'},
     {'protocol': 'dns', 'action': 'hijack-dns'},
     ...block.rules({'action': 'reject'}, desktop: windows),
