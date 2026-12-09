@@ -21,6 +21,15 @@ void main() {
     expect(warpHopName(chainWarp), 'WARP');
   });
 
+  test('a hop of one place of the Firefox VPN carries the name of its server, not its pass', () {
+    final hop = mozillaPlaceHop('Germany · Frankfurt');
+    expect(isMozillaHop(hop), isTrue);
+    expect(isWarpHop(hop), isFalse);
+    expect(isMozillaHop(chainWarp), isFalse);
+    expect(isMozillaHop('mozilla://h:443?pass=x#Germany'), isFalse);
+    expect(mozillaHopName(hop), 'Germany · Frankfurt');
+  });
+
   group('resolving', () {
     test('the nearest place that says something wins, for each side on its own', () {
       final book = ChainBook()

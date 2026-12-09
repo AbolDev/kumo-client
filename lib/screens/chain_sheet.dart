@@ -26,7 +26,11 @@ class ChainScope {
 }
 
 /// The name of a hop: WARP, or the name of the server its link is.
-String chainHopName(String hop) => isWarpHop(hop) ? warpHopName(hop) : (parseLink(hop)?.name ?? '?');
+String chainHopName(String hop) => isWarpHop(hop)
+    ? warpHopName(hop)
+    : isMozillaHop(hop)
+        ? mozillaHopName(hop)
+        : (parseLink(hop)?.name ?? '?');
 
 String _groupTitle(BuildContext context, ServerGroup g) {
   final t = S.of(context);
@@ -81,7 +85,7 @@ class ChainBadge extends StatelessWidget {
   static Widget? forConfig(BuildContext context, AppState state, ServerGroup group, ProxyConfig config) {
     // (Asked of every card of a long list at each redraw: the usual case, no chain anywhere, is answered first.)
     if (state.chains.isEmpty) return null;
-    final resolved = state.chains.resolve(group: group.id, config: config.link);
+    final resolved = state.chains.resolve(group: group.id, config: state.chainKeyOf(config));
     if (resolved.isEmpty) return null;
     final plan = planChain(config, resolved,
         lookup: state.chainHop, xray: config.useXray(state.net.core), openVpnChains: state.openVpnChains);
@@ -209,7 +213,7 @@ class _ChainSheetState extends State<_ChainSheet> {
   }
 
   ChainRule _stored(ChainLevel l) => switch (l) {
-        ChainLevel.config => state.chains.configs[scope.config!.link] ?? const ChainRule(),
+        ChainLevel.config => state.chains.configs[state.chainKeyOf(scope.config!)] ?? const ChainRule(),
         ChainLevel.group => state.chains.groups[scope.group!.id] ?? const ChainRule(),
         ChainLevel.global => state.chains.global,
       };
@@ -225,7 +229,7 @@ class _ChainSheetState extends State<_ChainSheet> {
       final r = draft[l]!;
       switch (l) {
         case ChainLevel.config:
-          book.setConfig(scope.config!.link, r);
+          book.setConfig(state.chainKeyOf(scope.config!), r);
         case ChainLevel.group:
           book.setGroup(scope.group!.id, r);
         case ChainLevel.global:
@@ -234,7 +238,7 @@ class _ChainSheetState extends State<_ChainSheet> {
     }
     return book.resolve(
       group: level == ChainLevel.global ? null : scope.group!.id,
-      config: level == ChainLevel.config ? scope.config!.link : null,
+      config: level == ChainLevel.config ? state.chainKeyOf(scope.config!) : null,
     );
   }
 
@@ -298,7 +302,7 @@ class _ChainSheetState extends State<_ChainSheet> {
         final r = draft[l]!;
         switch (l) {
           case ChainLevel.config:
-            b.setConfig(scope.config!.link, r);
+            b.setConfig(state.chainKeyOf(scope.config!), r);
           case ChainLevel.group:
             b.setGroup(scope.group!.id, r);
           case ChainLevel.global:
@@ -675,7 +679,8 @@ class _HopPickerState extends State<_HopPicker> {
   AppState get state => widget.state;
 
   /// Whether [c] may be a hop of a chain at all (a server of a program of its own too, where it can stand: see helperPlace).
-  bool _eligible(ProxyConfig c) => state.chainableHere(c) && !widget.taken.contains(c.link) && c.link != widget.subject?.link;
+  bool _eligible(ProxyConfig c) =>
+      state.chainableHere(c) && !widget.taken.contains(state.chainKeyOf(c)) && c.link != widget.subject?.link;
 
   /// Whether [c] can run together with the server the chain is for (the same core).
   bool _fits(ProxyConfig c) {
@@ -788,7 +793,7 @@ class _HopPickerState extends State<_HopPicker> {
           title: FlagName(c.name),
           subtitle: Text(fits ? '${c.label} · ${c.maskedAddress}' : tr(context, 'chainPickNoFit'),
               textDirection: fits ? TextDirection.ltr : null, maxLines: 1, overflow: TextOverflow.ellipsis),
-          onTap: fits ? () => Navigator.pop(context, c.link) : null,
+          onTap: fits ? () => Navigator.pop(context, state.chainKeyOf(c)) : null,
         ));
       }
       if (list.length > count) {

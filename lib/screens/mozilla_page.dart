@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../core/chain.dart' show ChainRule;
 import '../core/mozilla/mozilla_client.dart' show MozillaQuota, mozillaRelayAddress;
 import '../core/usage_stats.dart' show formatBytes;
 import '../l10n/extra.dart';
@@ -11,6 +12,7 @@ import '../state/mozilla_controller.dart';
 import '../widgets/option_tile.dart';
 import '../widgets/prompt_dialog.dart';
 import '../widgets/ways_sheet.dart';
+import 'chain_sheet.dart';
 
 /// What went wrong last in the words of the app (null for nothing), with no technical detail after it: for the places that are
 /// short. The detail is shown small on the page of the Firefox VPN.
@@ -349,6 +351,21 @@ class _MozillaPageState extends State<MozillaPage> {
             textDirection: moz.relay.isEmpty ? null : TextDirection.ltr),
         trailing: moz.relay.isEmpty ? null : IconButton(icon: const Icon(Icons.close), onPressed: () => moz.setRelay('')),
         onTap: moz.busy ? null : _askRelay,
+      ),
+      // Two hops: the Firefox VPN is reached through another server, or leaves through one: the chain of its group (see
+      // chain_sheet.dart; the one of the whole app is in the network settings).
+      ListTile(
+        leading: const Icon(Icons.link),
+        title: Text(tr(context, 'chainMozRow')),
+        subtitle: Text(chainSummary(context, widget.state.chains.groups[widget.state.mozillaGroup.id] ?? const ChainRule(),
+            empty: 'chainMozDesc')),
+        trailing: !widget.state.chains.groups.containsKey(widget.state.mozillaGroup.id)
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () => widget.state.updateChains((b) => b.setGroup(widget.state.mozillaGroup.id, const ChainRule())),
+              ),
+        onTap: moz.busy ? null : () => showChainSheet(context, widget.state, ChainScope.group(widget.state.mozillaGroup)),
       ),
     ]);
   }

@@ -622,7 +622,15 @@ class AppState extends ChangeNotifier {
   }
 
   /// What the three places say for [c]: the chain it goes through.
-  ChainPath chainPathOf(ProxyConfig c) => chains.resolve(group: groupOf(c)?.id, config: c.link);
+  ChainPath chainPathOf(ProxyConfig c) => chains.resolve(group: groupOf(c)?.id, config: chainKeyOf(c));
+
+  /// What [c] is known by in the chains, as a hop and as the server a chain is set for: its link, but the name for a server of
+  /// WARP or of the Firefox VPN, whose links change (with the account, or with each renewed pass) while the server stays.
+  String chainKeyOf(ProxyConfig c) {
+    if (warpGroup.configs.any((w) => identical(w, c))) return warpWayHop(c.name);
+    if (mozillaGroup.configs.any((m) => identical(m, c))) return mozillaPlaceHop(c.name);
+    return c.link;
+  }
 
   /// Whether OpenVPN can be told to go through a proxy of the core (on Windows, where Kumo runs it beside the core; on the phone it
   /// is a connection of its own, and the other computers do not run it).
@@ -650,7 +658,14 @@ class AppState extends ChangeNotifier {
       final name = warpHopName(hop);
       return warp.enabled ? warpGroup.configs.where((c) => c.name == name).firstOrNull : null;
     }
-    return parseLink(hop);
+    // A place of the Firefox VPN, with the pass it has now (also for a link of one saved before, whose pass may be old).
+    final mozillaName = isMozillaHop(hop) ? mozillaHopName(hop) : null;
+    final c = mozillaName == null ? parseLink(hop) : null;
+    if (mozillaName != null || (c != null && c.isMozilla)) {
+      final name = mozillaName ?? c!.name;
+      return mozilla.enabled ? mozillaGroup.configs.where((m) => m.name == name).firstOrNull : null;
+    }
+    return c;
   }
 
   /// The chain of one server, read and checked. [xray] is true when the server is carried by Xray (on its own).

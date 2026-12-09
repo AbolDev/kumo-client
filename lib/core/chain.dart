@@ -26,6 +26,19 @@ bool isWarpHop(String hop) => hop == chainWarp || hop.startsWith(chainWarpWay);
 /// The name a WARP hop is shown with: 'WARP' for the way in use, else the name of its server.
 String warpHopName(String hop) => hop.startsWith(chainWarpWay) ? hop.substring(chainWarpWay.length) : 'WARP';
 
+/// A hop of one place of the Firefox VPN: this text and the name of its server in the Firefox VPN group. Like a way of WARP, the
+/// server is looked up by its name when the connection is made: its link holds the pass of the account, which is renewed.
+const chainMozillaPlace = 'kumo:mozilla#';
+
+/// The hop of the Firefox VPN server named [name].
+String mozillaPlaceHop(String name) => '$chainMozillaPlace$name';
+
+/// Whether [hop] is a place of the Firefox VPN.
+bool isMozillaHop(String hop) => hop.startsWith(chainMozillaPlace);
+
+/// The name of the server of a Firefox VPN hop.
+String mozillaHopName(String hop) => hop.substring(chainMozillaPlace.length);
+
 /// The most servers one connection goes through, the server itself counted (so two hops besides it).
 const chainMaxNodes = 3;
 
