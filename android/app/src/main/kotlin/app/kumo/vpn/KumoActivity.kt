@@ -499,8 +499,15 @@ class KumoActivity : FlutterActivity() {
                 "freeSocksOpen" -> {
                     pendingFreeSocks?.success(FreeSocksResult.take())
                     pendingFreeSocks = result
+                    val fs = Intent(this, FreeSocksActivity::class.java)
+                    for (key in listOf("mode", "script")) {
+                        call.argument<String>(key)?.let { fs.putExtra(key, it) }
+                    }
+                    for (key in listOf("title", "human", "working", "done", "error", "failed")) {
+                        call.argument<String>("t_$key")?.let { fs.putExtra("t_$key", it) }
+                    }
                     @Suppress("DEPRECATION")
-                    startActivityForResult(Intent(this, FreeSocksActivity::class.java), REQUEST_FREESOCKS)
+                    startActivityForResult(fs, REQUEST_FREESOCKS)
                 }
                 // Mozilla's sign-in page in a WebView: gives back what the page ended with (see MozillaSignInActivity).
                 "mozillaSignIn" -> {

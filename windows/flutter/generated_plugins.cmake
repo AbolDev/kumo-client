@@ -3,12 +3,15 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  desktop_drop
+  dynamic_color
   file_selector_windows
   gal
   screen_retriever_windows
   share_plus
   tray_manager
   url_launcher_windows
+  webview_windows
   window_manager
 )
 

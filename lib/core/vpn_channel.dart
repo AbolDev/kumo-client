@@ -1,6 +1,9 @@
+import 'dart:convert' show jsonDecode;
+
 import 'package:flutter/services.dart';
 
 import 'core_failure.dart' show explainCoreFailure;
+import 'freesocks_script.dart' show freeSocksScriptFor;
 import 'desktop_vpn.dart';
 import 'xray_delay.dart';
 import 'platform.dart';
@@ -454,13 +457,28 @@ class VpnChannel {
     }
   }
 
-  /// Android: opens the FreeSocks.org account creation page in a WebView (see FreeSocksActivity.kt)
-  /// and returns the subscription URL (`https://freesocks.org/api/v1/sub/<id>#FreeSocks`) when the
-  /// user finishes creating an account, or null when they close without completing one.
-  static Future<String?> freeSocksOpen() async {
+  /// Android: opens FreeSocks.org in a WebView driven by a script (see FreeSocksActivity.kt). [mode] `create` makes an account
+  /// and its key in the chosen [method] (`websocket`, `reality`, `xhttp` or `privacy`) for the [country]; `login` signs in with the
+  /// saved [account] number and switches the key to the method. [texts] are the messages shown above the page (title, human,
+  /// working, done, error, failed). Answers a map with `url` (the subscription link), `account` (the number of the new account),
+  /// `method` and `switched`, or null when the user closed the page with nothing done.
+  static Future<Map<String, dynamic>?> freeSocksOpen({
+    String mode = 'create',
+    String method = 'websocket',
+    String country = '',
+    String account = '',
+    Map<String, String> texts = const {},
+  }) async {
     if (_win) return null;
     try {
-      return await _control.invokeMethod<String>('freeSocksOpen');
+      final raw = await _control.invokeMethod<String>('freeSocksOpen', {
+        'mode': mode,
+        'script': freeSocksScriptFor(mode: mode, method: method, country: country, account: account),
+        for (final e in texts.entries) 't_${e.key}': e.value,
+      });
+      if (raw == null || raw.isEmpty) return null;
+      final j = jsonDecode(raw);
+      return j is Map<String, dynamic> ? j : null;
     } catch (_) {
       return null;
     }

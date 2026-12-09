@@ -2,7 +2,6 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 
-import '../core/vpn_channel.dart';
 import '../widgets/option_tile.dart' show SettingsScaffold, SwitchOption;
 import '../widgets/kumo_mark.dart';
 
@@ -223,37 +222,15 @@ class FreeConnectionsPage extends StatelessWidget {
   }
 }
 
-class _FreeSocksCard extends StatefulWidget {
+
+class _FreeSocksCard extends StatelessWidget {
   const _FreeSocksCard({required this.state});
   final AppState state;
 
   @override
-  State<_FreeSocksCard> createState() => _FreeSocksCardState();
-}
-
-class _FreeSocksCardState extends State<_FreeSocksCard> {
-  bool _busy = false;
-
-  Future<void> _openAndroid() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final url = await VpnChannel.freeSocksOpen();
-      if (url != null && mounted) {
-        await widget.state.importText(url);
-        if (mounted) toast(context, tr(context, 'freesocksAdded'), kind: ToastKind.ok);
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final count = widget.state.subscriptions
-        .where((s) => (s.url ?? '').contains('freesocks.org/api/v1/sub/'))
-        .fold(0, (acc, s) => acc + s.configs.length);
-
+    final accounts = state.freeSocksAccounts;
+    final servers = state.freeSocksActive?.configs.length ?? 0;
     return Card(
       elevation: 0,
       color: Theme.of(context).colorScheme.surfaceContainer,
@@ -261,19 +238,17 @@ class _FreeSocksCardState extends State<_FreeSocksCard> {
       margin: const EdgeInsets.only(bottom: 12),
       child: Column(children: [
         ListTile(
-          leading: _busy
-              ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.lock_person_outlined),
+          leading: const Icon(Icons.lock_person_outlined),
           title: Text(tr(context, 'freesocksTitle'), style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text(tr(context, 'freesocksDesc')),
         ),
-        if (count > 0)
+        if (accounts.isNotEmpty)
           Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 8),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
               child: Text(
-                tr(context, 'freesocksStatus', {'n': '$count'}),
+                tr(context, 'freesocksStatus', {'n': '${accounts.length}', 'servers': '$servers'}),
                 style: TextStyle(color: Theme.of(context).colorScheme.primary),
               ),
             ),
@@ -283,19 +258,15 @@ class _FreeSocksCardState extends State<_FreeSocksCard> {
           child: Padding(
             padding: const EdgeInsetsDirectional.only(end: 12, bottom: 12),
             child: FilledButton.tonalIcon(
-              icon: Icon(count > 0 ? Icons.refresh : Icons.person_add_outlined, size: 18),
-              onPressed: _busy
-                  ? null
-                  : Platform.isAndroid
-                      ? _openAndroid
-                      : () => Navigator.push(
-                            context,
-                            MaterialPageRoute<void>(
-                              settings: const RouteSettings(name: '/FreeSocksPage'),
-                              builder: (_) => FreeSocksPage(state: widget.state),
-                            ),
-                          ),
-              label: Text(tr(context, 'freesocksGet')),
+              icon: Icon(accounts.isNotEmpty ? Icons.manage_accounts_outlined : Icons.person_add_outlined, size: 18),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  settings: const RouteSettings(name: '/FreeSocksPage'),
+                  builder: (_) => FreeSocksPage(state: state),
+                ),
+              ),
+              label: Text(tr(context, accounts.isNotEmpty ? 'freesocksManage' : 'freesocksGet')),
             ),
           ),
         ),

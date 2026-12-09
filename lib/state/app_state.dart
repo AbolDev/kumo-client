@@ -725,12 +725,104 @@ class AppState extends ChangeNotifier {
   int _begin(String key) => _generations[key] = (_generations[key] ?? 0) + 1;
   bool _stale(String key, int gen) => _generations[key] != gen;
 
+  /// A subscription of a FreeSocks account (see [addFreeSocks]).
+  static bool isFreeSocks(ServerGroup g) => (g.url ?? '').contains('freesocks.org/api/v1/sub/');
+
+  /// The id of the FreeSocks account in use (the id of its group). Only that account is in the list and used.
+  String freeSocksActiveId = '';
+
+  List<ServerGroup> get freeSocksAccounts => [for (final g in subscriptions) if (isFreeSocks(g)) g];
+
+  /// The account in use: the one that was chosen, else the first.
+  ServerGroup? get freeSocksActive {
+    final all = freeSocksAccounts;
+    return all.where((g) => g.id == freeSocksActiveId).firstOrNull ?? all.firstOrNull;
+  }
+
+  /// Adds a FreeSocks account from its subscription link (the https or the ssconf form) and makes it the one in use.
+  /// Null when the text is not such a link, or the servers of the account could not be read.
+  /// [number] is the 32-digit number of the account when the app made it: it stays on this phone (a file of its own, kept out of
+  /// the backups) so the app can sign in to change the way of connecting. [method] is the way the key was made with.
+  Future<ServerGroup?> addFreeSocks(String text, {String? number, String method = 'websocket'}) async {
+    final id = RegExp(r'freesocks\.org/api/v1/sub/([A-Za-z0-9_-]+)').firstMatch(text)?[1];
+    if (id == null) return null;
+    final url = 'https://freesocks.org/api/v1/sub/$id';
+    final existed = subscriptions.any((s) => s.url == url);
+    await importText('$url#FreeSocks');
+    final g = subscriptions.where((s) => s.url == url).firstOrNull;
+    if (g == null) return null;
+    if (g.configs.isEmpty) {
+      if (!existed) removeSubscription(g);
+      return null;
+    }
+    if (number != null && number.length >= 20) {
+      _freeSocksKeep[g.id] = {'number': number, 'method': method};
+      _saveFreeSocksKeep();
+    }
+    setFreeSocksActive(g);
+    return g;
+  }
+
+  /// Per account (by the id of its group): `number` (kept on this phone only) and `method` (websocket, reality, xhttp or privacy).
+  final Map<String, Map<String, String>> _freeSocksKeep = {};
+  static const _freeSocksKeepFile = 'freesocks_accounts.json';
+
+  /// The number of the account, or null when the app did not make the account (a link that was pasted).
+  String? freeSocksNumber(ServerGroup g) => _freeSocksKeep[g.id]?['number'];
+
+  /// The way of connecting the key of the account was last set to by the app (the default one is WebSocket).
+  String freeSocksMethod(ServerGroup g) => _freeSocksKeep[g.id]?['method'] ?? 'websocket';
+
+  /// Notes that the key of [g] was switched to [method] on the site, and loads the servers of the new way.
+  Future<void> setFreeSocksMethod(ServerGroup g, String method) async {
+    final keep = _freeSocksKeep[g.id];
+    if (keep == null) return;
+    keep['method'] = method;
+    _saveFreeSocksKeep();
+    notifyListeners();
+    await refreshSubscription(g);
+  }
+
+  void _saveFreeSocksKeep() {
+    VpnChannel.writeFile(_freeSocksKeepFile, jsonEncode(_freeSocksKeep)).catchError((_) {});
+  }
+
+  Future<void> _loadFreeSocksKeep() async {
+    try {
+      final raw = await VpnChannel.readFile(_freeSocksKeepFile);
+      if (raw == null || raw.isEmpty) return;
+      final j = jsonDecode(raw);
+      if (j is! Map) return;
+      for (final e in j.entries) {
+        final v = e.value;
+        if (v is Map && v['number'] is String) {
+          _freeSocksKeep['${e.key}'] = {
+            'number': v['number'] as String,
+            'method': v['method'] is String ? v['method'] as String : 'websocket',
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Makes [g] the FreeSocks account in use; the servers of the others leave the list.
+  void setFreeSocksActive(ServerGroup g) {
+    if (!isFreeSocks(g) || freeSocksActiveId == g.id) return;
+    freeSocksActiveId = g.id;
+    final dropped = selected != null && !all.contains(selected);
+    if (dropped) selected = null;
+    _saveSettings();
+    _save();
+    notifyListeners();
+    if (dropped) reconnectIfConnected();
+  }
+
   List<ServerGroup> get groups {
     final base = [
       if (showCollector) collector,
       if (warp.enabled && warpGroup.configs.isNotEmpty) warpGroup,
       if (mozilla.enabled && mozillaGroup.configs.isNotEmpty) mozillaGroup,
-      ...subscriptions,
+      ...subscriptions.where((g) => !isFreeSocks(g) || identical(g, freeSocksActive)),
       if (cleanGroup.configs.isNotEmpty) cleanGroup,
       manual,
     ];
@@ -789,6 +881,7 @@ class AppState extends ChangeNotifier {
     try {
       XrayLearned.restore(await VpnChannel.readFile(_xrayLearnedFile));
     } catch (_) {}
+    await _loadFreeSocksKeep();
     _sub = VpnChannel.states.listen((s) {
       final changed = s.status != vpn.status;
       final before = vpn.status;
@@ -1228,6 +1321,7 @@ class AppState extends ChangeNotifier {
       haptics = flag('haptics', true);
       removeDeadChoice = flag('removeDeadChoice', false);
       vpnGateUpdated = (j['vpnGateUpdated'] as num?)?.toInt() ?? 0;
+      freeSocksActiveId = j['freeSocksActive'] is String ? j['freeSocksActive'] as String : '';
       themeColor = j['themeColor'] == 'system' ? 'system' : 'teal';
       blackTheme = flag('blackTheme', false);
       showSpeedGraph = flag('showSpeedGraph', true);
@@ -1316,6 +1410,7 @@ class AppState extends ChangeNotifier {
           'haptics': haptics,
           'removeDeadChoice': removeDeadChoice,
           'vpnGateUpdated': vpnGateUpdated,
+          'freeSocksActive': freeSocksActiveId,
           'themeColor': themeColor,
           'blackTheme': blackTheme,
           'showSpeedGraph': showSpeedGraph,
@@ -2430,6 +2525,7 @@ class AppState extends ChangeNotifier {
       VpnChannel.deleteFile(name).catchError((_) {});
     }
     subscriptions.remove(g);
+    if (_freeSocksKeep.remove(g.id) != null) _saveFreeSocksKeep();
     if (chains.groups.containsKey(g.id)) {
       chains.groups.remove(g.id);
       _saveSettings();
