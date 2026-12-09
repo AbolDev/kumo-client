@@ -289,7 +289,7 @@ void main() {
         ProxyConfig? look2(String h) => h == masque.link ? masque : look(h);
         ChainPlan plan(ProxyConfig s, List<String> before, [List<String> after = const []]) =>
             planChain(s, ChainPath(before, after, ChainSource.config, ChainSource.config),
-                lookup: look2, xray: false, ovpnBeside: true, manyHelpers: true);
+                lookup: look2, xray: false, ovpnBeside: true, manyHelpers: true, ovpnHelpers: true);
         final p = plan(udp, [masque.link], [b.link]);
         expect(p.blocked, isFalse);
         expect(p.leadAt, 0);
@@ -307,7 +307,7 @@ void main() {
         final other = ovpn('tcp');
         ProxyConfig? look3(String h) => h == 'ovpn-other' ? other : look2(h);
         final two = planChain(udp, ChainPath(const ['ovpn-other'], [b.link], ChainSource.config, ChainSource.config),
-            lookup: look3, xray: false, ovpnBeside: true, manyHelpers: true);
+            lookup: look3, xray: false, ovpnBeside: true, manyHelpers: true, ovpnHelpers: true);
         expect(two.blocked, isFalse);
         expect(two.leadAt, 0);
         final json = jsonDecode(buildSingBoxConfig([udp],
