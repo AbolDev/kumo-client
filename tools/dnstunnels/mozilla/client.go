@@ -1,3 +1,8 @@
+// Package mozilla carries TCP and UDP through the proxy of Mozilla (the one the Firefox browser's VPN uses). TCP goes as CONNECT
+// streams that share one HTTP/2 connection (tcp.go), UDP as CONNECT-UDP flows on a connection of their own (udp.go); a proxy (or a
+// network) that does not take HTTP/2 gets HTTP/1.1 CONNECT, one TLS connection a tunnel. The proof of the account is a pass (a JWT)
+// sent as a Bearer; it is read again from a file when the file changes, so a renewed pass is used by the next stream with no
+// reconnection.
 package mozilla
 
 import (
@@ -14,9 +19,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	utls "github.com/refraction-networking/utls"
-	"golang.org/x/net/http2/hpack"
 )
 
 // Config says where the proxy is and how to prove the account to it.
@@ -32,20 +34,17 @@ type Config struct {
 	// UserAgent is sent with each CONNECT (the one of Firefox).
 	UserAgent string
 
-	// Frag cuts the hello of the TLS connection into two records, sent apart, for a network that filters by the name in it.
+	// Frag sends the hello of TLS cut first (see tls.go); the other way is still tried when it does not get through.
 	Frag bool
 
 	// HTTP1Only sends every TCP connection as an HTTP/1.1 CONNECT of its own, and carries no UDP (which needs HTTP/2).
 	HTTP1Only bool
 
-	// MaxConns is the most connections to the proxy that carry TCP (4 when 0).
-	MaxConns int
-
 	// Insecure skips the check of the certificate. Only tests set it.
 	Insecure bool
 }
 
-// TCPPorts and UDPPorts are what the proxy carries; anything else is refused here, without asking it.
+// TCPPortAllowed and UDPPortAllowed are what the proxy carries; anything else is refused here, without asking it.
 func TCPPortAllowed(port int) bool { return port == 80 || port == 443 || port == 8080 || port == 8443 }
 
 // UDPPortAllowed: 80, 443, 3478, 8080, 8443 and 49152-65534 (measured through the proxy; the other ports answer 502).
@@ -62,34 +61,18 @@ func logf(format string, a ...any) {
 	}
 }
 
-// Client is the pools of connections to the proxy.
-type Client struct {
-	cfg  Config
-	auth *auth
-	tcp  *pool
-	udp  *pool
+// ErrNoAnswer is a CONNECT the proxy did not answer in time.
+var ErrNoAnswer = errors.New("the proxy did not answer the CONNECT")
 
-	// h2Down is when (unix nanoseconds) HTTP/2 to the proxy was found not to work; until h2Retry TCP goes as HTTP/1.1 CONNECT, one
-	// connection each, the way an HTTP proxy is used, and a probe in the background looks again after that.
-	h2Down  atomic.Int64
-	h2OK    atomic.Bool // a CONNECT has been answered over HTTP/2 at least once
-	h2Fails atomic.Int32 // the CONNECTs in a row that HTTP/2 did not carry
-	probing atomic.Bool
+// StatusError is an answer other than 2xx to a CONNECT.
+type StatusError struct{ Code int }
 
-	// warm are connections to the proxy whose TLS is up and that wait for their CONNECT (HTTP/1.1 only): a tunnel then costs one
-	// round trip instead of three, which is what a page that opens a dozen of them needs.
-	warmMu  sync.Mutex
-	warm    []*h1conn
-	warming int
-	closed  bool
+func (e *StatusError) Error() string { return fmt.Sprintf("the proxy answered %d", e.Code) }
+
+func refusedPass(err error) bool {
+	var se *StatusError
+	return errors.As(err, &se) && (se.Code == 401 || se.Code == 403 || se.Code == 407)
 }
-
-const h2Retry = 3 * time.Minute
-
-const (
-	warmTarget = 3                // how many are kept ready
-	warmMaxAge = 15 * time.Second // older ones are given up (the proxy closes idle connections)
-)
 
 // dialError is a failure of the connection to the proxy itself (as against an answer of the proxy to a request).
 type dialError struct {
@@ -99,6 +82,46 @@ type dialError struct {
 
 func (e *dialError) Error() string { return e.stage + ": " + e.err.Error() }
 func (e *dialError) Unwrap() error { return e.err }
+
+// Client is the connections to the proxy.
+type Client struct {
+	cfg  Config
+	auth *auth
+
+	// wayAt is the way of starting TLS that worked last (an index in ways()).
+	wayAt atomic.Int32
+
+	// The HTTP/2 connection of the TCP tunnels, and the one of the UDP flows.
+	h2mu   sync.Mutex
+	h2     *h2Session
+	h2dial sync.Mutex
+	udpMu  sync.Mutex
+	udp    *udpConn
+	udpDl  sync.Mutex
+	closed bool
+
+	// h2Down is when (unix nanoseconds) HTTP/2 to the proxy was found not to work; until h2Retry TCP goes as HTTP/1.1 CONNECT, and
+	// then HTTP/2 is tried again.
+	h2Down  atomic.Int64
+	h2OK    atomic.Bool  // a CONNECT has been answered over HTTP/2 at least once
+	h2Fails atomic.Int32 // the CONNECTs in a row that HTTP/2 did not carry
+
+	// warm are HTTP/1.1 connections to the proxy whose TLS is up and that wait for their CONNECT: a tunnel then costs one round
+	// trip instead of three.
+	warmMu  sync.Mutex
+	warm    []*h1conn
+	warming int
+}
+
+const (
+	h2Retry = 3 * time.Minute
+	// h2GiveUp is how many CONNECTs in a row HTTP/2 may fail to carry (with none carried in between) before HTTP/1.1 is used for a
+	// while.
+	h2GiveUp = 6
+
+	warmTarget = 2                // how many HTTP/1.1 connections are kept ready
+	warmMaxAge = 15 * time.Second // older ones are given up (the proxy closes idle connections)
+)
 
 // New makes a client; nothing is connected until the first stream is asked for.
 func New(cfg Config) (*Client, error) {
@@ -111,29 +134,45 @@ func New(cfg Config) (*Client, error) {
 	if cfg.UserAgent == "" {
 		cfg.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
 	}
-	if cfg.MaxConns <= 0 {
-		cfg.MaxConns = 4
-	}
-	cl := &Client{cfg: cfg, auth: &auth{pass: strings.TrimSpace(cfg.Pass), file: cfg.PassFile}}
-	cl.tcp = &pool{cl: cl, max: cfg.MaxConns, spread: 12}
-	cl.udp = &pool{cl: cl, max: 2, spread: 64, needConnect: true}
-	return cl, nil
+	return &Client{cfg: cfg, auth: &auth{pass: strings.TrimSpace(cfg.Pass), file: cfg.PassFile}}, nil
 }
 
 // HTTP1Only says whether the client carries no HTTP/2 (so no UDP either).
 func (cl *Client) HTTP1Only() bool { return cl.cfg.HTTP1Only }
 
+func (cl *Client) authority() string {
+	return net.JoinHostPort(cl.cfg.Host, strconv.Itoa(cl.cfg.Port))
+}
+
 // Close ends every connection.
 func (cl *Client) Close() {
-	cl.tcp.close()
-	cl.udp.close()
-	cl.warmMu.Lock()
+	cl.h2mu.Lock()
 	cl.closed = true
+	s := cl.h2
+	cl.h2 = nil
+	cl.h2mu.Unlock()
+	if s != nil {
+		s.close("")
+	}
+	cl.udpMu.Lock()
+	u := cl.udp
+	cl.udp = nil
+	cl.udpMu.Unlock()
+	if u != nil {
+		u.fail(errUDPClosed)
+	}
+	cl.warmMu.Lock()
 	for _, hc := range cl.warm {
 		_ = hc.raw.Close()
 	}
 	cl.warm = nil
 	cl.warmMu.Unlock()
+}
+
+func (cl *Client) isClosed() bool {
+	cl.h2mu.Lock()
+	defer cl.h2mu.Unlock()
+	return cl.closed
 }
 
 // DialTCP opens a connection to addr (host:port) through the proxy.
@@ -151,126 +190,193 @@ func (cl *Client) DialTCP(ctx context.Context, addr string) (net.Conn, error) {
 		return cl.dialH1(ctx, target)
 	}
 	if t := cl.h2Down.Load(); t != 0 {
-		if time.Since(time.Unix(0, t)) > h2Retry {
-			cl.probeH2()
+		if time.Since(time.Unix(0, t)) < h2Retry {
+			return cl.dialH1(ctx, target)
 		}
-		return cl.dialH1(ctx, target)
+		cl.h2Down.Store(0)
+		logf("trying HTTP/2 to the proxy again")
 	}
-	t0 := time.Now()
-	s, err := cl.open(ctx, cl.tcp, func(token string) []hpack.HeaderField {
-		return []hpack.HeaderField{
-			{Name: ":method", Value: "CONNECT"},
-			{Name: ":authority", Value: target},
-			{Name: "proxy-authorization", Value: "Bearer " + token, Sensitive: true},
-			{Name: "user-agent", Value: cl.cfg.UserAgent},
+	var last error
+	for attempt := 0; attempt < 3; attempt++ {
+		s, err := cl.session(ctx)
+		if err != nil {
+			if errors.Is(err, errNoH2) {
+				// The proxy (or something on the way) does not take HTTP/2.
+				logf("HTTP/2 to the proxy: %v; HTTP/1.1 for %v", err, h2Retry)
+				cl.h2Down.Store(time.Now().UnixNano())
+				return cl.dialH1(ctx, target)
+			}
+			// No TCP or no TLS: HTTP/1.1 would take the same way, and need it for every tunnel.
+			return nil, err
 		}
-	})
-	if err == nil {
-		cl.h2OK.Store(true)
-		cl.h2Fails.Store(0)
+		token := cl.auth.token()
+		c, err := s.open(ctx, target, token, cl.cfg.UserAgent)
+		if err == nil {
+			s.unanswer.Store(0)
+			cl.h2OK.Store(true)
+			cl.h2Fails.Store(0)
+			return c, nil
+		}
+		last = err
+		switch {
+		case refusedPass(err):
+			if cl.auth.token() != token {
+				continue // a renewed pass came meanwhile
+			}
+			return nil, err
+		case errors.As(err, new(*StatusError)):
+			return nil, err // the proxy's answer about this destination
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case errors.Is(err, ErrNoAnswer):
+			logf("CONNECT %s over HTTP/2: no answer in %v", target, answerLimit)
+			if s.unanswer.Add(1) >= stuckAfter {
+				s.close(fmt.Sprintf("%d CONNECTs in a row were not answered", stuckAfter))
+			}
+			if !cl.h2OK.Load() && cl.h2Fails.Add(1) >= h2GiveUp {
+				logf("HTTP/2 to the proxy carries nothing; HTTP/1.1 for %v", h2Retry)
+				cl.h2Down.Store(time.Now().UnixNano())
+			}
+			// The time that is left goes to HTTP/1.1, which does not share a connection.
+			return cl.dialH1(ctx, target)
+		default:
+			// The connection broke under the stream (closed, going away, reset): a new one.
+			logf("CONNECT %s over HTTP/2: %v", target, err)
+			if connFailure(err) || !s.usable() {
+				s.close("")
+			}
+		}
+	}
+	return nil, last
+}
+
+// session is the HTTP/2 connection of the TCP tunnels: the one there is while it works, else a new one.
+func (cl *Client) session(ctx context.Context) (*h2Session, error) {
+	if s := cl.current(); s != nil {
 		return s, nil
 	}
-	var de *dialError
-	if errors.As(err, &de) || errors.Is(err, ErrNoAnswer) {
-		n := cl.h2Fails.Add(1)
-		logf("CONNECT %s over HTTP/2: %v after %v (%d in a row); trying HTTP/1.1", target, err, time.Since(t0).Round(time.Millisecond), n)
-		if n >= 2 {
-			// HTTP/2 does not work with this proxy (or from here): the next ones go the other way too, for a while.
-			logf("HTTP/2 to the proxy is not used for %v", h2Retry)
-			cl.h2Down.Store(time.Now().UnixNano())
-		}
-		// (The caller's time may be gone; HTTP/1.1 then gets what is left, or none.)
-		return cl.dialH1(ctx, target)
+	cl.h2dial.Lock()
+	defer cl.h2dial.Unlock()
+	if s := cl.current(); s != nil {
+		return s, nil
 	}
-	logf("CONNECT %s over HTTP/2: %v", target, err)
-	return nil, err
+	s, err := cl.dialH2(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cl.h2mu.Lock()
+	if cl.closed {
+		cl.h2mu.Unlock()
+		s.close("")
+		return nil, net.ErrClosed
+	}
+	cl.h2 = s
+	cl.h2mu.Unlock()
+	return s, nil
 }
 
-// probeH2 looks, in the background, whether HTTP/2 works now, and goes back to it when it does.
-func (cl *Client) probeH2() {
-	if !cl.probing.CompareAndSwap(false, true) {
-		return
+func (cl *Client) current() *h2Session {
+	cl.h2mu.Lock()
+	defer cl.h2mu.Unlock()
+	if cl.h2 != nil && cl.h2.usable() {
+		return cl.h2
 	}
-	go func() {
-		defer cl.probing.Store(false)
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		c, err := cl.dial(ctx, false)
+	return nil
+}
+
+// DialUDP opens a flow to host:port through the proxy.
+func (cl *Client) DialUDP(ctx context.Context, host string, port int) (*UDPConn, error) {
+	if !UDPPortAllowed(port) {
+		return nil, errors.New("the proxy of Mozilla does not carry UDP to this port")
+	}
+	if cl.cfg.HTTP1Only {
+		return nil, errors.New("UDP needs HTTP/2 to the proxy")
+	}
+	var last error
+	for attempt := 0; attempt < 3; attempt++ {
+		c, err := cl.udpConn(ctx)
 		if err != nil {
-			cl.h2Down.Store(time.Now().UnixNano())
-			return
+			return nil, err
 		}
-		c.fail(errors.New("probe"))
-		logf("HTTP/2 to the proxy works again")
-		cl.h2Down.Store(0)
-	}()
+		token := cl.auth.token()
+		u, err := c.open(ctx, cl.authority(), host, port, token, cl.cfg.UserAgent)
+		if err == nil {
+			return u, nil
+		}
+		last = err
+		switch {
+		case refusedPass(err):
+			if cl.auth.token() != token {
+				continue
+			}
+			return nil, err
+		case errors.As(err, new(*StatusError)), errors.Is(err, ErrNoAnswer):
+			return nil, err
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case errors.Is(err, ErrBusy):
+			cl.udpMu.Lock()
+			if cl.udp == c {
+				cl.udp = nil // a new one for the next flows; this one ends with its own
+			}
+			cl.udpMu.Unlock()
+		default:
+			c.fail(err)
+		}
+	}
+	return nil, last
 }
 
-// dialH1 opens a connection to target with an HTTP/1.1 CONNECT through the proxy.
+// udpConn is the connection of the UDP flows: the one there is while it takes streams, else a new one.
+func (cl *Client) udpConn(ctx context.Context) (*udpConn, error) {
+	get := func() *udpConn {
+		cl.udpMu.Lock()
+		defer cl.udpMu.Unlock()
+		if cl.udp != nil && cl.udp.usable() {
+			return cl.udp
+		}
+		return nil
+	}
+	if c := get(); c != nil {
+		return c, nil
+	}
+	cl.udpDl.Lock()
+	defer cl.udpDl.Unlock()
+	if c := get(); c != nil {
+		return c, nil
+	}
+	c, err := cl.dialUDPConn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if cl.isClosed() {
+		c.fail(errUDPClosed)
+		return nil, net.ErrClosed
+	}
+	cl.udpMu.Lock()
+	cl.udp = c
+	cl.udpMu.Unlock()
+	return c, nil
+}
+
+// ---------------------------------------------------------------- HTTP/1.1
+
+// dialH1 opens a connection to target with an HTTP/1.1 CONNECT through the proxy, on a TLS connection of its own.
 func (cl *Client) dialH1(ctx context.Context, target string) (net.Conn, error) {
 	var last error
-	t0 := time.Now()
 	for attempt := 0; attempt < 2; attempt++ {
 		token := cl.auth.token()
 		c, err := cl.connectH1(ctx, target, token)
 		if err == nil {
-			logf("HTTP/1.1 CONNECT %s: 200 after %v", target, time.Since(t0).Round(time.Millisecond))
-			return &tracedConn{Conn: c, target: target, t0: time.Now()}, nil
+			return c, nil
 		}
 		last = err
-		var se *StatusError
-		if !(errors.As(err, &se) && (se.Code == 401 || se.Code == 403 || se.Code == 407) && cl.auth.token() != token) {
+		if !refusedPass(err) || cl.auth.token() == token {
 			break
 		}
 	}
-	logf("HTTP/1.1 CONNECT %s: %v (after %v)", target, last, time.Since(t0).Round(time.Millisecond))
+	logf("HTTP/1.1 CONNECT %s: %v", target, last)
 	return nil, last
-}
-
-// tracedConn is a tunnel through the proxy that says in the log how it went: when the first bytes came back, how it ended, how
-// much went each way. (To see where a site is cut: the proxy, or the site behind it.)
-type tracedConn struct {
-	net.Conn
-	target   string
-	t0       time.Time
-	up, down atomic.Int64
-	first    atomic.Bool
-	done     sync.Once
-}
-
-func (c *tracedConn) Read(p []byte) (int, error) {
-	n, err := c.Conn.Read(p)
-	if n > 0 {
-		c.down.Add(int64(n))
-		if c.first.CompareAndSwap(false, true) {
-			logf("tunnel %s: first bytes after %v", c.target, time.Since(c.t0).Round(time.Millisecond))
-		}
-	}
-	if err != nil {
-		c.end("read: " + err.Error())
-	}
-	return n, err
-}
-
-func (c *tracedConn) Write(p []byte) (int, error) {
-	n, err := c.Conn.Write(p)
-	c.up.Add(int64(n))
-	if err != nil {
-		c.end("write: " + err.Error())
-	}
-	return n, err
-}
-
-func (c *tracedConn) Close() error {
-	c.end("closed here")
-	return c.Conn.Close()
-}
-
-func (c *tracedConn) end(why string) {
-	c.done.Do(func() {
-		logf("tunnel %s ended (%s) after %v: %d bytes sent, %d received", c.target, why,
-			time.Since(c.t0).Round(time.Millisecond), c.up.Load(), c.down.Load())
-	})
 }
 
 // h1conn is a connection to the proxy with its TLS up, before any CONNECT.
@@ -285,8 +391,7 @@ func (cl *Client) connectH1(ctx context.Context, target, token string) (net.Conn
 	if hc := cl.takeWarm(); hc != nil {
 		cl.warmUp()
 		c, err := cl.connectOn(ctx, hc, target, token)
-		var se *StatusError
-		if err == nil || errors.As(err, &se) {
+		if err == nil || errors.As(err, new(*StatusError)) {
 			return c, err
 		}
 		// The proxy had closed it while it waited: a new one.
@@ -314,11 +419,15 @@ func (cl *Client) takeWarm() *h1conn {
 		got = hc
 		break
 	}
+	keep := cl.warm[:0]
 	for _, hc := range cl.warm {
 		if time.Since(hc.at) > warmMaxAge {
 			_ = hc.raw.Close()
+		} else {
+			keep = append(keep, hc)
 		}
 	}
+	cl.warm = keep
 	return got
 }
 
@@ -326,7 +435,7 @@ func (cl *Client) takeWarm() *h1conn {
 func (cl *Client) warmUp() {
 	cl.warmMu.Lock()
 	n := warmTarget - len(cl.warm) - cl.warming
-	if cl.closed || n <= 0 {
+	if n <= 0 || cl.isClosed() {
 		cl.warmMu.Unlock()
 		return
 	}
@@ -334,10 +443,12 @@ func (cl *Client) warmUp() {
 	cl.warmMu.Unlock()
 	for i := 0; i < n; i++ {
 		go func() {
-			hc, err := cl.openH1(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			hc, err := cl.openH1(ctx)
+			cancel()
 			cl.warmMu.Lock()
 			cl.warming--
-			if err != nil || cl.closed {
+			if err != nil || cl.isClosed() {
 				cl.warmMu.Unlock()
 				if hc != nil {
 					_ = hc.raw.Close()
@@ -354,36 +465,17 @@ func (cl *Client) warmUp() {
 func (cl *Client) openH1(ctx context.Context) (*h1conn, error) {
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	var d net.Dialer
-	raw, err := d.DialContext(dctx, "tcp", cl.authority())
+	tc, wc, err := cl.dialTLS(dctx, alpnH1)
 	if err != nil {
-		return nil, &dialError{"tcp", err}
+		return nil, err
 	}
-	if t, ok := raw.(*net.TCPConn); ok {
-		_ = t.SetNoDelay(true)
-		_ = t.SetKeepAlive(true)
-		_ = t.SetKeepAlivePeriod(20 * time.Second)
-	}
-	var nc net.Conn = raw
-	if cl.cfg.Frag {
-		nc = &fragConn{Conn: raw}
-	}
-	if dl, ok := dctx.Deadline(); ok {
-		_ = raw.SetDeadline(dl)
-	}
-	tc, err := cl.handshake(dctx, nc, []string{"http/1.1"})
-	if err != nil {
-		_ = raw.Close()
-		return nil, &dialError{"tls", err}
-	}
-	_ = raw.SetDeadline(time.Time{})
-	return &h1conn{raw: raw, tc: tc, at: time.Now()}, nil
+	return &h1conn{raw: wc, tc: tc, at: time.Now()}, nil
 }
 
 // connectOn sends the CONNECT for target on a connection that is ready and reads the answer.
 func (cl *Client) connectOn(ctx context.Context, hc *h1conn, target, token string) (net.Conn, error) {
 	raw, tc := hc.raw, hc.tc
-	dl := time.Now().Add(15 * time.Second)
+	dl := time.Now().Add(answerLimit)
 	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
 		dl = d
 	}
@@ -400,7 +492,7 @@ func (cl *Client) connectOn(ctx context.Context, hc *h1conn, target, token strin
 		_ = raw.Close()
 		return nil, &dialError{"answer", err}
 	}
-	if resp.StatusCode != 200 {
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		_ = raw.Close()
 		return nil, &StatusError{Code: resp.StatusCode}
 	}
@@ -418,42 +510,6 @@ type bufConn struct {
 }
 
 func (b *bufConn) Read(p []byte) (int, error) { return b.br.Read(p) }
-
-func (cl *Client) authority() string {
-	return net.JoinHostPort(cl.cfg.Host, strconv.Itoa(cl.cfg.Port))
-}
-
-// open runs a request on a connection of p, with the current pass, and again with a newer one when the proxy refused the
-// pass and the file has one, or on another connection when this one cannot take it.
-func (cl *Client) open(ctx context.Context, p *pool, fields func(token string) []hpack.HeaderField) (*stream, error) {
-	var last error
-	for attempt := 0; attempt < 4; attempt++ {
-		c, err := p.acquire(ctx)
-		if err != nil {
-			return nil, err
-		}
-		token := cl.auth.token()
-		s, err := c.open(ctx, fields(token))
-		if err == nil {
-			return s, nil
-		}
-		last = err
-		var se *StatusError
-		switch {
-		case errors.As(err, &se) && (se.Code == 401 || se.Code == 403 || se.Code == 407):
-			if cl.auth.token() == token {
-				return nil, err
-			}
-		case errors.Is(err, ErrBusy) || !c.alive():
-		default:
-			return nil, err
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-	}
-	return nil, last
-}
 
 // ---------------------------------------------------------------- the pass
 
@@ -482,203 +538,4 @@ func (a *auth) token() string {
 		return a.cur
 	}
 	return a.pass
-}
-
-// ---------------------------------------------------------------- the pool
-
-// pool keeps connections to the proxy and gives out the one with the fewest streams, opening another (up to max) when every
-// one has [spread] streams, so that a few downloads each have a connection and the proxy's own congestion control to themselves.
-type pool struct {
-	cl          *Client
-	max         int
-	spread      int
-	needConnect bool
-
-	dialMu sync.Mutex
-	mu     sync.Mutex
-	conns  []*conn
-	closed bool
-}
-
-func (p *pool) close() {
-	p.mu.Lock()
-	p.closed = true
-	conns := p.conns
-	p.conns = nil
-	p.mu.Unlock()
-	for _, c := range conns {
-		c.fail(errors.New("closed"))
-	}
-}
-
-// best is the connection with the fewest streams among those that take one and have fewer than limit (limit 0: any).
-func (p *pool) best(limit int) *conn {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	live := p.conns[:0]
-	var best *conn
-	bestLoad := 0
-	for _, c := range p.conns {
-		if !c.alive() {
-			continue
-		}
-		live = append(live, c)
-		if !c.usable(p.needConnect) {
-			continue
-		}
-		l := c.load()
-		if limit > 0 && l >= limit {
-			continue
-		}
-		if best == nil || l < bestLoad {
-			best, bestLoad = c, l
-		}
-	}
-	p.conns = live
-	return best
-}
-
-func (p *pool) acquire(ctx context.Context) (*conn, error) {
-	if c := p.best(p.spread); c != nil {
-		return c, nil
-	}
-	p.dialMu.Lock()
-	defer p.dialMu.Unlock()
-	if c := p.best(p.spread); c != nil {
-		return c, nil
-	}
-	if !p.needConnect && p.cl.h2Down.Load() != 0 {
-		// Found not to work while this one waited for its turn.
-		return nil, &dialError{"h2", errors.New("HTTP/2 to the proxy does not work")}
-	}
-	p.mu.Lock()
-	full := len(p.conns) >= p.max
-	p.mu.Unlock()
-	if full {
-		if c := p.best(0); c != nil {
-			return c, nil
-		}
-	}
-	c, err := p.cl.dial(ctx, p.needConnect)
-	if err != nil {
-		return nil, err
-	}
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		c.fail(errors.New("closed"))
-		return nil, errors.New("closed")
-	}
-	p.conns = append(p.conns, c)
-	p.mu.Unlock()
-	return c, nil
-}
-
-// dial connects to the proxy, does TLS with the hello of Firefox and runs HTTP/2.
-func (cl *Client) dial(ctx context.Context, needConnect bool) (*conn, error) {
-	t0 := time.Now()
-	dctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	var d net.Dialer
-	raw, err := d.DialContext(dctx, "tcp", cl.authority())
-	if err != nil {
-		return nil, &dialError{"tcp", err}
-	}
-	if t, ok := raw.(*net.TCPConn); ok {
-		_ = t.SetNoDelay(true)
-		_ = t.SetKeepAlive(true)
-		_ = t.SetKeepAlivePeriod(20 * time.Second)
-	}
-	var nc net.Conn = raw
-	if cl.cfg.Frag {
-		nc = &fragConn{Conn: raw}
-	}
-	// (A handshake that is not finished in time is cut by the deadline: the context alone does not stop a read.)
-	if dl, ok := dctx.Deadline(); ok {
-		_ = raw.SetDeadline(dl)
-	}
-	tc, err := cl.handshake(dctx, nc, []string{"h2"})
-	if err != nil {
-		_ = raw.Close()
-		return nil, &dialError{"tls", err}
-	}
-	tTLS := time.Since(t0)
-	_ = raw.SetDeadline(time.Time{})
-	c, err := newConn(tc)
-	if err != nil {
-		_ = raw.Close()
-		return nil, &dialError{"preface", err}
-	}
-	rctx, rcancel := context.WithTimeout(dctx, 4*time.Second)
-	defer rcancel()
-	if err := c.waitReady(rctx); err != nil {
-		c.fail(err)
-		return nil, &dialError{"settings", err}
-	}
-	if needConnect && !c.connectOK {
-		c.fail(ErrNoConnectProtocol)
-		return nil, ErrNoConnectProtocol
-	}
-	logf("HTTP/2 to the proxy is up (TLS %v, settings %v, extended CONNECT %v)", tTLS.Round(time.Millisecond), time.Since(t0).Round(time.Millisecond), c.connectOK)
-	return c, nil
-}
-
-// handshake does TLS with the hello of Firefox, asking for [alpn].
-func (cl *Client) handshake(ctx context.Context, nc net.Conn, alpn []string) (net.Conn, error) {
-	uc := utls.UClient(nc, &utls.Config{ServerName: cl.cfg.Host, InsecureSkipVerify: cl.cfg.Insecure}, utls.HelloCustom)
-	spec, err := utls.UTLSIdToSpec(utls.HelloFirefox_Auto)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range spec.Extensions {
-		if a, ok := e.(*utls.ALPNExtension); ok {
-			a.AlpnProtocols = alpn
-		}
-	}
-	if err := uc.ApplyPreset(&spec); err != nil {
-		return nil, err
-	}
-	if err := uc.HandshakeContext(ctx); err != nil {
-		return nil, err
-	}
-	if p := uc.ConnectionState().NegotiatedProtocol; p != alpn[0] {
-		return nil, fmt.Errorf("the proxy did not take %s (it chose %q)", alpn[0], p)
-	}
-	return uc, nil
-}
-
-// fragConn writes the first thing written to it (the hello of TLS) as two records that are sent apart, so that a filter that
-// reads the name in the first packet finds only the start of the hello.
-type fragConn struct {
-	net.Conn
-	once sync.Once
-}
-
-func (f *fragConn) Write(b []byte) (int, error) {
-	first := false
-	f.once.Do(func() { first = true })
-	if !first || len(b) < 10 || b[0] != 0x16 {
-		return f.Conn.Write(b)
-	}
-	body := b[5:]
-	cut := len(body) / 2
-	if cut > 40 {
-		cut = 40
-	}
-	if cut < 1 {
-		return f.Conn.Write(b)
-	}
-	rec := func(part []byte) []byte {
-		out := make([]byte, 0, 5+len(part))
-		out = append(out, b[0], b[1], b[2], byte(len(part)>>8), byte(len(part)))
-		return append(out, part...)
-	}
-	if _, err := f.Conn.Write(rec(body[:cut])); err != nil {
-		return 0, err
-	}
-	time.Sleep(15 * time.Millisecond)
-	if _, err := f.Conn.Write(rec(body[cut:])); err != nil {
-		return 0, err
-	}
-	return len(b), nil
 }

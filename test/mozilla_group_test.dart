@@ -549,7 +549,7 @@ void main() {
         expect(m['pass'], pass);
         expect(m['pass_file'], '/data/mozilla_pass.txt');
         expect(m['frag'], isTrue);
-        expect(m['h2'], isFalse);
+        expect(m['h2'], isTrue);
       });
 
       test('engine=http and the computers without the helper keep the outbound of the core', () {
