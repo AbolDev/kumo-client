@@ -282,6 +282,13 @@ void main() {
                 lookup: look2, xray: false, ovpnBeside: true);
         expect(plan([masque.link]).blocked, isFalse);
         expect(plan([masque.link], [b.link]).issues.single.problem, ChainProblem.otherCore);
+        // In the proxy mode (no tunnel of the phone, so not OpenVPN's own service): an Xray of its own before OpenVPN the helper.
+        final proxy = planChain(udp, ChainPath([masque.link], const [], ChainSource.group, ChainSource.config),
+            lookup: look2, xray: false, manyHelpers: true, ovpnHelpers: true);
+        expect(proxy.blocked, isFalse);
+        expect(proxy.leadAt, 0);
+        expect(proxy.helperAt, 1);
+        expect(proxy.leadUpstream, isFalse);
       });
       test('two programs on the phone: a server only Xray carries, or one of kumo-dns, before it with servers after it', () {
         final masque = ProxyConfig(link: 'masque://m', protocol: 'masque', name: 'mq', host: 'm', port: 443, outbound: const {},

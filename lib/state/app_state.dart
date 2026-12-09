@@ -681,7 +681,9 @@ class AppState extends ChangeNotifier {
   /// sheet checks with this too, so that it says what a connection would do.
   ChainPlan planChainHere(ProxyConfig c, ChainPath path, {required bool xray, bool group = false}) =>
       planChain(c, path,
-          lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains, ovpnBeside: Platform.isAndroid,
+          lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains,
+          // (OpenVPN's own service is a tunnel of the whole phone: in the proxy mode it is the core's helper, see the connection.)
+          ovpnBeside: Platform.isAndroid && net.tun,
           manyHelpers: Platform.isAndroid || Platform.isWindows,
           ovpnHelpers: Platform.isAndroid);
 
@@ -3617,8 +3619,9 @@ class AppState extends ChangeNotifier {
       }
       // On the phone the OpenVPN program is the whole connection (its own service, no sing-box), when nothing is after it and the
       // servers before it, if any, can be carried beside it (see ovpnServiceCarries). Otherwise the core takes the tunnel and OpenVPN
-      // is its helper, below.
-      if (Platform.isAndroid && chosen.length == 1 && chosen.first.isOpenVpn) {
+      // is its helper, below. That service is a tunnel of the whole phone: with the tunnel off (a local proxy only) OpenVPN is the
+      // core's helper too, and only what is set to use the proxy goes through it.
+      if (Platform.isAndroid && net.tun && chosen.length == 1 && chosen.first.isOpenVpn) {
         final p = chainPlanOf(chosen.first, xray: false);
         if (p.exit.isEmpty && ovpnServiceCarries(p.entry)) {
           await _startOpenVpnAndroid(chosen.first);
