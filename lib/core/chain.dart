@@ -1,4 +1,3 @@
-import 'dns_tunnel.dart' show dnsTunnelKey;
 import 'proxy_config.dart';
 
 // Proxy chains: the traffic of a server goes through other servers on the way in (before it), on the way out (after it), or both.
