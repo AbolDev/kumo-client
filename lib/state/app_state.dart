@@ -1757,7 +1757,9 @@ class AppState extends ChangeNotifier {
       log('The saved clean-IP configs were skipped: $e');
     }
     try {
-      vpnGateGroup.configs.addAll(await parseLinksOff(((j['vpngate'] ?? const []) as List).cast<String>()));
+      // (Without the speed that earlier versions kept in the names.)
+      vpnGateGroup.configs.addAll(await parseLinksOff(
+          [for (final l in ((j['vpngate'] ?? const []) as List).cast<String>()) withoutVpnGateSpeed(l)]));
     } catch (e) {
       log('The saved VPN Gate servers were skipped: $e');
     }
@@ -1765,7 +1767,7 @@ class AppState extends ChangeNotifier {
     final oldGate = [for (final c in manual.configs) if (c.isOpenVpn && c.name.contains(vpnGateMark)) c];
     if (oldGate.isNotEmpty) {
       manual.configs.removeWhere(oldGate.contains);
-      for (final c in oldGate) {
+      for (final c in await parseLinksOff([for (final c in oldGate) withoutVpnGateSpeed(c.link)])) {
         if (!vpnGateGroup.configs.any((e) => e.link == c.link)) vpnGateGroup.configs.add(c);
       }
     }
@@ -1831,6 +1833,11 @@ class AppState extends ChangeNotifier {
       if (selected == null && inGroup == warpGroup.id) selected = warp.config;
       // A Firefox VPN server's link holds its pass, which was renewed since: the place in use is the chosen one.
       if (selected == null && inGroup == mozillaGroup.id) selected = mozilla.config;
+      // A VPN Gate server saved with the speed in its name (earlier versions): the same one without it.
+      if (selected == null && link != null && link.contains(vpnGateMark.replaceAll(' ', '%20'))) {
+        final clean = withoutVpnGateSpeed(link);
+        selected = vpnGateGroup.configs.where((c) => c.link == clean).firstOrNull;
+      }
     } catch (_) {
       // missing or corrupt store: start fresh
     }

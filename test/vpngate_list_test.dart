@@ -18,6 +18,18 @@ void main() {
     expect(configs.map((c) => c.key).toSet().length, configs.length);
   });
 
+  test('the speed VPN Gate measured is not kept in the names', () {
+    final text = File('test/data_vpngate_sample.txt').readAsStringSync();
+    for (final c in parseLinks([for (final l in extractLinks(text)) withoutVpnGateSpeed(l)])) {
+      expect(c.isOpenVpn, isTrue);
+      expect(c.name, contains(vpnGateMark));
+      expect(c.name, isNot(contains('Mbps')));
+    }
+    expect(withoutVpnGateSpeed('openvpn://x#%F0%9F%87%AF%F0%9F%87%B5%20VPN%20Gate%20JP%20707%20Mbps'),
+        'openvpn://x#%F0%9F%87%AF%F0%9F%87%B5%20VPN%20Gate%20JP');
+    expect(withoutVpnGateSpeed('openvpn://x#VPN Gate KG 54 Mbps'), 'openvpn://x#VPN Gate KG');
+  });
+
   test('the list is fetched from GitHub and its mirrors, not from vpngate.net', () {
     expect(kVpnGateSources, isNotEmpty);
     expect(kVpnGateSources.any((s) => s.contains('vpngate.net')), isFalse);

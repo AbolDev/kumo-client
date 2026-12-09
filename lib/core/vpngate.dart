@@ -14,4 +14,14 @@ const kVpnGateSources = <String>[
 /// refresh can replace the earlier ones).
 const vpnGateMark = 'VPN Gate';
 
-Future<List<String>> fetchVpnGate() async => (await fetchFromSources(sources: kVpnGateSources)).links;
+Future<List<String>> fetchVpnGate() async =>
+    [for (final l in (await fetchFromSources(sources: kVpnGateSources)).links) withoutVpnGateSpeed(l)];
+
+/// The link of a VPN Gate server without the speed at the end of its name ("VPN Gate JP 291 Mbps" becomes "VPN Gate JP"):
+/// it is what VPN Gate once measured, not what the user gets.
+String withoutVpnGateSpeed(String link) {
+  final hash = link.lastIndexOf('#');
+  if (hash < 0) return link;
+  final name = link.substring(hash + 1).replaceFirst(RegExp(r'(%20|\+| )+\d+(\.\d+)?(%20|\+| )*Mbps$', caseSensitive: false), '');
+  return '${link.substring(0, hash + 1)}$name';
+}
