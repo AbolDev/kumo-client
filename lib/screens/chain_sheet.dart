@@ -696,7 +696,7 @@ class _HopPickerState extends State<_HopPicker> {
     final q = query.trim().toLowerCase();
     final groups = [
       for (final g in state.groups)
-        if (g.kind != GroupKind.warp && g.kind != GroupKind.mozilla) g,
+        if (g.kind != GroupKind.warp) g, // (WARP has a group of its own below)
     ];
     var results = 0;
     var resultGroups = 0;

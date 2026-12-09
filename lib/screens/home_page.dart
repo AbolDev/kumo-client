@@ -2187,11 +2187,9 @@ class _GroupHeader extends StatelessWidget {
                     PopupMenuItem(
                         value: _GroupAction.info,
                         child: _MenuRow(Icons.info_outline, tr(context, 'subInfo'))),
-                    // (The servers of Mozilla's proxy are carried by a program of their own: no chain for them.)
-                    if (group.kind == GroupKind.warp)
-                      PopupMenuItem(
-                          value: _GroupAction.chain,
-                          child: _MenuRow(Icons.alt_route, tr(context, 'chainMenuGroup'))),
+                    PopupMenuItem(
+                        value: _GroupAction.chain,
+                        child: _MenuRow(Icons.alt_route, tr(context, 'chainMenuGroup'))),
                     if (group.kind == GroupKind.warp)
                       PopupMenuItem(
                           value: _GroupAction.warpOff,
