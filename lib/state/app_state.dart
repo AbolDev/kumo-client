@@ -771,7 +771,15 @@ class AppState extends ChangeNotifier {
   String? freeSocksNumber(ServerGroup g) => _freeSocksKeep[g.id]?['number'];
 
   /// The way of connecting the key of the account was last set to by the app (the default one is WebSocket).
+  /// `unknown` for an account whose number the user typed (what its key is set to was not seen by the app).
   String freeSocksMethod(ServerGroup g) => _freeSocksKeep[g.id]?['method'] ?? 'websocket';
+
+  /// Keeps the number the user typed for an account the app did not make (a link that was added), so the app can sign in to it.
+  void setFreeSocksNumber(ServerGroup g, String number) {
+    _freeSocksKeep[g.id] = {'number': number, 'method': _freeSocksKeep[g.id]?['method'] ?? 'unknown'};
+    _saveFreeSocksKeep();
+    notifyListeners();
+  }
 
   /// Notes that the key of [g] was switched to [method] on the site, and loads the servers of the new way.
   Future<void> setFreeSocksMethod(ServerGroup g, String method) async {

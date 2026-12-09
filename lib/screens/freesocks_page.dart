@@ -7,7 +7,7 @@ import '../l10n/extra.dart';
 import '../l10n/strings.dart';
 import '../state/app_state.dart';
 import '../widgets/option_tile.dart' show SettingsCard, SettingsHeading, SettingsScaffold, TonalCard;
-import '../widgets/prompt_dialog.dart' show showConfirm;
+import '../widgets/prompt_dialog.dart' show showConfirm, showPrompt;
 import 'freesocks_web_page.dart' show runFreeSocks;
 import 'share_sheet.dart' show ToastKind, toast;
 import 'update_dialog.dart' show openLink;
@@ -119,10 +119,22 @@ class _FreeSocksPageState extends State<FreeSocksPage> {
   /// Asks which way of connecting the account should use, then signs in to the site with the saved number and switches the key.
   Future<void> _changeMethod(ServerGroup g) async {
     if (_busy) return;
-    final number = widget.state.freeSocksNumber(g);
+    var number = widget.state.freeSocksNumber(g);
     if (number == null) {
-      toast(context, tr(context, 'fsNoNumber'), kind: ToastKind.info);
-      return;
+      // An account added by its link: the app has no number to sign in with, so it asks for the one the user saved.
+      final typed = await showPrompt(
+        context,
+        title: tr(context, 'fsNumberTitle'),
+        message: tr(context, 'fsNumberAsk'),
+        label: tr(context, 'fsNumberLabel'),
+        hint: '1234 5678 9012 3456 7890 1234 5678 9012',
+        keyboard: TextInputType.number,
+        icon: Icons.key_outlined,
+        check: (v) async => v.replaceAll(RegExp(r'\D'), '').length == 32 ? null : tr(context, 'fsNumberBad'),
+      );
+      if (typed == null || !mounted) return;
+      number = typed.replaceAll(RegExp(r'\D'), '');
+      widget.state.setFreeSocksNumber(g, number);
     }
     final current = widget.state.freeSocksMethod(g);
     final picked = await showModalBottomSheet<String>(
@@ -185,7 +197,7 @@ class _FreeSocksPageState extends State<FreeSocksPage> {
     final hasNumber = widget.state.freeSocksNumber(g) != null;
     final parts = [
       tr(context, 'freesocksServers', {'n': '${g.configs.length}'}),
-      if (hasNumber) _methodName(context, widget.state.freeSocksMethod(g)),
+      if (hasNumber && widget.state.freeSocksMethod(g) != 'unknown') _methodName(context, widget.state.freeSocksMethod(g)),
       if (info != null && !info.unlimitedData)
         tr(context, 'freesocksUsage', {'used': ltr(formatBytes(info.used)), 'total': ltr(formatBytes(info.total))}),
       if (active) tr(context, 'freesocksInUse'),
