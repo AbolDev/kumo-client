@@ -176,9 +176,21 @@ enum ChainProblem {
   /// A hop is not a valid link (or WARP is not set up).
   unreadable,
 
-  /// The server or a hop is carried by a program of its own (OpenVPN, AmneziaWG on a computer, DNS tunnels, Mozilla's proxy),
-  /// which has no way to be put in a chain.
+  /// A hop is carried by a program of its own (OpenVPN, AmneziaWG on a computer, DNS tunnels, Mozilla's proxy): it cannot be
+  /// a hop (such a server can have a chain of its own, but only the hops after it).
   cannotChain,
+
+  /// The server is carried by a program of its own and has hops set before it for this very server.
+  aloneEntry,
+
+  /// The server sends noise straight to its address (WireGuard with noise), so nothing can be before it: it is first in the path.
+  noiseEntry,
+
+  /// A hop sends noise straight to its address: it can only be the first of a path, not a hop.
+  noiseHop,
+
+  /// A hop needs UDP and the server is carried over a tunnel that only carries TCP.
+  udpHop,
 
   /// The server runs on one core and the hop can only be carried by the other.
   otherCore,
@@ -215,27 +227,45 @@ class ChainPlan {
 /// Reads a hop into a server ([chainWarp] into the way of WARP in use); null when it cannot be.
 typedef HopLookup = ProxyConfig? Function(String hop);
 
-/// The `_via` and `_noise` keys of an Xray outbound of the app's own making (see singbox_config.dart): outbounds with their own
-/// second layer, which a hop cannot be.
-const _xrayLayerKeys = ['_via', '_noise'];
+/// Whether an Xray outbound of the app's own making (see singbox_config.dart) sends noise straight to its address, on its own
+/// or on the outer tunnel under `_via` (WireGuard with noise, WARP): its packets then do not go through a hop before it.
+bool _hasNoise(Map<String, dynamic> o) {
+  if (o.containsKey('_noise')) return true;
+  final via = o['_via'];
+  return via is Map && via.containsKey('_noise');
+}
 
-bool _carriedAlone(ProxyConfig c) => c.isOpenVpn || c.viaAwgHelper || c.isDnsTunnel || c.isMozilla;
+/// The protocols that run over UDP, which a tunnel that only carries TCP does not pass.
+const _udpTypes = {'hysteria2', 'hysteria', 'tuic', 'wireguard', 'amneziawg'};
 
-/// Whether [c] can be in a chain (or have one): not one that a program of its own carries.
-bool chainable(ProxyConfig c) => !_carriedAlone(c);
+bool _needsUdp(ProxyConfig c) => [c.outbound, ...c.inner].any((o) => _udpTypes.contains(o['type']));
+
+/// A server that a program of its own carries (OpenVPN, AmneziaWG on a computer, a DNS tunnel, Mozilla's proxy). The core does
+/// not dial it: it sends the traffic to that program, so nothing can be put before it, but the servers it leaves through are
+/// dialled over it, by the core.
+bool carriedAlone(ProxyConfig c) => c.isOpenVpn || c.viaAwgHelper || c.isDnsTunnel || c.isMozilla;
+
+/// Whether [c] can be a hop of a chain: not one that a program of its own carries.
+bool chainable(ProxyConfig c) => !carriedAlone(c);
 
 /// Reads [path] for [server] and checks it. [xray] is true when [server] is carried by Xray (one server on its own, on that
 /// core), where every hop must be carried by it too; otherwise the core is sing-box.
+///
+/// A server that a program of its own carries (see [carriedAlone]) has only the hops after it, dialled by sing-box (what the app or
+/// a group says for the hops before it does not reach such a server; only a chain set for the server itself is an error).
 ChainPlan planChain(ProxyConfig server, ChainPath path, {required HopLookup lookup, required bool xray}) {
   if (path.isEmpty) return ChainPlan.none;
   final issues = <ChainIssue>[];
-  if (_carriedAlone(server)) {
-    // What the app or a group says for all its servers does not reach one that has no way to be chained (it goes out as it
-    // is); only a chain set for this very server is an error.
-    final own = path.beforeFrom == ChainSource.config || path.afterFrom == ChainSource.config;
-    return own ? const ChainPlan(issues: [ChainIssue(ChainProblem.cannotChain)]) : ChainPlan.none;
+  final alone = carriedAlone(server);
+  final before = alone ? const <String>[] : path.before;
+  if (alone && path.before.isNotEmpty && path.beforeFrom == ChainSource.config) {
+    issues.add(const ChainIssue(ChainProblem.aloneEntry));
   }
-  if (path.hops > chainMaxNodes - 1) issues.add(const ChainIssue(ChainProblem.tooLong));
+  // What the hops are carried by: Xray for a server on Xray, else sing-box (always so behind a program of its own).
+  final byXray = xray && !alone;
+  // A tunnel of DNS (or Mozilla's proxy) carries TCP only.
+  final tcpOnly = server.isDnsTunnel || server.isMozilla;
+  if (before.length + path.after.length > chainMaxNodes - 1) issues.add(const ChainIssue(ChainProblem.tooLong));
   final seen = <String>{server.link};
   ProxyConfig? read(String hop) {
     final c = lookup(hop);
@@ -247,28 +277,37 @@ ChainPlan planChain(ProxyConfig server, ChainPath path, {required HopLookup look
       issues.add(ChainIssue(ChainProblem.loop, hop));
       return null;
     }
-    if (_carriedAlone(c)) {
+    if (carriedAlone(c)) {
       issues.add(ChainIssue(ChainProblem.cannotChain, hop));
       return null;
     }
-    if (xray) {
+    if (byXray) {
       final o = c.xrayOutbound;
-      if (o == null || _xrayLayerKeys.any(o.containsKey)) {
+      if (o == null) {
         issues.add(ChainIssue(ChainProblem.otherCore, hop));
+        return null;
+      }
+      if (_hasNoise(o)) {
+        issues.add(ChainIssue(ChainProblem.noiseHop, hop));
         return null;
       }
     } else if (!c.canSingBox) {
       issues.add(ChainIssue(ChainProblem.otherCore, hop));
       return null;
     }
+    if (tcpOnly && _needsUdp(c)) {
+      issues.add(ChainIssue(ChainProblem.udpHop, hop));
+      return null;
+    }
     return c;
   }
 
-  final entry = path.before.map(read).whereType<ProxyConfig>().toList();
+  final entry = before.map(read).whereType<ProxyConfig>().toList();
   final exit = path.after.map(read).whereType<ProxyConfig>().toList();
-  // With an Xray server that has a second layer of its own the chain would need a third; it is not built.
-  if (xray && server.xrayOutbound != null && _xrayLayerKeys.any(server.xrayOutbound!.containsKey)) {
-    issues.add(const ChainIssue(ChainProblem.cannotChain));
+  // A server with noise sends it to its address by itself, so it must be the first in the path.
+  final own = server.xrayOutbound;
+  if (byXray && entry.isNotEmpty && own != null && _hasNoise(own)) {
+    issues.add(const ChainIssue(ChainProblem.noiseEntry));
   }
   return ChainPlan(entry: entry, exit: exit, issues: issues);
 }

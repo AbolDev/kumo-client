@@ -60,6 +60,9 @@ String chainSummary(BuildContext context, ChainRule rule, {String empty = 'chain
   return p.isEmpty ? tr(context, 'chainNoneSet') : chainLine(p);
 }
 
+/// [p] without the hops before the server (it has none: a program of its own carries it).
+ChainPath _afterOnly(ChainPath p) => ChainPath(const [], p.after, ChainSource.none, p.afterFrom);
+
 /// [line] (the text under the name of a server) with the badge of its chain under it, when it has one.
 Widget subtitleWithChain(Widget line, Widget? badge) => badge == null
     ? line
@@ -76,10 +79,13 @@ class ChainBadge extends StatelessWidget {
   /// The badge of a server: null when it goes out with no chain at all.
   static Widget? forConfig(BuildContext context, AppState state, ServerGroup group, ProxyConfig config) {
     // (Asked of every card of a long list at each redraw: the usual case, no chain anywhere, is answered first.)
-    if (state.chains.isEmpty || !chainable(config)) return null;
-    final path = state.chains.resolve(group: group.id, config: config.link);
+    if (state.chains.isEmpty) return null;
+    final resolved = state.chains.resolve(group: group.id, config: config.link);
+    if (resolved.isEmpty) return null;
+    final plan = planChain(config, resolved, lookup: state.chainHop, xray: config.useXray(state.net.core));
+    // (Nothing is before a server that a program of its own carries, whatever the app or the group says.)
+    final path = carriedAlone(config) ? _afterOnly(resolved) : resolved;
     if (path.isEmpty) return null;
-    final plan = planChain(config, path, lookup: state.chainHop, xray: config.useXray(state.net.core));
     return ChainBadge._(
         path: path,
         blocked: plan.blocked,
@@ -304,7 +310,10 @@ class _ChainSheetState extends State<_ChainSheet> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final p = effective;
+    final effectivePath = effective;
+    // A server that a program of its own carries has no hops before it, whatever the app or the group says.
+    final alone = level == ChainLevel.config && carriedAlone(scope.config!);
+    final p = alone ? _afterOnly(effectivePath) : effectivePath;
     final title = switch (scope.level) {
       ChainLevel.global => tr(context, 'chainTitleGlobal'),
       ChainLevel.group => tr(context, 'chainTitleGroup', {'name': _groupTitle(context, scope.group!)}),
@@ -313,7 +322,7 @@ class _ChainSheetState extends State<_ChainSheet> {
     final tooLong = p.hops > chainMaxNodes - 1;
     // For one server the chain is read and checked as a connection would (see planChain).
     final issues = level == ChainLevel.config && !tooLong
-        ? planChain(scope.config!, p, lookup: state.chainHop, xray: scope.config!.useXray(state.net.core)).issues
+        ? planChain(scope.config!, effectivePath, lookup: state.chainHop, xray: scope.config!.useXray(state.net.core)).issues
         : const <ChainIssue>[];
     final lastName = p.after.isNotEmpty
         ? chainHopName(p.after.last)
@@ -344,10 +353,17 @@ class _ChainSheetState extends State<_ChainSheet> {
             }),
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
           ),
+          if (alone) ...[
+            const SizedBox(height: 4),
+            Text(
+              tr(context, 'chainAloneNote'),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ],
           const SizedBox(height: 16),
           // The path of the traffic, from you to the internet.
           _Step(icon: Icons.smartphone, child: Text(tr(context, 'chainYou'))),
-          _side(context, before: true, path: p, tooLong: tooLong),
+          if (!alone) _side(context, before: true, path: p, tooLong: tooLong) else const _Step(icon: Icons.arrow_downward, iconSize: 14, faint: true, child: SizedBox(height: 4)),
           _Step(
             icon: Icons.circle,
             iconSize: 12,
@@ -410,7 +426,11 @@ class _ChainSheetState extends State<_ChainSheet> {
         ChainProblem.tooLong => tr(context, 'chainTooLong', {'n': chainMaxNodes}),
         ChainProblem.loop => tr(context, 'chainIssueLoop', {'name': chainHopName(i.hop)}),
         ChainProblem.unreadable => tr(context, 'chainIssueUnreadable'),
-        ChainProblem.cannotChain => tr(context, 'chainIssueCannot'),
+        ChainProblem.cannotChain => tr(context, 'chainIssueCannot', {'name': chainHopName(i.hop)}),
+        ChainProblem.aloneEntry => tr(context, 'chainIssueAloneEntry'),
+        ChainProblem.noiseEntry => tr(context, 'chainIssueNoiseEntry'),
+        ChainProblem.noiseHop => tr(context, 'chainIssueNoiseHop', {'name': chainHopName(i.hop)}),
+        ChainProblem.udpHop => tr(context, 'chainIssueUdp', {'name': chainHopName(i.hop)}),
         ChainProblem.otherCore => tr(context, 'chainIssueCore', {'name': chainHopName(i.hop)}),
       };
 
@@ -558,7 +578,8 @@ class _HopCard extends StatelessWidget {
       ),
       child: Row(children: [
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // (The height of the buttons makes the row taller than the name: the name stays in the middle of it.)
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             FlagName(name),
             if (tag != null) Text(tag!, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
           ]),
@@ -653,7 +674,8 @@ class _HopPickerState extends State<_HopPicker> {
   bool _fits(ProxyConfig c) {
     final s = widget.subject;
     if (s == null) return c.canSingBox || c.canXray;
-    return s.useXray(state.net.core) ? c.canXray : c.canSingBox;
+    // (The hops of a server that a program of its own carries are dialled by sing-box, whichever core the server is on.)
+    return s.useXray(state.net.core) && !carriedAlone(s) ? c.canXray : c.canSingBox;
   }
 
   bool _matches(ProxyConfig c, String q) =>

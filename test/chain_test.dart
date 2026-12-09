@@ -128,7 +128,7 @@ void main() {
       expect(p.exit.single.link, warp.link);
     });
 
-    test('a server carried by a program of its own: only a chain set for it is an error', () {
+    test('a server carried by a program of its own: no hops before it, only a chain set for it is an error', () {
       final alone = ProxyConfig(
           link: 'mozilla://h:1', protocol: 'mozilla', name: 'm', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {});
       final inherited = planChain(alone, ChainPath([a.link], const [], ChainSource.global, ChainSource.none),
@@ -137,7 +137,55 @@ void main() {
       expect(inherited.isEmpty, isTrue);
       final own = planChain(alone, ChainPath([a.link], const [], ChainSource.config, ChainSource.none),
           lookup: _lookup, xray: false);
-      expect(own.issues.single.problem, ChainProblem.cannotChain);
+      expect(own.issues.single.problem, ChainProblem.aloneEntry);
+    });
+
+    test('a server carried by a program of its own can leave through hops that sing-box carries', () {
+      final alone = ProxyConfig(
+          link: 'tunnel://h:1', protocol: 'dns', name: 'd', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {'_kumoDns': {}});
+      final p = planChain(alone, ChainPath([a.link], [b.link], ChainSource.global, ChainSource.config),
+          lookup: _lookup, xray: true);
+      expect(p.blocked, isFalse);
+      expect(p.entry, isEmpty);
+      expect(p.exit.single.link, b.link);
+    });
+
+    test('a hop that a program of its own carries cannot be a hop', () {
+      final alone = ProxyConfig(
+          link: 'mozilla://h:1', protocol: 'mozilla', name: 'm', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {});
+      final p = planChain(server, ChainPath(const [], [alone.link], ChainSource.config, ChainSource.config),
+          lookup: (h) => h == alone.link ? alone : null, xray: false);
+      expect(p.issues.single.problem, ChainProblem.cannotChain);
+    });
+
+    final noisy = ProxyConfig(
+        link: 'wg://noisy',
+        protocol: 'wireguard',
+        name: 'noisy',
+        host: 'h',
+        port: 1,
+        outbound: const {},
+        xrayOutbound: const {
+          'protocol': 'wireguard',
+          '_noise': [
+            {'type': 'rand'}
+          ],
+        });
+
+    test('a server with noise is first in the path: hops after it are fine, hops before it are not', () {
+      final after = planChain(noisy, ChainPath(const [], [a.link], ChainSource.group, ChainSource.group),
+          lookup: _lookup, xray: true);
+      expect(after.blocked, isFalse);
+      expect(after.exit.single.link, a.link);
+      final before = planChain(noisy, ChainPath([a.link], const [], ChainSource.group, ChainSource.group),
+          lookup: _lookup, xray: true);
+      expect(before.issues.single.problem, ChainProblem.noiseEntry);
+    });
+
+    test('a hop that sends noise cannot be a hop', () {
+      final p = planChain(server, ChainPath(const [], [noisy.link], ChainSource.group, ChainSource.group),
+          lookup: (h) => h == noisy.link ? noisy : null, xray: true);
+      expect(p.issues.single.problem, ChainProblem.noiseHop);
     });
   });
 
@@ -159,6 +207,19 @@ void main() {
       expect(middle['detour'], 'proxy-c0');
       expect(last['server'], 'b.example.com');
       expect(last['detour'], 'proxy-c1');
+    });
+
+    test('the servers after one that a program of its own carries are dialled over its port', () {
+      final s = _vless('server.example.com');
+      final b = _vless('b.example.com', 'B');
+      final json = jsonDecode(buildSingBoxConfig([s], ovpnInterface: 'tun9', chains: [ChainPlan(exit: [b])]))
+          as Map<String, dynamic>;
+      final base = byTag(json, 'proxy-c0');
+      expect(base['type'], 'direct');
+      expect(base['bind_interface'], 'tun9');
+      final last = byTag(json, 'proxy');
+      expect(last['server'], 'b.example.com');
+      expect(last['detour'], 'proxy-c0');
     });
 
     test('no chain leaves the server as it was', () {
@@ -209,6 +270,29 @@ void main() {
       expect(dialer(byTag(json, 'proxy')), 'hop1');
       final proxyHost = (((byTag(json, 'proxy')['settings'] as Map)['vnext'] as List).first as Map)['address'];
       expect(proxyHost, 'b.example.com');
+    });
+
+    test('a server with a tunnel under it (Warp-in-Warp) puts the outer tunnel in the chain too', () {
+      final s = ProxyConfig(
+          link: 'wg://double',
+          protocol: 'wireguard',
+          name: 'double',
+          host: 'h',
+          port: 1,
+          outbound: const {},
+          xrayOutbound: const {
+            'protocol': 'wireguard',
+            'settings': {'peers': []},
+            '_via': {'protocol': 'masque', 'settings': {}},
+          });
+      final b = _vless('b.example.com', 'B');
+      final json = jsonDecode(buildXrayConfig(s, 34567, chain: ChainPlan(exit: [b]))) as Map<String, dynamic>;
+      expect(byTag(json, 'hop0')['protocol'], 'masque');
+      expect(dialer(byTag(json, 'hop0')), isNull);
+      expect(byTag(json, 'hop1')['protocol'], 'wireguard');
+      expect(dialer(byTag(json, 'hop1')), 'hop0');
+      expect(dialer(byTag(json, 'proxy')), 'hop1');
+      expect(jsonEncode(json).contains('_via'), isFalse);
     });
 
     test('no chain is the same outbound as before', () {

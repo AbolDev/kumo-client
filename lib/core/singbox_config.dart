@@ -236,7 +236,7 @@ String buildXrayConfig(ProxyConfig server, int port,
     'inbounds': inbounds,
     'outbounds': [
       if (!chain.isEmpty)
-        ..._xrayChain(outbound, chain)
+        ..._xrayChain(outbound, chain, via: via)
       else if (via == null)
         {...outbound, 'tag': 'proxy'}
       else ...[
@@ -264,12 +264,22 @@ String buildXrayConfig(ProxyConfig server, int port,
 /// The outbounds of a chain for Xray: [server] (already adjusted) between the servers before it and after it. The one the
 /// traffic leaves by is first, as `proxy` (Xray sends what no rule names to the first outbound), the others are `hop0`, `hop1`
 /// ... in the order of the chain; each one but the first opens its connection through the one before it.
-List<Map<String, dynamic>> _xrayChain(Map<String, dynamic> server, ChainPlan chain) {
+///
+/// A server with a tunnel of its own under it (Warp-in-Warp, see [xrayViaKey]) is two outbounds, the outer tunnel first; [via]
+/// is that of [server] (already taken out of it), the ones of the hops are taken out here.
+List<Map<String, dynamic>> _xrayChain(Map<String, dynamic> server, ChainPlan chain, {Map<String, dynamic>? via}) {
   Map<String, dynamic> copy(Map<String, dynamic> o) => jsonDecode(jsonEncode(o)) as Map<String, dynamic>;
+  List<Map<String, dynamic>> layers(ProxyConfig c) {
+    final o = copy(c.xrayOutbound!);
+    final outer = o.remove(xrayViaKey);
+    return [if (outer is Map) Map<String, dynamic>.from(outer), o];
+  }
+
   final nodes = [
-    for (final c in chain.entry) copy(c.xrayOutbound!),
+    for (final c in chain.entry) ...layers(c),
+    if (via != null) via,
     server,
-    for (final c in chain.exit) copy(c.xrayOutbound!),
+    for (final c in chain.exit) ...layers(c),
   ];
   final tags = [for (var i = 0; i < nodes.length; i++) i == nodes.length - 1 ? 'proxy' : 'hop$i'];
   final out = <Map<String, dynamic>>[];
@@ -556,19 +566,35 @@ String buildSingBoxConfig(
     }
   }
 
+  /// Adds the outbound [base] of a server that a program of its own carries (kumo-awg, kumo-dns, OpenVPN's adapter) under [tag].
+  /// The servers of [plan.exit] are dialled over it, each through the one before, and the last one carries [tag] (nothing can
+  /// be before such a server: the program is what reaches the network).
+  void addCarried(Map<String, dynamic> base, String tag, ChainPlan plan) {
+    if (plan.exit.isEmpty) {
+      outbounds.add({...base, 'tag': tag});
+      return;
+    }
+    var before = '$tag-c0';
+    outbounds.add({...base, 'tag': before});
+    for (var i = 0; i < plan.exit.length; i++) {
+      final nodeTag = i == plan.exit.length - 1 ? tag : '$tag-c${i + 1}';
+      addNode(plan.exit[i], nodeTag, before, main: false);
+      before = nodeTag;
+    }
+  }
+
   /// Adds one server under [tag], with the servers of its chain: [plan.entry] before it, each reached through the one
   /// before, and [plan.exit] after it, each one dialled through the one before it, so that the last of them is what the
   /// traffic leaves by (and carries [tag], the name the rest of the configuration knows the server by).
   void addServer(ProxyConfig s, String tag, [ChainPlan plan = ChainPlan.none]) {
     if (s.viaAwgHelper) {
-      outbounds.add({
+      addCarried({
         'type': 'socks',
-        'tag': tag,
         'server': '127.0.0.1',
         'server_port': awgPort! + awgServers.indexWhere((x) => identical(x, s)),
         'version': '5',
         if (xrayAuth != null) ...{'username': xrayAuth.user, 'password': xrayAuth.pass},
-      });
+      }, tag, plan);
       return;
     }
     final nodes = [...plan.entry, s, ...plan.exit];
@@ -586,16 +612,17 @@ String buildSingBoxConfig(
       viaXray || (servers.length == 1 && servers.first.needsXray);
   if (ovpnInterface != null) {
     // OpenVPN carries the traffic: what leaves sing-box as proxy is sent out through its adapter.
-    outbounds.add({'type': 'direct', 'tag': 'proxy', 'bind_interface': ovpnInterface});
+    addCarried({'type': 'direct', 'bind_interface': ovpnInterface}, 'proxy', planOf(0));
   } else if (useXray) {
-    outbounds.add({
+    // (The chain of a server on Xray is made by Xray itself; of one that a program of its own carries, the servers after it
+    // are dialled here, over the port of that program.)
+    addCarried({
       'type': 'socks',
-      'tag': 'proxy',
       'server': '127.0.0.1',
       'server_port': xrayPort,
       'version': '5',
       if (xrayAuth != null) ...{'username': xrayAuth.user, 'password': xrayAuth.pass},
-    });
+    }, 'proxy', carriedAlone(servers.first) ? planOf(0) : ChainPlan.none);
   } else if (servers.length == 1) {
     addServer(servers.first, 'proxy', planOf(0));
   } else {

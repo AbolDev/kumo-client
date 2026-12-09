@@ -20,7 +20,6 @@ import 'package:window_manager/window_manager.dart';
 import '../core/qr_decode.dart';
 import '../core/tv.dart';
 import '../core/sources.dart' show SubInfo, cleanUserAgent, headerLines, parseHeaderLines;
-import '../core/chain.dart' show chainable;
 import '../core/config_decryptor.dart';
 import '../core/error_hint.dart';
 import '../core/proxy_config.dart';
@@ -2142,6 +2141,7 @@ class _GroupHeader extends StatelessWidget {
         children: [
           PopupMenuButton<_GroupAction>(
             tooltip: t.more,
+            constraints: const BoxConstraints(minWidth: 220),
             icon: const Icon(Icons.more_vert),
             onSelected: (a) => _onAction(context, a),
             itemBuilder: (menu) => group.kind == GroupKind.warp || group.kind == GroupKind.mozilla
@@ -2580,6 +2580,7 @@ class _ConfigTile extends StatelessWidget {
               ),
               PopupMenuButton<_ConfigAction>(
                 tooltip: t.more,
+                constraints: const BoxConstraints(minWidth: 200),
                 icon: const Icon(Icons.more_vert),
                 onSelected: (a) => _onAction(context, a),
                 itemBuilder: (menu) => [
@@ -2596,11 +2597,10 @@ class _ConfigTile extends StatelessWidget {
                   PopupMenuItem(
                       value: _ConfigAction.share,
                       child: _MenuRow(Icons.share, t.share)),
-                  if (chainable(config))
-                    PopupMenuItem(
-                        key: const ValueKey('menu-chain'),
-                        value: _ConfigAction.chain,
-                        child: _MenuRow(Icons.alt_route, tr(context, 'chainMenuConfig'))),
+                  PopupMenuItem(
+                      key: const ValueKey('menu-chain'),
+                      value: _ConfigAction.chain,
+                      child: _MenuRow(Icons.alt_route, tr(context, 'chainMenuConfig'))),
                   if (!config.isOpenVpn) ...[
                     PopupMenuItem(
                         value: _ConfigAction.tcping,
