@@ -2143,6 +2143,12 @@ class _GroupHeader extends StatelessWidget {
             tooltip: t.more,
             constraints: const BoxConstraints(minWidth: 220),
             icon: const Icon(Icons.more_vert),
+            // A narrower button: the room is better used by the time and the usage under the name.
+            style: IconButton.styleFrom(
+              minimumSize: const Size(34, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             onSelected: (a) => _onAction(context, a),
             itemBuilder: (menu) => group.kind == GroupKind.warp || group.kind == GroupKind.mozilla
                 ? [
@@ -2312,38 +2318,54 @@ class _SubscriptionInfoState extends State<_SubscriptionInfo> {
     final usageText = unlimited
         ? tr(context, 'a11yUsageUnlimited', {'used': _bytes(info.used)})
         : tr(context, 'a11yUsage', {'used': _bytes(info.used), 'total': _bytes(info.total)});
+    final used = _bytes(info.used);
+    final total = unlimited ? null : _bytes(info.total);
     return Semantics(
       container: true,
       excludeSemantics: true,
       label: '$text, $usageText',
-      child: Row(
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: tone.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 14, color: tone),
-            const SizedBox(width: 4),
-            Text(text,
-                style: TextStyle(
-                    color: tone, fontSize: 12, fontWeight: FontWeight.w600)),
-          ]),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _UsageBar(
-            fraction: fraction,
-            fill: fill,
-            track: scheme.surfaceContainerHighest,
-            used: _bytes(info.used),
-            total: unlimited ? null : _bytes(info.total),
-          ),
-        ),
-      ],
-    ));
+      child: LayoutBuilder(builder: (context, box) {
+        // When the two do not fit side by side, both get smaller by the same amount (the bar's text alone shrinking would
+        // leave the two out of line).
+        double width(String s) => (TextPainter(
+              text: TextSpan(text: s, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              textDirection: TextDirection.ltr,
+              textScaler: MediaQuery.textScalerOf(context),
+            )..layout())
+            .width;
+        final chipWidth = 8 + 14 + 4 + width(text) + 8;
+        final barWidth = width('$used / ') + (total == null ? 14 : width(total)) + 16;
+        final needed = chipWidth + 8 + barWidth;
+        final scale = box.maxWidth.isFinite && needed > box.maxWidth ? (box.maxWidth / needed).clamp(0.6, 1.0) : 1.0;
+        return Row(
+          children: [
+            Container(
+              padding: EdgeInsets.symmetric(horizontal: 8 * scale, vertical: 3),
+              decoration: BoxDecoration(
+                color: tone.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 14 * scale, color: tone),
+                SizedBox(width: 4 * scale),
+                Text(text, style: TextStyle(color: tone, fontSize: 12 * scale, fontWeight: FontWeight.w600)),
+              ]),
+            ),
+            SizedBox(width: 8 * scale),
+            Expanded(
+              child: _UsageBar(
+                fraction: fraction,
+                fill: fill,
+                track: scheme.surfaceContainerHighest,
+                used: used,
+                total: total,
+                scale: scale,
+              ),
+            ),
+          ],
+        );
+      }),
+    );
   }
 }
 
@@ -2355,13 +2377,17 @@ class _UsageBar extends StatelessWidget {
       required this.fill,
       required this.track,
       required this.used,
-      required this.total});
+      required this.total,
+      this.scale = 1});
 
   final double fraction;
   final Color fill;
   final Color track;
   final String used;
   final String? total;
+
+  /// How much smaller than usual the text is drawn (the time chip next to it is drawn as small).
+  final double scale;
 
   static Color _on(Color bg) =>
       ThemeData.estimateBrightnessForColor(bg) == Brightness.dark
@@ -2370,7 +2396,7 @@ class _UsageBar extends StatelessWidget {
 
   Widget _label(Color color) {
     final style =
-        TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600);
+        TextStyle(color: color, fontSize: 12 * scale, fontWeight: FontWeight.w600);
     // Shrinks to fit when the bar is narrow (a small window or a large text size) instead of
     // running over its edge.
     return FittedBox(
@@ -2382,7 +2408,7 @@ class _UsageBar extends StatelessWidget {
           if (total != null)
             Text(total!, style: style)
           else
-            Icon(Icons.all_inclusive, size: 14, color: color),
+            Icon(Icons.all_inclusive, size: 14 * scale, color: color),
         ],
       ),
     );
