@@ -101,10 +101,17 @@ type config struct {
 	// mozilla: the proxy of Mozilla's Firefox VPN (see mozilla_glue.go)
 	Mozilla *mozillaSpec `json:"mozilla"`
 
+	// openvpn (the phone): the tunnel of OpenVPN, whose packets come over a socket the app hands over (see ovpnstack_android.go)
+	OpenVPN *ovpnSpec `json:"openvpn"`
+
 	// A SOCKS5 server that the connections of the tunnel itself are made through (the servers before this one in a chain, which
 	// Kumo's core carries): taken by the tunnels that dial TCP themselves, SSH and Mozilla's proxy. The DNS tunnels ask their
 	// resolvers directly, so they are always first in a chain and never get one.
 	Upstream *upstreamSpec `json:"upstream"`
+}
+
+type ovpnSpec struct {
+	FDSocket string `json:"fd_socket"` // the UNIX socket the descriptors of OpenVPN's tunnel come over
 }
 
 type upstreamSpec struct {
@@ -231,6 +238,8 @@ func start(c *config) (dialFunc, func(), error) {
 		return sshDial, func() { closeSSH(); closeFn() }, nil
 	case "mozilla":
 		return startMozilla(c)
+	case "openvpn":
+		return startOpenVPN(c)
 	case "ssh":
 		d, closeFn := sshDialer(c.SSH, func(ctx context.Context) (net.Conn, error) { return dialSSHBase(ctx, c.SSH) })
 		return d, closeFn, nil
@@ -925,6 +934,12 @@ func serveUDP(c net.Conn, dial dialFunc) {
 		assoc = newMozAssoc(pc)
 		defer close(assoc.done)
 	}
+	// With the tunnel of OpenVPN every datagram, DNS queries too, is a flow of its own (see udp_flows.go).
+	var flows *udpAssoc
+	if udpDial != nil {
+		flows = newUDPAssoc(pc)
+		defer close(flows.done)
+	}
 	addr := pc.LocalAddr().(*net.UDPAddr)
 	reply := append([]byte{5, 0, 0, 1}, addr.IP.To4()...)
 	reply = append(reply, byte(addr.Port>>8), byte(addr.Port))
@@ -943,6 +958,10 @@ func serveUDP(c net.Conn, dial dialFunc) {
 			return
 		}
 		pkt := append([]byte(nil), buf[:n]...)
+		if flows != nil {
+			flows.handle(pkt, from)
+			continue
+		}
 		if assoc != nil && assoc.handle(pkt, from) {
 			continue
 		}

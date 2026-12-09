@@ -227,7 +227,7 @@ enum ChainProblem {
   /// Two servers of the path are carried by programs of their own: only one such program runs at a time.
   twoPrograms,
 
-  /// OpenVPN on the phone is the tunnel of the whole connection: servers can be before it, none after it.
+  /// The server is carried by a program that cannot be told to go through a proxy here (OpenVPN where Kumo does not run it): no chain.
   aloneOnly,
 }
 
@@ -236,11 +236,6 @@ enum HelperPlace {
   /// Nowhere but alone: no chain at all.
   alone,
 
-  /// Only last, and never a hop: the servers before it are carried by one program of their own (Xray, or kumo-dns for one server
-  /// of its own) that it is told to go through, and nothing can be after it (OpenVPN on the phone, whose service is the tunnel of
-  /// the whole connection).
-  last,
-
   /// Only first, nearest you: its program reaches the network by itself (the DNS tunnels, which ask their resolvers directly).
   first,
 
@@ -248,10 +243,9 @@ enum HelperPlace {
   anywhere,
 }
 
-/// Where [c], which a program of its own carries, can stand in a path. [openVpnChains] is false where OpenVPN runs as a
-/// connection of its own (the phone) and cannot be told to go through a proxy of the core.
+/// Where [c], which a program of its own carries, can stand in a path. [openVpnChains] is false where Kumo does not run OpenVPN.
 HelperPlace helperPlace(ProxyConfig c, {bool openVpnChains = true}) {
-  if (c.isOpenVpn) return openVpnChains ? HelperPlace.anywhere : HelperPlace.last;
+  if (c.isOpenVpn) return openVpnChains ? HelperPlace.anywhere : HelperPlace.alone;
   if (c.isDnsTunnel) {
     final spec = c.xrayOutbound![dnsTunnelKey];
     final mode = spec is Map ? spec['mode'] : null;
@@ -339,11 +333,20 @@ bool _tcpOnly(ProxyConfig c) => c.isDnsTunnel || c.isMozilla;
 /// in a path is [helperPlace]: the program is told to go through the servers before it when it can.
 bool carriedAlone(ProxyConfig c) => c.isOpenVpn || c.viaAwgHelper || c.isDnsTunnel || c.isMozilla;
 
+/// Whether the servers before OpenVPN on the phone ([entry], when none is after it) can be carried beside OpenVPN's own service, by one
+/// program of their own whose SOCKS5 port OpenVPN goes through: Xray for servers it carries, or kumo-dns for one server of its own
+/// alone. That keeps the phone's tunnel OpenVPN's; otherwise the core takes the tunnel and OpenVPN is its helper (see OvpnHelper.kt).
+bool ovpnServiceCarries(List<ProxyConfig> entry) {
+  if (entry.isEmpty) return true;
+  if (entry.length == 1 && (entry.single.isDnsTunnel || entry.single.isMozilla)) return entry.single.canXray;
+  return entry.every((h) => h.canXray && !carriedAlone(h) && !_hasNoise(h.xrayOutbound!));
+}
+
 /// Whether [c] can be a hop of a chain somewhere (a server of a program of its own only where it can stand, see [helperPlace]).
 bool chainable(ProxyConfig c, {bool openVpnChains = true}) {
   if (!carriedAlone(c)) return true;
   final p = helperPlace(c, openVpnChains: openVpnChains);
-  return p != HelperPlace.alone && p != HelperPlace.last;
+  return p != HelperPlace.alone;
 }
 
 /// Reads [path] for [server] and checks it. [xray] is true when [server] is carried by Xray (one server on its own, on that
@@ -366,10 +369,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
   if (firstOnly && path.before.isNotEmpty && path.beforeFrom == ChainSource.config) {
     issues.add(const ChainIssue(ChainProblem.aloneEntry));
   }
-  // OpenVPN on the phone: the servers before it are carried by one program of their own (Xray; or kumo-dns, for one server of its
-  // own alone), whose SOCKS5 port OpenVPN goes through; nothing can be after it.
-  final lastOnly = place == HelperPlace.last;
-  if ((place == HelperPlace.alone || lastOnly) && path.after.isNotEmpty) issues.add(const ChainIssue(ChainProblem.aloneOnly));
+  if (place == HelperPlace.alone && path.after.isNotEmpty) issues.add(const ChainIssue(ChainProblem.aloneOnly));
   // A hop that a program of its own carries puts the server on sing-box when it can be (only one program runs: Xray, when the
   // server is on it, is that program).
   final helperHops = !alone &&
@@ -397,13 +397,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
     if (carriedAlone(c)) {
       final p = helperPlace(c, openVpnChains: openVpnChains);
       final problem = switch (p) {
-        _ when group || p == HelperPlace.alone || p == HelperPlace.last => ChainProblem.cannotChain,
-        // Before OpenVPN on the phone: kumo-dns carries it, the only server before OpenVPN (one program runs for them).
-        _ when lastOnly => !(c.isDnsTunnel || c.isMozilla)
-            ? ChainProblem.cannotChain
-            : before.length > 1
-                ? ChainProblem.twoPrograms
-                : null,
+        _ when group || p == HelperPlace.alone => ChainProblem.cannotChain,
         HelperPlace.first when index != 0 => ChainProblem.leadOnly,
         _ when helperAt >= 0 => ChainProblem.twoPrograms,
         _ when byXray => ChainProblem.otherCore,
@@ -418,7 +412,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
       if (_tcpOnly(c)) tcpOnly = true;
       return c;
     }
-    if (byXray || lastOnly) {
+    if (byXray) {
       final o = c.xrayOutbound;
       if (o == null) {
         issues.add(ChainIssue(ChainProblem.otherCore, hop));

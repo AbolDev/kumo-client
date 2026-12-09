@@ -245,7 +245,8 @@ void main() {
 
     group('OpenVPN on the phone', () {
       ProxyConfig ovpn(String proto) => parseLink(extractSubscriptionLinks('client\ndev tun\nproto $proto\n'
-              'remote vpn.example.com 443\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n</ca>\n')
+              'remote vpn.example.com 443\nauth-user-pass\ncipher AES-256-GCM\n'
+              '<ca>\n-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n</ca>\n')
           .single)!;
       final tcp = ovpn('tcp');
       final udp = ovpn('udp');
@@ -255,36 +256,59 @@ void main() {
       });
       ProxyConfig? look(String h) => h == moz.link ? moz : _lookup(h);
       ChainPlan phone(ProxyConfig s, List<String> before, [List<String> after = const []]) =>
-          planChain(s, ChainPath(before, after, ChainSource.config, ChainSource.config),
-              lookup: look, xray: false, openVpnChains: false);
+          planChain(s, ChainPath(before, after, ChainSource.config, ChainSource.config), lookup: look, xray: false);
+      Map<String, dynamic> out(Map<String, dynamic> json, String tag) =>
+          (json['outbounds'] as List).cast<Map<String, dynamic>>().firstWhere((o) => o['tag'] == tag);
 
-      test('goes through the servers before it, which Xray carries', () {
-        expect(leadsAlone(tcp, openVpnChains: false), isFalse);
-        expect(chainable(tcp, openVpnChains: false), isFalse);
+      test('the servers before it, when Xray carries them, run beside its own service', () {
+        expect(chainable(tcp), isTrue);
         final p = phone(udp, [a.link, b.link]);
         expect(p.blocked, isFalse);
         expect(p.entry.map((c) => c.link), [a.link, b.link]);
         expect(p.helperUpstream, isTrue);
-        final json = jsonDecode(ovpnUpstreamConfig(p.entry, 31000, auth: (user: 'u', pass: 'p'))) as Map;
+        expect(ovpnServiceCarries(p.entry), isTrue);
+        final json = jsonDecode(ovpnUpstreamConfig(p.entry, 31000, auth: (user: 'u', pass: 'p'))) as Map<String, dynamic>;
         expect(json['inbounds'][0]['port'], 31000);
-        final outs = json['outbounds'] as List;
-        expect(outs.first['tag'], 'proxy');
-        expect(outs.first['streamSettings']['sockopt']['dialerProxy'], 'hop0');
-      });
-
-      test('nothing after it', () {
-        expect(phone(tcp, const [], [a.link]).issues.single.problem, ChainProblem.aloneOnly);
+        expect(out(json, 'proxy')['streamSettings']['sockopt']['dialerProxy'], 'hop0');
       });
 
       test('one server of kumo-dns before it, alone, and only over TCP', () {
         final p = phone(tcp, [moz.link]);
         expect(p.blocked, isFalse);
+        expect(ovpnServiceCarries(p.entry), isTrue);
         expect(jsonDecode(ovpnUpstreamConfig(p.entry, 31000, auth: (user: 'u', pass: 'p')))['listen'], '127.0.0.1:31000');
         expect(phone(udp, [moz.link]).issues.single.problem, ChainProblem.udpHop);
         expect(phone(tcp, [moz.link, a.link]).issues.single.problem, ChainProblem.twoPrograms);
       });
-    });
 
+      test('with servers after it, the core carries them over the port of its tunnel', () {
+        final p = phone(tcp, const [], [b.link]);
+        expect(p.blocked, isFalse);
+        expect(p.helperAt, 0);
+        final helper = jsonDecode(ovpnHelperConfig(tcp, 31000, auth: (user: 'u', pass: 'p'))) as Map<String, dynamic>;
+        expect(helper['mode'], 'openvpn');
+        expect(helper['listen'], '127.0.0.1:31000');
+        expect(helper['kumo_ovpn']['config'], contains('remote vpn.example.com 443'));
+        expect(helper['kumo_ovpn'], isNot(contains('socks')));
+        final json = jsonDecode(buildSingBoxConfig([tcp], xrayPort: 31000, xrayAuth: (user: 'u', pass: 'p'), chains: [p]))
+            as Map<String, dynamic>;
+        expect(out(json, 'proxy-h')['type'], 'socks');
+        expect(out(json, 'proxy-h')['server_port'], 31000);
+        expect(out(json, 'proxy')['detour'], 'proxy-h');
+      });
+
+      test('as a hop, or with servers before it that Xray cannot carry, it goes through the core', () {
+        final mid = phone(a, const [], [tcp.link]);
+        expect(mid.blocked, isFalse);
+        expect(mid.helperHop, isTrue);
+        final p = phone(tcp, [a.link], [b.link]);
+        expect(p.blocked, isFalse);
+        final helper = jsonDecode(ovpnHelperConfig(tcp, 31000,
+            auth: (user: 'u', pass: 'p'), upstream: (port: 32000, auth: (user: 'x', pass: 'y')))) as Map<String, dynamic>;
+        expect(helper['kumo_ovpn']['socks'], {'port': 32000, 'user': 'x', 'pass': 'y'});
+        expect(ovpnServiceCarries([moz, a]), isFalse);
+      });
+    });
     final noisy = ProxyConfig(
         link: 'wg://noisy',
         protocol: 'wireguard',

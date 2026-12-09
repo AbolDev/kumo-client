@@ -167,6 +167,8 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private var xrayConfigPath: String? = null
     private var xrayPort = 0
     @Volatile private var xrayProcess: java.lang.Process? = null
+    /** OpenVPN, when the helper is the tunnel of OpenVPN (see OvpnHelper). */
+    @Volatile private var ovpnHelper: OvpnHelper? = null
     @Volatile private var xrayStopping = false
 
     // What the notification shows.
@@ -836,10 +838,27 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             // built with tools/xray_patch/capget.patch: the check for a kernel TUN wrote past its buffer.)
             resolveXrayConfig(config)
         }
+        // OpenVPN as a helper (mode "openvpn"): kumo-dns makes the SOCKS5 port of its tunnel, and OpenVPN is started beside it
+        // (see OvpnHelper). The part of the configuration that is OpenVPN's is taken out before it is written back.
+        val ovpn = if (config.optString("mode") == "openvpn") OvpnHelper.prepare(this, config) else null
         File(configFile).writeText(config.toString())
 
         xrayStopping = false
         startHelperProcess(exe, configFile)
+        if (ovpn != null) {
+            val dns = xrayProcess
+            val helper = OvpnHelper(this, ovpn.configPath, ovpn.tunSocket, ovpn.user, ovpn.password, ovpn.keyPassword) { reason ->
+                // OpenVPN ended on its own: its port leads nowhere now, so the helper is ended too, which ends the connection
+                // the way a helper that stops does.
+                Log.e(TAG, reason)
+                VpnBridge.addCoreLog(2, reason)
+                if (xrayProcess === dns && !xrayStopping) runCatching { dns?.destroy() }
+            }
+            ovpnHelper = helper
+            // Through servers before it: the core that reaches them starts after this, so OpenVPN is not waited for (it tries
+            // again until the core's port answers).
+            helper.start(wait = !ovpn.throughCore)
+        }
     }
 
     /** Go's resolver cannot read Android's DNS settings, so the server name of an Xray configuration is resolved here. */
@@ -954,6 +973,8 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private fun stopXray() {
         xrayStopping = true
+        ovpnHelper?.let { runCatching { it.stop() } }
+        ovpnHelper = null
         xrayProcess?.destroy()
         xrayProcess = null
     }

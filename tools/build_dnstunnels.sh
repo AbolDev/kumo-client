@@ -4,6 +4,7 @@
 #   VayDNS    github.com/net2share/vaydns       CC0       (it speaks the wire format of DNSTT too: that is what DNSTT is run with)
 #   NoizDNS   github.com/anonvector/noizdns     AGPL-3.0  (with the dnstt it is made on: github.com/anonvector/dnstt, AGPL-3.0)
 #   Soar      github.com/getlantern/soar        Apache-2.0
+#   wireguard-go's netstack (golang.zx2c4.com/wireguard, MIT) and gVisor (Apache-2.0): OpenVPN's tunnel on the phone
 # It runs `kumo-dns run -c config.json` like Xray, and opens a local SOCKS5 port.
 #
 #   bash tools/build_dnstunnels.sh <goos> <goarch> <output file>
@@ -71,6 +72,8 @@ EOF
 
 export GOTOOLCHAIN=auto GOFLAGS=-mod=mod
 go get "github.com/getlantern/soar@$SOAR_VERSION" github.com/coder/websocket golang.org/x/crypto/ssh
+# The tunnel of OpenVPN on the phone as a SOCKS5 port (mode "openvpn", ovpnstack_android.go): wireguard-go's network stack (gVisor).
+go get "golang.zx2c4.com/wireguard/tun/netstack@${WIREGUARD_GO_VERSION:-master}"
 go mod tidy
 
 flags=(-trimpath -buildvcs=false -ldflags "-s -w -buildid=")

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'awg.dart';
 import 'chain.dart';
 import 'net_options.dart';
+import 'ovpn/ovpn_runner.dart' show withLogin;
 import 'proxy_config.dart';
 import 'routing_rules.dart';
 import 'rule_services.dart';
@@ -277,6 +278,27 @@ String ovpnUpstreamConfig(List<ProxyConfig> hops, int port, {required XrayAuth a
   assert(hops.isNotEmpty && hops.every((h) => h.canXray));
   return buildXrayConfig(hops.last, port,
       options: options, auth: auth, chain: ChainPlan(entry: hops.sublist(0, hops.length - 1)));
+}
+
+/// The configuration of OpenVPN as a helper of the core on the phone ([server]: a hop of a chain, or one with servers after it): a
+/// SOCKS5 port of kumo-dns on 127.0.0.1:[port] with [auth] that leads into OpenVPN's tunnel (mode "openvpn"). The part under
+/// `kumo_ovpn` is for the app, which runs OpenVPN beside it and takes that part out (see OvpnHelper.kt): OpenVPN's configuration, its
+/// login, and with [upstream] the SOCKS5 port of the core that leads to the servers before it.
+String ovpnHelperConfig(ProxyConfig server, int port, {required XrayAuth auth, HelperUpstream? upstream}) {
+  final s = server.ovpn!;
+  return jsonEncode({
+    'mode': 'openvpn',
+    'listen': '127.0.0.1:$port',
+    'user': auth.user,
+    'pass': auth.pass,
+    'kumo_ovpn': {
+      'config': withLogin(s),
+      'user': s.username,
+      'pass': s.password,
+      'key_pass': s.keyPassword,
+      if (upstream != null) 'socks': {'port': upstream.port, 'user': upstream.auth.user, 'pass': upstream.auth.pass},
+    },
+  });
 }
 
 /// The outbounds of a chain for Xray: [server] (already adjusted) between the servers before it and after it. The one the

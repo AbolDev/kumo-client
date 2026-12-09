@@ -632,16 +632,18 @@ class AppState extends ChangeNotifier {
     return c.link;
   }
 
-  /// Whether OpenVPN can be told to go through a proxy of the core (on Windows, where Kumo runs it beside the core; on the phone it
-  /// is a connection of its own, and the other computers do not run it).
-  bool get openVpnChains => Platform.isWindows;
+  /// Whether OpenVPN can stand in a chain: on Windows, where Kumo runs it beside the core with an adapter of its own, and on the phone,
+  /// where it is a helper of the core whose tunnel kumo-dns makes a SOCKS5 port of (see OvpnHelper.kt). The other computers do not
+  /// run it.
+  bool get openVpnChains => Platform.isWindows || Platform.isAndroid;
 
   /// One server alone whose chain has a program of its own (kumo-dns, kumo-awg, OpenVPN) as a hop, or gives that program a way out
   /// through the servers before it: only a connection makes such a chain.
   bool _helperChain(List<ProxyConfig> chosen) {
     if (chosen.length != 1) return false;
     final p = chainPlans(chosen).first;
-    return p.helperHop || p.helperUpstream;
+    // (OpenVPN on the phone with servers after it is a helper too: its tunnel is a port of kumo-dns that only a connection makes.)
+    return p.helperHop || p.helperUpstream || (Platform.isAndroid && chosen.first.isOpenVpn && p.exit.isNotEmpty);
   }
 
   /// Where [c] can stand in a chain, when a program of its own carries it (see [helperPlace]).
@@ -3601,10 +3603,15 @@ class AppState extends ChangeNotifier {
           return;
         }
       }
-      // On the phone the OpenVPN program is the whole connection (its own service, no sing-box).
+      // On the phone the OpenVPN program is the whole connection (its own service, no sing-box), when nothing is after it and the
+      // servers before it, if any, can be carried beside it (see ovpnServiceCarries). Otherwise the core takes the tunnel and OpenVPN
+      // is its helper, below.
       if (Platform.isAndroid && chosen.length == 1 && chosen.first.isOpenVpn) {
-        await _startOpenVpnAndroid(chosen.first);
-        return;
+        final p = chainPlanOf(chosen.first, xray: false);
+        if (p.exit.isEmpty && ovpnServiceCarries(p.entry)) {
+          await _startOpenVpnAndroid(chosen.first);
+          return;
+        }
       }
       // The program of a chain (one server alone): the server itself, or a hop of its chain (see core/chain.dart). When servers are
       // before it, it is told to go through them, over a SOCKS5 port of the core ([upstream]).
@@ -3616,9 +3623,22 @@ class AppState extends ChangeNotifier {
       // An OpenVPN server is carried by the OpenVPN program, which is started first; sing-box then sends
       // everything out through its adapter. (When it goes through servers before it, the core is what it reaches them by: the
       // core is started first, with the adapter Kumo always makes, and OpenVPN after it.)
-      final ovpnNode = helperNode != null && helperNode.isOpenVpn
-          ? helperNode
-          : (chosen.length == 1 && chosen.first.isOpenVpn ? chosen.first : null);
+      // (On the phone OpenVPN is a helper like kumo-dns: its tunnel is a SOCKS5 port of kumo-dns, see OvpnHelper.kt.)
+      final ovpnHelper = Platform.isAndroid && helperNode != null && helperNode.isOpenVpn ? helperNode : null;
+      if (ovpnHelper != null) {
+        final s = ovpnHelper.ovpn!;
+        if (s.needsLogin || s.needsKeyPassword) {
+          _notice(s.needsLogin ? 'ovpnNeedsLogin' : 'ovpnNeedsKey');
+          ovpnLoginRequest.value = ovpnHelper;
+          _show(VpnStatus.stopped);
+          return;
+        }
+      }
+      final ovpnNode = ovpnHelper != null
+          ? null
+          : helperNode != null && helperNode.isOpenVpn
+              ? helperNode
+              : (chosen.length == 1 && chosen.first.isOpenVpn ? chosen.first : null);
       final ovpnAfterCore = ovpnNode != null && upstream != null;
       String? ovpnInterface = ovpnAfterCore ? ovpnAdapterName : null;
       if (ovpnNode != null && !ovpnAfterCore) {
@@ -3661,8 +3681,9 @@ class AppState extends ChangeNotifier {
       // core and can. A group of servers (automatic mode) is always sing-box. (Not when a hop of its chain is carried by a program of
       // its own: that program is the one helper of the connection, and the server is on sing-box.)
       final viaXray = chosen.length == 1 && chosen.first.useXray(net.core) && !hp.helperHop;
-      // That program, when it is kumo-dns or kumo-awg (OpenVPN is started on its own).
-      final hopHelper = hp.helperHop && helperNode != null && !helperNode.isOpenVpn ? helperNode : null;
+      // That program, when it is kumo-dns or kumo-awg (OpenVPN is started on its own), or OpenVPN on the phone (also when it is the
+      // server itself, with servers after it).
+      final hopHelper = ovpnHelper ?? (hp.helperHop && helperNode != null && !helperNode.isOpenVpn ? helperNode : null);
       final runsHelper = viaXray || hopHelper != null;
       // The AmneziaWG servers of a group on a computer are carried by kumo-awg: a SOCKS port each (see buildAwgGroupConfig).
       final awgGroup = _awgGroupOf(chosen);
@@ -3727,7 +3748,9 @@ class AppState extends ChangeNotifier {
         await VpnChannel.start(
           config(port),
           serverNames: names,
-          xrayConfig: hopHelper != null
+          xrayConfig: hopHelper != null && hopHelper.isOpenVpn
+              ? ovpnHelperConfig(hopHelper, port, auth: xrayAuth!, upstream: upstream)
+              : hopHelper != null
               ? buildXrayConfig(hopHelper, port, options: net, auth: xrayAuth, upstream: upstream)
               : buildXrayConfig(chosen.first, port, options: net, auth: xrayAuth, chain: plans.first, upstream: upstream),
           xrayPort: port,
