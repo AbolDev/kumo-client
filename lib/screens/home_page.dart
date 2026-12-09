@@ -1877,6 +1877,7 @@ enum _GroupAction {
   deleteAll,
   warpOff,
   mozillaOff,
+  vpnGateOff,
   chain,
 }
 
@@ -1923,6 +1924,7 @@ class _GroupHeader extends StatelessWidget {
         GroupKind.warp => 'WARP',
         GroupKind.mozilla => tr(context, 'mozTitle'),
         GroupKind.cleanIp => tr(context, 'cleanGroup'),
+        GroupKind.vpnGate => tr(context, 'vpngateTitle'),
         GroupKind.subscription => group.name,
       };
 
@@ -1933,6 +1935,7 @@ class _GroupHeader extends StatelessWidget {
         GroupKind.warp => null,
         GroupKind.mozilla => Icons.local_fire_department_outlined,
         GroupKind.cleanIp => Icons.travel_explore,
+        GroupKind.vpnGate => Icons.vpn_lock_outlined,
         GroupKind.subscription => Icons.rss_feed,
       };
 
@@ -1968,6 +1971,20 @@ class _GroupHeader extends StatelessWidget {
           state.cancelRefresh(group);
           return;
         }
+        if (group.kind == GroupKind.vpnGate) {
+          if (!state.vpnGateBusy.value) {
+            state.addVpnGate().then((n) {
+              if (context.mounted) {
+                final ok = n > 0;
+                toast(context, ok ? tr(context, 'vpngateAdded', {'n': '$n'}) : tr(context, 'vpngateFailed'),
+                    kind: ok ? ToastKind.ok : ToastKind.error);
+              }
+            }, onError: (Object _) {
+              if (context.mounted) toast(context, tr(context, 'vpngateFailed'), kind: ToastKind.error);
+            });
+          }
+          return;
+        }
         group.kind == GroupKind.collector
             ? state.refreshCollector()
             : state.refreshSubscription(group);
@@ -1980,6 +1997,7 @@ class _GroupHeader extends StatelessWidget {
                   GroupKind.collector => CollectorInfoPage(state: state),
                   GroupKind.warp => WarpPage(state: state),
                   GroupKind.mozilla => MozillaPage(state: state),
+                  GroupKind.vpnGate => FreeConnectionsPage(state: state),
                   _ => SubscriptionInfoPage(state: state, group: group),
                 }));
       case _GroupAction.edit:
@@ -2011,6 +2029,8 @@ class _GroupHeader extends StatelessWidget {
         state.warp.disable();
       case _GroupAction.mozillaOff:
         state.mozilla.disable();
+      case _GroupAction.vpnGateOff:
+        state.setFlag('showVpnGate', false);
       case _GroupAction.chain:
         showChainSheet(context, state, ChainScope.group(group));
     }
@@ -2210,13 +2230,17 @@ class _GroupHeader extends StatelessWidget {
                 PopupMenuItem(
                     value: _GroupAction.deleteAll,
                     child: _MenuRow(Icons.delete_sweep_outlined, tr(context, 'deleteAll'))),
-              if (isSub || group.kind == GroupKind.collector)
+              if (isSub || group.kind == GroupKind.collector || group.kind == GroupKind.vpnGate)
                 PopupMenuItem(
                     value: _GroupAction.info,
                     child: _MenuRow(Icons.info_outline, tr(context, 'subInfo'))),
               PopupMenuItem(
                   value: _GroupAction.chain,
                   child: _MenuRow(Icons.alt_route, tr(context, 'chainMenuGroup'))),
+              if (group.kind == GroupKind.vpnGate)
+                PopupMenuItem(
+                    value: _GroupAction.vpnGateOff,
+                    child: _MenuRow(Icons.power_settings_new, tr(context, 'vpngateTurnOff'))),
               if (isSub) ...[
                 PopupMenuItem(
                     value: _GroupAction.edit,

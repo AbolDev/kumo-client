@@ -61,7 +61,7 @@ const _settingsFile = 'settings.json';
 /// A status line that is turned into text with the current language when it is shown.
 typedef Message = String Function(S s);
 
-enum GroupKind { collector, subscription, manual, warp, mozilla, cleanIp }
+enum GroupKind { collector, subscription, manual, warp, mozilla, cleanIp, vpnGate }
 
 /// Configs that come from the same place: the free collector, one subscription link,
 /// or links added by hand.
@@ -202,6 +202,9 @@ class AppState extends ChangeNotifier {
   /// The copies of configs that *Find a clean IP* made: kept apart from the configs added by hand, shown
   /// only while there are some, and replaced by the next scan.
   final cleanGroup = ServerGroup('clean', GroupKind.cleanIp);
+
+  /// The OpenVPN servers of VPN Gate, in a group of their own (shown while it is on and has some); a refresh replaces them.
+  final vpnGateGroup = ServerGroup('vpngate', GroupKind.vpnGate);
   final List<ServerGroup> subscriptions = [];
 
   /// null = automatic (fastest servers).
@@ -482,6 +485,10 @@ class AppState extends ChangeNotifier {
   /// The public servers group can be hidden; it is on by default.
   bool showCollector = true;
 
+  /// VPN Gate and FreeSocks are turned on and off like the other free ways (on by default; they show only what was fetched).
+  bool showVpnGate = true;
+  bool showFreeSocks = true;
+
   /// Ids of the groups in the order the user dragged them into; unknown ones come last.
   List<String> groupOrder = [];
 
@@ -516,7 +523,7 @@ class AppState extends ChangeNotifier {
   int vpnGateUpdated = 0;
 
   /// How many servers of VPN Gate are in the list.
-  int get vpnGateCount => manual.configs.where((c) => c.isOpenVpn && c.name.contains(vpnGateMark)).length;
+  int get vpnGateCount => vpnGateGroup.configs.length;
 
   /// The colours of the app: 'teal' (Kumo's own) or 'system' (from the wallpaper on Android 12 and
   /// later, from the accent colour on Windows); and a black background in the dark theme.
@@ -608,7 +615,7 @@ class AppState extends ChangeNotifier {
 
   /// The group a server is in (null when it is in none of the lists).
   ServerGroup? groupOf(ProxyConfig c) {
-    for (final g in [collector, warpGroup, mozillaGroup, manual, cleanGroup, ...subscriptions]) {
+    for (final g in [collector, warpGroup, mozillaGroup, manual, cleanGroup, vpnGateGroup, ...subscriptions]) {
       if (g.configs.contains(c)) return g;
     }
     return null;
@@ -617,8 +624,16 @@ class AppState extends ChangeNotifier {
   /// What the three places say for [c]: the chain it goes through.
   ChainPath chainPathOf(ProxyConfig c) => chains.resolve(group: groupOf(c)?.id, config: c.link);
 
-  /// A hop read into a server: a link, or the way of WARP in use for [chainWarp]; null when it cannot be read.
-  ProxyConfig? chainHop(String hop) => hop == chainWarp ? (warp.enabled ? warp.config : null) : parseLink(hop);
+  /// A hop read into a server: a link, the way of WARP in use for [chainWarp], or the WARP server of that name for a
+  /// [warpWayHop]; null when it cannot be read (WARP is off, or that way is not in its list any more).
+  ProxyConfig? chainHop(String hop) {
+    if (hop == chainWarp) return warp.enabled ? warp.config : null;
+    if (hop.startsWith(chainWarpWay)) {
+      final name = warpHopName(hop);
+      return warp.enabled ? warpGroup.configs.where((c) => c.name == name).firstOrNull : null;
+    }
+    return parseLink(hop);
+  }
 
   /// The chain of one server, read and checked. [xray] is true when the server is carried by Xray (on its own).
   ChainPlan chainPlanOf(ProxyConfig c, {required bool xray}) =>
@@ -642,7 +657,7 @@ class AppState extends ChangeNotifier {
     for (var i = 0; i < plans.length && i < chosen.length; i++) {
       final p = plans[i];
       if (p.blocked) {
-        log('Chain: ${chosen[i].name} is left out: ${p.issues.map((e) => e.problem.name + (e.hop.isEmpty ? '' : ' (${e.hop == chainWarp ? 'WARP' : (parseLink(e.hop)?.name ?? e.hop)})')).join(', ')}');
+        log('Chain: ${chosen[i].name} is left out: ${p.issues.map((e) => e.problem.name + (e.hop.isEmpty ? '' : ' (${isWarpHop(e.hop) ? warpHopName(e.hop) : (parseLink(e.hop)?.name ?? e.hop)})')).join(', ')}');
       }
     }
     return plans.isNotEmpty && plans.every((p) => p.blocked);
@@ -759,7 +774,12 @@ class AppState extends ChangeNotifier {
       _freeSocksKeep[g.id] = {'number': number, 'method': method};
       _saveFreeSocksKeep();
     }
+    if (!showFreeSocks) {
+      showFreeSocks = true; // an account that was just added is shown
+      _saveSettings();
+    }
     setFreeSocksActive(g);
+    notifyListeners();
     return g;
   }
 
@@ -830,7 +850,8 @@ class AppState extends ChangeNotifier {
       if (showCollector) collector,
       if (warp.enabled && warpGroup.configs.isNotEmpty) warpGroup,
       if (mozilla.enabled && mozillaGroup.configs.isNotEmpty) mozillaGroup,
-      ...subscriptions.where((g) => !isFreeSocks(g) || identical(g, freeSocksActive)),
+      ...subscriptions.where((g) => !isFreeSocks(g) || (showFreeSocks && identical(g, freeSocksActive))),
+      if (showVpnGate && vpnGateGroup.configs.isNotEmpty) vpnGateGroup,
       if (cleanGroup.configs.isNotEmpty) cleanGroup,
       manual,
     ];
@@ -1320,6 +1341,8 @@ class AppState extends ChangeNotifier {
       onboarded = flag('onboarded', true);
       homeCountry = j['homeCountry'] is String ? j['homeCountry'] as String : '';
       showCollector = flag('showCollector', true);
+      showVpnGate = flag('showVpnGate', true);
+      showFreeSocks = flag('showFreeSocks', true);
       final order = j['groupOrder'];
       if (order is List) groupOrder = order.whereType<String>().toList();
       showSpeed = flag('showSpeed', true);
@@ -1410,6 +1433,8 @@ class AppState extends ChangeNotifier {
           'onboarded': onboarded,
           'homeCountry': homeCountry,
           'showCollector': showCollector,
+          'showVpnGate': showVpnGate,
+          'showFreeSocks': showFreeSocks,
           'groupOrder': groupOrder,
           'showSpeed': showSpeed,
           'showVolume': showVolume,
@@ -1485,6 +1510,19 @@ class AppState extends ChangeNotifier {
           _save();
         } else if (collector.configs.isEmpty) {
           refreshCollector();
+        }
+      // (Turned on with no servers yet, the page fetches them and says how it went.)
+      case 'showVpnGate':
+        showVpnGate = value;
+        if (!value && selected != null && !all.contains(selected)) {
+          selected = null;
+          _save();
+        }
+      case 'showFreeSocks':
+        showFreeSocks = value;
+        if (!value && selected != null && !all.contains(selected)) {
+          selected = null;
+          _save();
         }
     }
     _saveSettings();
@@ -1719,6 +1757,19 @@ class AppState extends ChangeNotifier {
       log('The saved clean-IP configs were skipped: $e');
     }
     try {
+      vpnGateGroup.configs.addAll(await parseLinksOff(((j['vpngate'] ?? const []) as List).cast<String>()));
+    } catch (e) {
+      log('The saved VPN Gate servers were skipped: $e');
+    }
+    // Earlier versions put the VPN Gate servers among the configs added by hand: they move to their own group.
+    final oldGate = [for (final c in manual.configs) if (c.isOpenVpn && c.name.contains(vpnGateMark)) c];
+    if (oldGate.isNotEmpty) {
+      manual.configs.removeWhere(oldGate.contains);
+      for (final c in oldGate) {
+        if (!vpnGateGroup.configs.any((e) => e.link == c.link)) vpnGateGroup.configs.add(c);
+      }
+    }
+    try {
       for (final s in (j['subs'] ?? const []) as List) {
         try {
           final m = s as Map<String, dynamic>;
@@ -1759,7 +1810,7 @@ class AppState extends ChangeNotifier {
           if (c.isAlive && domestic.contains(pingKey(c.link))) c.domesticOnly = true;
         }
       }
-      for (final g in [collector, manual, cleanGroup, ...subscriptions]) {
+      for (final g in [collector, manual, cleanGroup, vpnGateGroup, ...subscriptions]) {
         if (g.configs.any((c) => c.latencyMs != null)) _sort(g);
       }
       final notes = (j['safety'] as Map?) ?? const {};
@@ -1771,7 +1822,7 @@ class AppState extends ChangeNotifier {
       final inGroup = j['selectedGroup'] as String?;
       // The same link can be in two groups: the one that was picked is the one that comes back.
       selected = [
-        for (final g in [collector, warpGroup, mozillaGroup, manual, cleanGroup, ...subscriptions])
+        for (final g in [collector, warpGroup, mozillaGroup, manual, cleanGroup, vpnGateGroup, ...subscriptions])
           if (g.id == inGroup) ...g.configs,
       ].where((c) => c.link == link).firstOrNull ??
           all.where((c) => c.link == link).firstOrNull;
@@ -2153,16 +2204,19 @@ class AppState extends ChangeNotifier {
       'collector': links(collector),
       'manual': links(manual),
       'clean': links(cleanGroup),
+      'vpngate': links(vpnGateGroup),
       'safety': {
         ...notes(collector),
         ...notes(manual),
         ...notes(cleanGroup),
+        ...notes(vpnGateGroup),
         for (final g in subscriptions) ...notes(g),
       },
       'pings': {
         ...pings(collector),
         ...pings(manual),
         ...pings(cleanGroup),
+        ...pings(vpnGateGroup),
         for (final g in subscriptions) ...pings(g),
       },
       'subs': [
@@ -2190,7 +2244,7 @@ class AppState extends ChangeNotifier {
           },
       ],
       'selected': selected?.link,
-      'selectedGroup': [collector, warpGroup, mozillaGroup, manual, cleanGroup, ...subscriptions]
+      'selectedGroup': [collector, warpGroup, mozillaGroup, manual, cleanGroup, vpnGateGroup, ...subscriptions]
           .where((g) => g.configs.any((c) => identical(c, selected)))
           .firstOrNull
           ?.id,
@@ -2310,6 +2364,7 @@ class AppState extends ChangeNotifier {
         GroupKind.warp => 'WARP',
         GroupKind.mozilla => 'Firefox VPN',
         GroupKind.cleanIp => 'Clean IPs',
+        GroupKind.vpnGate => 'VPN Gate',
         GroupKind.subscription => g.name,
       };
 
@@ -2656,22 +2711,27 @@ class AppState extends ChangeNotifier {
   /// True while the VPN Gate list is being downloaded.
   final vpnGateBusy = ValueNotifier<bool>(false);
 
-  /// Downloads the VPN Gate list (OpenVPN servers) and puts it among the servers added by hand, in
-  /// place of an earlier copy of it (the server that is chosen stays). Returns how many were added.
+  /// Downloads the VPN Gate list (OpenVPN servers) into its group, in place of an earlier copy of it (the server that is
+  /// chosen stays). Returns how many were added.
   Future<int> addVpnGate() async {
     vpnGateBusy.value = true;
+    working.add(vpnGateGroup.id);
+    notifyListeners();
     try {
       final parsed = parseLinks(await fetchVpnGate()).where((c) => c.isOpenVpn).toList();
       if (parsed.isEmpty) return 0;
       vpnGateUpdated = DateTime.now().millisecondsSinceEpoch;
+      showVpnGate = true; // what was just fetched is shown
       _saveSettings();
-      manual.configs.removeWhere((c) => c.isOpenVpn && c.name.contains(vpnGateMark) && !identical(c, selected));
-      _merge(manual, parsed);
+      vpnGateGroup.configs.removeWhere((c) => !identical(c, selected));
+      _merge(vpnGateGroup, parsed);
       _save();
       notifyListeners();
       return parsed.length;
     } finally {
       vpnGateBusy.value = false;
+      working.remove(vpnGateGroup.id);
+      notifyListeners();
     }
   }
 
@@ -3943,6 +4003,7 @@ class AppState extends ChangeNotifier {
       collector.configs.clear();
       manual.configs.clear();
       cleanGroup.configs.clear();
+      vpnGateGroup.configs.clear();
       subscriptions.clear();
       selected = null;
       await _loadServers();

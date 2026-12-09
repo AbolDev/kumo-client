@@ -26,7 +26,7 @@ class ChainScope {
 }
 
 /// The name of a hop: WARP, or the name of the server its link is.
-String chainHopName(String hop) => hop == chainWarp ? 'WARP' : (parseLink(hop)?.name ?? '?');
+String chainHopName(String hop) => isWarpHop(hop) ? warpHopName(hop) : (parseLink(hop)?.name ?? '?');
 
 String _groupTitle(BuildContext context, ServerGroup g) {
   final t = S.of(context);
@@ -36,6 +36,7 @@ String _groupTitle(BuildContext context, ServerGroup g) {
     GroupKind.warp => 'WARP',
     GroupKind.mozilla => tr(context, 'mozTitle'),
     GroupKind.cleanIp => tr(context, 'cleanGroup'),
+    GroupKind.vpnGate => tr(context, 'vpngateTitle'),
     GroupKind.subscription => g.name,
   };
 }
@@ -458,7 +459,7 @@ class _ChainSheetState extends State<_ChainSheet> {
           icon: Icons.dns_outlined,
           child: _HopCard(
             name: chainHopName(hops[i]),
-            warp: hops[i] == chainWarp,
+            warp: isWarpHop(hops[i]),
             dashed: inherited,
             tag: inherited ? tr(context, 'chainSetBy', {'from': _sourceName(context, from)}) : null,
             onUp: !inherited && i > 0 ? () => _move(before, i, -1) : null,
@@ -689,15 +690,65 @@ class _HopPickerState extends State<_HopPicker> {
       for (final g in state.groups)
         if (g.kind != GroupKind.warp && g.kind != GroupKind.mozilla) g,
     ];
-    final warp = state.warp.enabled ? state.warp.config : null;
-    final warpOk = warp != null &&
-        !widget.taken.contains(chainWarp) &&
-        warp.link != widget.subject?.link &&
-        _fits(warp) &&
-        (q.isEmpty || 'warp'.contains(q));
     var results = 0;
     var resultGroups = 0;
     final rows = <Widget>[];
+    // WARP is a group like the others: the way in use (which follows WARP), then each way of it on its own (MASQUE over HTTP/2,
+    // over HTTP/3, WireGuard...).
+    if (state.warp.enabled && state.warp.config != null) {
+      final current = state.warp.config!;
+      final followOk = !widget.taken.contains(chainWarp) &&
+          current.link != widget.subject?.link &&
+          _fits(current) &&
+          (q.isEmpty || 'warp'.contains(q) || tr(context, 'chainPickWarp').toLowerCase().contains(q));
+      final ways = [
+        for (final c in state.warpGroup.configs)
+          if (!widget.taken.contains(warpWayHop(c.name)) && c.link != widget.subject?.link && (q.isEmpty || 'warp'.contains(q) || _matches(c, q)))
+            c,
+      ];
+      final n = (followOk ? 1 : 0) + ways.length;
+      if (n > 0) {
+        if (q.isNotEmpty) {
+          results += n;
+          resultGroups++;
+        }
+        final isOpen = q.isNotEmpty || open.contains(state.warpGroup.id);
+        rows.add(ListTile(
+          key: const ValueKey('chain-group-warp'),
+          dense: true,
+          leading: Icon(isOpen ? Icons.expand_less : Icons.expand_more),
+          title: const Text('WARP', style: TextStyle(fontWeight: FontWeight.w600)),
+          trailing: Text(q.isEmpty ? '$n' : tr(context, 'chainPickResultsIn', {'n': n}), style: Theme.of(context).textTheme.bodySmall),
+          onTap: q.isNotEmpty
+              ? null
+              : () => setState(() => isOpen ? open.remove(state.warpGroup.id) : open.add(state.warpGroup.id)),
+        ));
+        if (isOpen) {
+          if (followOk) {
+            rows.add(ListTile(
+              key: const ValueKey('chain-pick-warp'),
+              dense: true,
+              contentPadding: const EdgeInsetsDirectional.only(start: 40, end: 16),
+              title: Text(tr(context, 'chainPickWarp')),
+              subtitle: Text(tr(context, 'chainPickWarpNote'), maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => Navigator.pop(context, chainWarp),
+            ));
+          }
+          for (final c in ways) {
+            final fits = _fits(c);
+            rows.add(ListTile(
+              key: ValueKey('chain-pick-warp-${c.name}'),
+              dense: true,
+              enabled: fits,
+              contentPadding: const EdgeInsetsDirectional.only(start: 40, end: 16),
+              title: FlagName(c.name),
+              subtitle: Text(fits ? c.label : tr(context, 'chainPickNoFit'), maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: fits ? () => Navigator.pop(context, warpWayHop(c.name)) : null,
+            ));
+          }
+        }
+      }
+    }
     for (final g in groups) {
       final list = [
         for (final c in g.configs)
@@ -776,17 +827,8 @@ class _HopPickerState extends State<_HopPicker> {
               ),
             Expanded(
               child: ListView(children: [
-                if (warpOk)
-                  ListTile(
-                    key: const ValueKey('chain-pick-warp'),
-                    tileColor: scheme.primaryContainer.withValues(alpha: 0.5),
-                    leading: const Icon(Icons.cloud_outlined),
-                    title: Text(tr(context, 'chainPickWarp'), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(tr(context, 'chainPickWarpNote')),
-                    onTap: () => Navigator.pop(context, chainWarp),
-                  ),
                 ...rows,
-                if (rows.isEmpty && !warpOk)
+                if (rows.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(32),
                     child: Center(child: Text(tr(context, 'chainPickEmpty'))),

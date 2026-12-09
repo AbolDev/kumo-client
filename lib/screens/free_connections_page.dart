@@ -31,8 +31,10 @@ class FreeConnectionsPage extends StatelessWidget {
     required bool value,
     required bool busy,
     required ValueChanged<bool> onChanged,
-    required VoidCallback onManage,
+    required VoidCallback? onManage,
     Widget? progress,
+    String? manageLabel,
+    IconData manageIcon = Icons.tune,
   }) {
     final scheme = Theme.of(context).colorScheme;
     return Card(
@@ -59,8 +61,8 @@ class FreeConnectionsPage extends StatelessWidget {
             padding: const EdgeInsetsDirectional.only(end: 12, bottom: 8),
             child: TextButton.icon(
               onPressed: onManage,
-              icon: Icon(Icons.tune, size: 18, color: scheme.primary),
-              label: Text(tr(context, 'freeManage')),
+              icon: Icon(manageIcon, size: 18, color: onManage == null ? null : scheme.primary),
+              label: Text(manageLabel ?? tr(context, 'freeManage')),
             ),
           ),
         ),
@@ -150,127 +152,84 @@ class FreeConnectionsPage extends StatelessWidget {
               ),
               // OpenVPN runs on Windows and Android for now.
               if (Platform.isWindows || Platform.isAndroid) _vpnGate(context),
-              _FreeSocksCard(state: state),
+              _freeSocks(context),
             ],
           );
         },
     );
   }
 
+  /// Fetches the VPN Gate list and says how it went.
+  Future<void> _fetchVpnGate(BuildContext context) async {
+    final failed = tr(context, 'vpngateFailed');
+    String added(int n) => tr(context, 'vpngateAdded', {'n': '$n'});
+    String text;
+    try {
+      final n = await state.addVpnGate();
+      text = n == 0 ? failed : added(n);
+    } catch (_) {
+      text = failed;
+    }
+    if (context.mounted) toast(context, text, kind: text == failed ? ToastKind.error : ToastKind.ok);
+  }
+
   Widget _vpnGate(BuildContext context) {
     return ValueListenableBuilder<bool>(
       valueListenable: state.vpnGateBusy,
-      // Laid out like the other cards: the text has the whole width, the action is below it (a button
-      // beside the text left it a narrow column, one word a line).
-      builder: (context, busy, _) => Card(
-        elevation: 0,
-        color: Theme.of(context).colorScheme.surfaceContainer,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        margin: const EdgeInsets.only(bottom: 12),
-        child: Column(children: [
-          ListTile(
-            leading: busy
-                ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.vpn_lock_outlined),
-            title: Text(tr(context, 'vpngateTitle'), style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text(tr(context, 'vpngateDesc')),
-          ),
+      builder: (context, busy, _) {
+        final have = state.vpnGateCount > 0;
+        return _card(
+          context: context,
+          icon: Icons.vpn_lock_outlined,
+          title: tr(context, 'vpngateTitle'),
+          description: tr(context, 'vpngateDesc'),
           // What is there already, and when it came.
-          if (state.vpnGateCount > 0)
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 8),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  tr(context, 'vpngateStatus', {
-                    'n': state.vpnGateCount,
-                    'when': state.vpnGateUpdated == 0
-                        ? '-'
-                        : MaterialLocalizations.of(context).formatShortDate(DateTime.fromMillisecondsSinceEpoch(state.vpnGateUpdated)),
-                  }),
-                  style: TextStyle(color: Theme.of(context).colorScheme.primary),
-                ),
-              ),
-            ),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(end: 12, bottom: 12),
-              child: FilledButton.tonalIcon(
-                icon: Icon(state.vpnGateCount > 0 ? Icons.refresh : Icons.download, size: 18),
-                onPressed: busy
-                ? null
-                : () async {
-                    final failed = tr(context, 'vpngateFailed');
-                    String added(int n) => tr(context, 'vpngateAdded', {'n': '$n'});
-                    String text;
-                    try {
-                      final n = await state.addVpnGate();
-                      text = n == 0 ? failed : added(n);
-                    } catch (_) {
-                      text = failed;
-                    }
-                    if (context.mounted) toast(context, text, kind: text == failed ? ToastKind.error : ToastKind.ok);
-                  },
-                label: Text(tr(context, state.vpnGateCount > 0 ? 'vpngateUpdate' : 'vpngateGet')),
-              ),
-            ),
-          ),
-        ]),
-      ),
+          status: have
+              ? tr(context, 'vpngateStatus', {
+                  'n': state.vpnGateCount,
+                  'when': state.vpnGateUpdated == 0
+                      ? '-'
+                      : MaterialLocalizations.of(context).formatShortDate(DateTime.fromMillisecondsSinceEpoch(state.vpnGateUpdated)),
+                })
+              : null,
+          value: state.showVpnGate && have,
+          busy: busy,
+          // Turned on with no servers yet: they are fetched now.
+          onChanged: (v) {
+            state.setFlag('showVpnGate', v);
+            if (v && !have) _fetchVpnGate(context);
+          },
+          manageLabel: tr(context, have ? 'vpngateUpdate' : 'vpngateGet'),
+          manageIcon: have ? Icons.refresh : Icons.download,
+          onManage: busy ? null : () => _fetchVpnGate(context),
+        );
+      },
     );
   }
-}
 
-
-class _FreeSocksCard extends StatelessWidget {
-  const _FreeSocksCard({required this.state});
-  final AppState state;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _freeSocks(BuildContext context) {
     final accounts = state.freeSocksAccounts;
     final servers = state.freeSocksActive?.configs.length ?? 0;
-    return Card(
-      elevation: 0,
-      color: Theme.of(context).colorScheme.surfaceContainer,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Column(children: [
-        ListTile(
-          leading: const Icon(Icons.lock_person_outlined),
-          title: Text(tr(context, 'freesocksTitle'), style: const TextStyle(fontWeight: FontWeight.w600)),
-          subtitle: Text(tr(context, 'freesocksDesc')),
-        ),
-        if (accounts.isNotEmpty)
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 8),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Text(
-                tr(context, 'freesocksStatus', {'n': '${accounts.length}', 'servers': '$servers'}),
-                style: TextStyle(color: Theme.of(context).colorScheme.primary),
-              ),
-            ),
-          ),
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: Padding(
-            padding: const EdgeInsetsDirectional.only(end: 12, bottom: 12),
-            child: FilledButton.tonalIcon(
-              icon: Icon(accounts.isNotEmpty ? Icons.manage_accounts_outlined : Icons.person_add_outlined, size: 18),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  settings: const RouteSettings(name: '/FreeSocksPage'),
-                  builder: (_) => FreeSocksPage(state: state),
-                ),
-              ),
-              label: Text(tr(context, accounts.isNotEmpty ? 'freesocksManage' : 'freesocksGet')),
-            ),
-          ),
-        ),
-      ]),
+    void open() => Navigator.push(
+          context,
+          MaterialPageRoute<void>(settings: const RouteSettings(name: '/FreeSocksPage'), builder: (_) => FreeSocksPage(state: state)),
+        );
+    return _card(
+      context: context,
+      icon: Icons.lock_person_outlined,
+      title: tr(context, 'freesocksTitle'),
+      description: tr(context, 'freesocksDesc'),
+      status: accounts.isNotEmpty ? tr(context, 'freesocksStatus', {'n': '${accounts.length}', 'servers': '$servers'}) : null,
+      value: state.showFreeSocks && accounts.isNotEmpty,
+      busy: false,
+      // Turning it on without an account opens its page, where one is made.
+      onChanged: (v) {
+        state.setFlag('showFreeSocks', v);
+        if (v && accounts.isEmpty) open();
+      },
+      manageLabel: tr(context, accounts.isNotEmpty ? 'freesocksManage' : 'freesocksGet'),
+      manageIcon: accounts.isNotEmpty ? Icons.manage_accounts_outlined : Icons.person_add_outlined,
+      onManage: open,
     );
   }
 }

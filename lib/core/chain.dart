@@ -13,6 +13,19 @@ import 'proxy_config.dart';
 /// The hop that stands for the way of WARP in use, whichever it is when the connection is made.
 const chainWarp = 'kumo:warp';
 
+/// A hop of one way of WARP (MASQUE over HTTP/2, WireGuard, ...): this text and the name of its server in the WARP group. The
+/// server is looked up by its name when the connection is made, since its link changes with the account.
+const chainWarpWay = 'kumo:warp#';
+
+/// The hop of the WARP server named [name].
+String warpWayHop(String name) => '$chainWarpWay$name';
+
+/// Whether [hop] is WARP: the way in use, or one way of it.
+bool isWarpHop(String hop) => hop == chainWarp || hop.startsWith(chainWarpWay);
+
+/// The name a WARP hop is shown with: 'WARP' for the way in use, else the name of its server.
+String warpHopName(String hop) => hop.startsWith(chainWarpWay) ? hop.substring(chainWarpWay.length) : 'WARP';
+
 /// The most servers one connection goes through, the server itself counted (so two hops besides it).
 const chainMaxNodes = 3;
 

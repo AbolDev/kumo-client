@@ -12,6 +12,15 @@ ProxyConfig _vless(String host, [String name = 'n']) =>
 ProxyConfig? _lookup(String hop) => hop == chainWarp ? null : parseLink(hop);
 
 void main() {
+  test('a hop of one way of WARP carries the name of its server', () {
+    final hop = warpWayHop('WARP · MASQUE h2');
+    expect(isWarpHop(hop), isTrue);
+    expect(isWarpHop(chainWarp), isTrue);
+    expect(isWarpHop('vless://x@h:443'), isFalse);
+    expect(warpHopName(hop), 'WARP · MASQUE h2');
+    expect(warpHopName(chainWarp), 'WARP');
+  });
+
   group('resolving', () {
     test('the nearest place that says something wins, for each side on its own', () {
       final book = ChainBook()
