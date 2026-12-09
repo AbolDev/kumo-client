@@ -697,7 +697,7 @@ class AppState extends ChangeNotifier {
     for (var i = 0; i < plans.length && i < chosen.length; i++) {
       final p = plans[i];
       if (p.blocked) {
-        log('Chain: ${chosen[i].name} is left out: ${p.issues.map((e) => e.problem.name + (e.hop.isEmpty ? '' : ' (${isWarpHop(e.hop) ? warpHopName(e.hop) : (parseLink(e.hop)?.name ?? e.hop)})')).join(', ')}');
+        log('Chain: ${chosen[i].name} is left out: ${p.issues.map((e) => e.problem.name + (e.hop.isEmpty ? '' : ' (${isWarpHop(e.hop) ? warpHopName(e.hop) : isMozillaHop(e.hop) ? mozillaHopName(e.hop) : (parseLink(e.hop)?.name ?? e.hop)})')).join(', ')}');
       }
     }
     return plans.isNotEmpty && plans.every((p) => p.blocked);
@@ -3030,8 +3030,25 @@ class AppState extends ChangeNotifier {
       _show(VpnStatus.stopped);
       return;
     }
+    // The servers before it in its chain (see core/chain.dart): one program of their own carries them (Xray; kumo-dns for a server
+    // of its own), on a SOCKS5 port with a login that OpenVPN is told to go through.
+    final plan = chainPlanOf(c, xray: false);
+    String? upConfig;
+    int? upPort;
+    XrayAuth? upAuth;
+    if (plan.entry.isNotEmpty) {
+      // (Two ports: Xray may take the next one for a relay of its own.)
+      upPort = await _helperPort(2);
+      upAuth = _newXrayAuth();
+      upConfig = ovpnUpstreamConfig(plan.entry, upPort, auth: upAuth, options: net);
+      log('OpenVPN goes through ${plan.entry.map((h) => h.name).join(' › ')}', tag: LogTag.connection);
+    }
     try {
       await VpnChannel.startOpenVpn(
+        upstreamConfig: upConfig,
+        upstreamPort: upPort,
+        upstreamUser: upAuth?.user,
+        upstreamPass: upAuth?.pass,
         config: withLogin(s),
         username: s.username,
         password: s.password,

@@ -227,14 +227,19 @@ enum ChainProblem {
   /// Two servers of the path are carried by programs of their own: only one such program runs at a time.
   twoPrograms,
 
-  /// OpenVPN on the phone is a connection of its own: it cannot be in a chain, nor have one.
+  /// OpenVPN on the phone is the tunnel of the whole connection: servers can be before it, none after it.
   aloneOnly,
 }
 
 /// Where in a path a server that a program of its own carries can stand (see [carriedAlone]).
 enum HelperPlace {
-  /// Nowhere but alone: no chain at all (OpenVPN on the phone, whose service is the whole connection).
+  /// Nowhere but alone: no chain at all.
   alone,
+
+  /// Only last, and never a hop: the servers before it are carried by one program of their own (Xray, or kumo-dns for one server
+  /// of its own) that it is told to go through, and nothing can be after it (OpenVPN on the phone, whose service is the tunnel of
+  /// the whole connection).
+  last,
 
   /// Only first, nearest you: its program reaches the network by itself (the DNS tunnels, which ask their resolvers directly).
   first,
@@ -246,7 +251,7 @@ enum HelperPlace {
 /// Where [c], which a program of its own carries, can stand in a path. [openVpnChains] is false where OpenVPN runs as a
 /// connection of its own (the phone) and cannot be told to go through a proxy of the core.
 HelperPlace helperPlace(ProxyConfig c, {bool openVpnChains = true}) {
-  if (c.isOpenVpn) return openVpnChains ? HelperPlace.anywhere : HelperPlace.alone;
+  if (c.isOpenVpn) return openVpnChains ? HelperPlace.anywhere : HelperPlace.last;
   if (c.isDnsTunnel) {
     final spec = c.xrayOutbound![dnsTunnelKey];
     final mode = spec is Map ? spec['mode'] : null;
@@ -257,8 +262,11 @@ HelperPlace helperPlace(ProxyConfig c, {bool openVpnChains = true}) {
 }
 
 /// Whether [c] can only be first in its path, so that no hop can be put before it.
-bool leadsAlone(ProxyConfig c, {bool openVpnChains = true}) =>
-    carriedAlone(c) && helperPlace(c, openVpnChains: openVpnChains) != HelperPlace.anywhere;
+bool leadsAlone(ProxyConfig c, {bool openVpnChains = true}) {
+  if (!carriedAlone(c)) return false;
+  final p = helperPlace(c, openVpnChains: openVpnChains);
+  return p == HelperPlace.first || p == HelperPlace.alone;
+}
 
 class ChainIssue {
   const ChainIssue(this.problem, [this.hop = '']);
@@ -332,8 +340,11 @@ bool _tcpOnly(ProxyConfig c) => c.isDnsTunnel || c.isMozilla;
 bool carriedAlone(ProxyConfig c) => c.isOpenVpn || c.viaAwgHelper || c.isDnsTunnel || c.isMozilla;
 
 /// Whether [c] can be a hop of a chain somewhere (a server of a program of its own only where it can stand, see [helperPlace]).
-bool chainable(ProxyConfig c, {bool openVpnChains = true}) =>
-    !carriedAlone(c) || helperPlace(c, openVpnChains: openVpnChains) != HelperPlace.alone;
+bool chainable(ProxyConfig c, {bool openVpnChains = true}) {
+  if (!carriedAlone(c)) return true;
+  final p = helperPlace(c, openVpnChains: openVpnChains);
+  return p != HelperPlace.alone && p != HelperPlace.last;
+}
 
 /// Reads [path] for [server] and checks it. [xray] is true when [server] is carried by Xray (one server on its own, on that
 /// core), where every hop must be carried by it too; otherwise the core is sing-box.
@@ -350,12 +361,15 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
   final alone = carriedAlone(server);
   final place = alone ? helperPlace(server, openVpnChains: openVpnChains) : null;
   // The program of a server that can only be first reaches the network itself; in a group no program is given a way out.
-  final firstOnly = alone && (group || place != HelperPlace.anywhere);
+  final firstOnly = alone && (group || place == HelperPlace.first || place == HelperPlace.alone);
   final before = firstOnly ? const <String>[] : path.before;
   if (firstOnly && path.before.isNotEmpty && path.beforeFrom == ChainSource.config) {
     issues.add(const ChainIssue(ChainProblem.aloneEntry));
   }
-  if (place == HelperPlace.alone && path.after.isNotEmpty) issues.add(const ChainIssue(ChainProblem.aloneOnly));
+  // OpenVPN on the phone: the servers before it are carried by one program of their own (Xray; or kumo-dns, for one server of its
+  // own alone), whose SOCKS5 port OpenVPN goes through; nothing can be after it.
+  final lastOnly = place == HelperPlace.last;
+  if ((place == HelperPlace.alone || lastOnly) && path.after.isNotEmpty) issues.add(const ChainIssue(ChainProblem.aloneOnly));
   // A hop that a program of its own carries puts the server on sing-box when it can be (only one program runs: Xray, when the
   // server is on it, is that program).
   final helperHops = !alone &&
@@ -383,7 +397,13 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
     if (carriedAlone(c)) {
       final p = helperPlace(c, openVpnChains: openVpnChains);
       final problem = switch (p) {
-        _ when group || p == HelperPlace.alone => ChainProblem.cannotChain,
+        _ when group || p == HelperPlace.alone || p == HelperPlace.last => ChainProblem.cannotChain,
+        // Before OpenVPN on the phone: kumo-dns carries it, the only server before OpenVPN (one program runs for them).
+        _ when lastOnly => !(c.isDnsTunnel || c.isMozilla)
+            ? ChainProblem.cannotChain
+            : before.length > 1
+                ? ChainProblem.twoPrograms
+                : null,
         HelperPlace.first when index != 0 => ChainProblem.leadOnly,
         _ when helperAt >= 0 => ChainProblem.twoPrograms,
         _ when byXray => ChainProblem.otherCore,
@@ -398,7 +418,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
       if (_tcpOnly(c)) tcpOnly = true;
       return c;
     }
-    if (byXray) {
+    if (byXray || lastOnly) {
       final o = c.xrayOutbound;
       if (o == null) {
         issues.add(ChainIssue(ChainProblem.otherCore, hop));
@@ -423,7 +443,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
     for (var i = 0; i < before.length; i++) read(before[i], i),
   ].whereType<ProxyConfig>().toList();
   // The server itself goes over a tunnel before it that only carries TCP; or it is such a tunnel, and the hops after it go over it.
-  if (!alone && tcpOnly && _needsUdp(server)) issues.add(ChainIssue(ChainProblem.udpHop, server.link));
+  if (tcpOnly && _needsUdp(server)) issues.add(ChainIssue(ChainProblem.udpHop, server.link));
   if (alone && _tcpOnly(server)) tcpOnly = true;
   if (alone) helperAt = entry.length;
   final exit = [

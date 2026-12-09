@@ -270,6 +270,15 @@ String buildXrayConfig(ProxyConfig server, int port,
   return const JsonEncoder.withIndent('  ').convert(config);
 }
 
+/// The configuration of the program that carries the servers before OpenVPN on the phone ([hops], nearest you first; see
+/// [HelperPlace.last]): a SOCKS5 port on 127.0.0.1:[port] with [auth] that leads through all of them, the last one being the way
+/// out. Xray for servers it carries (one through the other), kumo-dns for one server of its own (a DNS tunnel, SSH, the Firefox VPN).
+String ovpnUpstreamConfig(List<ProxyConfig> hops, int port, {required XrayAuth auth, NetOptions? options}) {
+  assert(hops.isNotEmpty && hops.every((h) => h.canXray));
+  return buildXrayConfig(hops.last, port,
+      options: options, auth: auth, chain: ChainPlan(entry: hops.sublist(0, hops.length - 1)));
+}
+
 /// The outbounds of a chain for Xray: [server] (already adjusted) between the servers before it and after it. The one the
 /// traffic leaves by is first, as `proxy` (Xray sends what no rule names to the first outbound), the others are `hop0`, `hop1`
 /// ... in the order of the chain; each one but the first opens its connection through the one before it.

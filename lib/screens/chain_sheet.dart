@@ -685,6 +685,8 @@ class _HopPickerState extends State<_HopPicker> {
   /// Whether [c] can run together with the server the chain is for (the same core).
   bool _fits(ProxyConfig c) {
     final s = widget.subject;
+    // Before OpenVPN on the phone: Xray carries the servers, or kumo-dns one of its own (see HelperPlace.last).
+    if (s != null && s.isOpenVpn && !state.openVpnChains) return c.canXray && (!carriedAlone(c) || c.isDnsTunnel || c.isMozilla);
     // A server of a program of its own: beside a server that sing-box carries (only one such program runs for a connection).
     if (carriedAlone(c)) return s == null || (!carriedAlone(s) && s.canSingBox);
     if (s == null) return c.canSingBox || c.canXray;

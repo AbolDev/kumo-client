@@ -5,6 +5,7 @@ import 'package:kumo/core/chain.dart';
 import 'package:kumo/core/latency_tester.dart' show delayConfigForTest;
 import 'package:kumo/core/proxy_config.dart';
 import 'package:kumo/core/singbox_config.dart';
+import 'package:kumo/core/sub_formats.dart' show extractSubscriptionLinks;
 
 ProxyConfig _vless(String host, [String name = 'n']) =>
     parseLink('vless://11111111-2222-3333-4444-555555555555@$host:443?security=tls&sni=$host&type=ws&path=%2F#$name')!;
@@ -239,6 +240,48 @@ void main() {
         final g = planChain(server, ChainPath(const [], [moz.link], ChainSource.config, ChainSource.config),
             lookup: look, xray: false, group: true);
         expect(g.issues.single.problem, ChainProblem.cannotChain);
+      });
+    });
+
+    group('OpenVPN on the phone', () {
+      ProxyConfig ovpn(String proto) => parseLink(extractSubscriptionLinks('client\ndev tun\nproto $proto\n'
+              'remote vpn.example.com 443\n<ca>\n-----BEGIN CERTIFICATE-----\nMIIBfake\n-----END CERTIFICATE-----\n</ca>\n')
+          .single)!;
+      final tcp = ovpn('tcp');
+      final udp = ovpn('udp');
+      final moz = ProxyConfig(
+          link: 'mozilla://h:1', protocol: 'mozilla', name: 'm', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {
+        '_kumoDns': {'mode': 'mozilla'},
+      });
+      ProxyConfig? look(String h) => h == moz.link ? moz : _lookup(h);
+      ChainPlan phone(ProxyConfig s, List<String> before, [List<String> after = const []]) =>
+          planChain(s, ChainPath(before, after, ChainSource.config, ChainSource.config),
+              lookup: look, xray: false, openVpnChains: false);
+
+      test('goes through the servers before it, which Xray carries', () {
+        expect(leadsAlone(tcp, openVpnChains: false), isFalse);
+        expect(chainable(tcp, openVpnChains: false), isFalse);
+        final p = phone(udp, [a.link, b.link]);
+        expect(p.blocked, isFalse);
+        expect(p.entry.map((c) => c.link), [a.link, b.link]);
+        expect(p.helperUpstream, isTrue);
+        final json = jsonDecode(ovpnUpstreamConfig(p.entry, 31000, auth: (user: 'u', pass: 'p'))) as Map;
+        expect(json['inbounds'][0]['port'], 31000);
+        final outs = json['outbounds'] as List;
+        expect(outs.first['tag'], 'proxy');
+        expect(outs.first['streamSettings']['sockopt']['dialerProxy'], 'hop0');
+      });
+
+      test('nothing after it', () {
+        expect(phone(tcp, const [], [a.link]).issues.single.problem, ChainProblem.aloneOnly);
+      });
+
+      test('one server of kumo-dns before it, alone, and only over TCP', () {
+        final p = phone(tcp, [moz.link]);
+        expect(p.blocked, isFalse);
+        expect(jsonDecode(ovpnUpstreamConfig(p.entry, 31000, auth: (user: 'u', pass: 'p')))['listen'], '127.0.0.1:31000');
+        expect(phone(udp, [moz.link]).issues.single.problem, ChainProblem.udpHop);
+        expect(phone(tcp, [moz.link, a.link]).issues.single.problem, ChainProblem.twoPrograms);
       });
     });
 

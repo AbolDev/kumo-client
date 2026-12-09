@@ -113,8 +113,15 @@ class VpnChannel {
   /// Android: a connection carried by the OpenVPN program (see OvpnVpnService.kt). [config] is the
   /// configuration Kumo wrote from the user's file; the login goes with the request and is not saved.
   /// [include] / [exclude] are the apps that go through it / stay out of it.
+  ///
+  /// With [upstreamConfig] (the servers before it in a chain) the service first starts that program (Xray, or kumo-dns) on
+  /// [upstreamPort] and has OpenVPN go through it, with the login [upstreamUser] / [upstreamPass].
   static Future<void> startOpenVpn({
     required String config,
+    String? upstreamConfig,
+    int? upstreamPort,
+    String? upstreamUser,
+    String? upstreamPass,
     String? username,
     String? password,
     String? keyPassword,
@@ -128,6 +135,10 @@ class VpnChannel {
   }) =>
       _control.invokeMethod('startOpenVpn', {
         'config': config,
+        'upstreamConfig': upstreamConfig,
+        'upstreamPort': upstreamPort,
+        'upstreamUser': upstreamUser,
+        'upstreamPass': upstreamPass,
         'username': username,
         'password': password,
         'keyPassword': keyPassword,
