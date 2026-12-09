@@ -16,7 +16,7 @@ import '../core/vpn_channel.dart';
 import 'app_state.dart';
 
 /// Whether the Firefox VPN (the Mozilla proxy) is offered to people. Off, there is no card in *Free connections* and
-/// nothing is started or restored at the app's start; the code stays. On here, so the faster way of it can be tried.
+/// nothing is started or restored at the app's start; the code stays.
 bool mozillaAvailable = true;
 
 /// Where a sign-in stands after a step.
