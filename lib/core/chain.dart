@@ -384,6 +384,9 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
   var helperAt = alone ? before.length : -1;
   // Everything after a tunnel that only carries TCP goes over it.
   var tcpOnly = false;
+  // Before OpenVPN on the phone with nothing after it, the servers before it may be carried by Xray beside OpenVPN's own service
+  // (see ovpnServiceCarries): a server only Xray carries (WARP over MASQUE) can be there.
+  final xrayBeside = ovpnBeside && alone && server.isOpenVpn && path.after.isEmpty;
   ProxyConfig? read(String hop, int index) {
     final c = lookup(hop);
     if (c == null) {
@@ -426,7 +429,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
         issues.add(ChainIssue(ChainProblem.noiseHop, hop));
         return null;
       }
-    } else if (!c.canSingBox) {
+    } else if (!c.canSingBox && !(xrayBeside && index < before.length && c.canXray)) {
       issues.add(ChainIssue(ChainProblem.otherCore, hop));
       return null;
     }
@@ -440,6 +443,12 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
   final entry = [
     for (var i = 0; i < before.length; i++) read(before[i], i),
   ].whereType<ProxyConfig>().toList();
+  // (Beside OpenVPN's service only if all of them can be carried so; otherwise the core carries them, and it cannot carry that one.)
+  if (xrayBeside && !ovpnServiceCarries(entry)) {
+    for (final c in entry.where((c) => !c.canSingBox)) {
+      issues.add(ChainIssue(ChainProblem.otherCore, c.link));
+    }
+  }
   // The server itself goes over a tunnel before it that only carries TCP; or it is such a tunnel, and the hops after it go over it.
   if (tcpOnly && _needsUdp(server)) issues.add(ChainIssue(ChainProblem.udpHop, server.link));
   if (alone && _tcpOnly(server)) tcpOnly = true;

@@ -273,6 +273,16 @@ void main() {
         expect(out(json, 'proxy')['streamSettings']['sockopt']['dialerProxy'], 'hop0');
       });
 
+      test('a server only Xray carries (WARP over MASQUE) can be before it, when nothing is after it', () {
+        final masque = ProxyConfig(link: 'masque://m', protocol: 'masque', name: 'mq', host: 'm', port: 443, outbound: const {},
+            xrayOutbound: const {'protocol': 'masque'});
+        ProxyConfig? look2(String h) => h == masque.link ? masque : look(h);
+        ChainPlan plan(List<String> before, [List<String> after = const []]) =>
+            planChain(udp, ChainPath(before, after, ChainSource.group, ChainSource.config),
+                lookup: look2, xray: false, ovpnBeside: true);
+        expect(plan([masque.link]).blocked, isFalse);
+        expect(plan([masque.link], [b.link]).issues.single.problem, ChainProblem.otherCore);
+      });
       test('one server of kumo-dns before it, alone, and only over TCP', () {
         final p = phone(tcp, [moz.link]);
         expect(p.blocked, isFalse);
