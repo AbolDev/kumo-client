@@ -2,6 +2,7 @@ package mozilla
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -10,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -458,6 +460,105 @@ func TestHTTP1OnlyNeverTriesHTTP2(t *testing.T) {
 		if p == "h2" {
 			t.Fatalf("protocols negotiated: %v", protos)
 		}
+	}
+}
+
+// Many tunnels at once share the one HTTP/2 connection, and every one of them is answered (not only the first).
+func TestManyTunnelsAtOnceShareOneConnection(t *testing.T) {
+	f := &fake{}
+	cl := newClient(t, startFake(t, f), Config{Pass: "p"})
+	ctx := ctx5(t)
+	const n = 24
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			c, err := cl.DialTCP(ctx, "example.com:443")
+			if err != nil {
+				errs <- err
+				return
+			}
+			defer c.Close()
+			msg := []byte(fmt.Sprintf("tunnel number %02d", i))
+			if _, err := c.Write(msg); err != nil {
+				errs <- err
+				return
+			}
+			got := make([]byte, len(msg))
+			if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, msg) {
+				errs <- fmt.Errorf("got %q, %v", got, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.conns != 1 || len(f.hosts) != n {
+		t.Fatalf("%d connections and %d CONNECTs, want 1 and %d", f.conns, len(f.hosts), n)
+	}
+}
+
+// The hello cut at the name still makes a TLS connection (the server gets the same bytes).
+func TestCutHelloStillConnects(t *testing.T) {
+	f := &fake{}
+	cl := newClient(t, startFake(t, f), Config{Pass: "p", Frag: true})
+	c, err := cl.DialTCP(ctx5(t), "example.com:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 2)
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "hi" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestNameOffsetFindsTheServerName(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	go func() {
+		_ = tls.Client(a, &tls.Config{ServerName: "proxy.example.net"}).Handshake()
+	}()
+	head := make([]byte, 5)
+	if _, err := io.ReadFull(b, head); err != nil {
+		t.Fatal(err)
+	}
+	rec := make([]byte, int(head[3])<<8|int(head[4]))
+	if _, err := io.ReadFull(b, rec); err != nil {
+		t.Fatal(err)
+	}
+	p := append(head, rec...)
+	at := nameOffset(p)
+	if at == 0 || string(p[at:at+len("proxy.example.net")]) != "proxy.example.net" {
+		t.Fatalf("offset %d", at)
+	}
+}
+
+func TestPipeKeepsTheOrderAndEnds(t *testing.T) {
+	p := newPipe(7)
+	data := []byte("the quick brown fox jumps over the lazy dog")
+	go func() {
+		for i := 0; i < len(data); i += 5 {
+			_, _ = p.Write(data[i:min(i+5, len(data))])
+		}
+		p.closeWrite()
+	}()
+	got, err := io.ReadAll(p)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if _, err := p.Write([]byte("x")); err == nil {
+		t.Fatal("a write after the end was taken")
 	}
 }
 

@@ -15,10 +15,10 @@ bool mozillaHelper = Platform.isAndroid || Platform.isWindows;
 /// controller has set it.
 String mozillaPassFile = '';
 
-/// Whether kumo-dns talks HTTP/2 to the proxy of Mozilla (shared connections, and UDP as CONNECT-UDP). Off for now: the proxy
-/// answers only the first one or two CONNECTs of an HTTP/2 connection, so TCP goes as HTTP/1.1 CONNECT, one connection each, and UDP is
-/// refused. Settable for the tests.
-bool mozillaH2 = false;
+/// Whether kumo-dns talks HTTP/2 to the proxy of Mozilla: every TCP connection a stream of one shared connection (Go's own HTTP/2
+/// client), and UDP as CONNECT-UDP on a connection of its own. When the proxy does not take HTTP/2, kumo-dns goes on with HTTP/1.1
+/// CONNECT by itself. Settable for the tests.
+bool mozillaH2 = true;
 
 /// The UDP ports the proxy of Mozilla does not carry (CONNECT-UDP takes 80, 443, 3478, 8080, 8443 and 49152-65534; port 53 is
 /// answered by the helper itself), as ranges for the rule that refuses the rest at once.
