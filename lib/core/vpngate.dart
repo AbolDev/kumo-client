@@ -31,10 +31,10 @@ String withoutVpnGateSpeed(String link) {
 /// servers of the list get it, not one the user added that has the same name; its link stays as it is.
 ///
 /// Their files leave `auth-user-pass` out (it is there but commented), yet many of them answer AUTH_FAILED to a client that sends no
-/// login: every one is given it, and withLogin (ovpn_runner.dart) then adds the line.
+/// login: every one is given it, and withLogin (ovpn_runner.dart) then adds the line. It is always this one: a login saved on such a
+/// server earlier (by the dialog that once asked for it, often left empty) is refused by them.
 ProxyConfig withVpnGateLogin(ProxyConfig c) {
   final s = c.ovpn;
-  if (s == null || ((s.username ?? '').isNotEmpty && s.password != null)) return c;
-  return c.withOvpn(OvpnServer(s.profile,
-      username: (s.username ?? '').isEmpty ? 'vpn' : s.username, password: s.password ?? 'vpn', keyPassword: s.keyPassword));
+  if (s == null || (s.username == 'vpn' && s.password == 'vpn')) return c;
+  return c.withOvpn(OvpnServer(s.profile, username: 'vpn', password: 'vpn', keyPassword: s.keyPassword));
 }

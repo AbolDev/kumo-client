@@ -30,7 +30,11 @@ void main() {
       // Also to the many whose file has no auth-user-pass line: it is added, since they answer AUTH_FAILED without a login.
       final run = withLogin(withVpnGateLogin(c).ovpn!);
       expect(RegExp(r'^auth-user-pass\s*$', multiLine: true).hasMatch(run), isTrue);
-      expect(withVpnGateLogin(c).ovpn!.username, isNotEmpty);
+      expect(withVpnGateLogin(c).ovpn!.username, 'vpn');
+      // A login saved on it earlier (an empty one, from the dialog that once asked) gives way to theirs.
+      final saved = c.withOvpn(OvpnServer(c.ovpn!.profile, username: '', password: ''));
+      expect(withVpnGateLogin(saved).ovpn!.username, 'vpn');
+      expect(withVpnGateLogin(saved).ovpn!.password, 'vpn');
     }
     expect(withoutVpnGateSpeed('openvpn://x#%F0%9F%87%AF%F0%9F%87%B5%20VPN%20Gate%20JP%20707%20Mbps'),
         'openvpn://x#%F0%9F%87%AF%F0%9F%87%B5%20VPN%20Gate%20JP');
