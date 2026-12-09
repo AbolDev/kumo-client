@@ -83,9 +83,10 @@ class ChainBadge extends StatelessWidget {
     if (state.chains.isEmpty) return null;
     final resolved = state.chains.resolve(group: group.id, config: config.link);
     if (resolved.isEmpty) return null;
-    final plan = planChain(config, resolved, lookup: state.chainHop, xray: config.useXray(state.net.core));
-    // (Nothing is before a server that a program of its own carries, whatever the app or the group says.)
-    final path = carriedAlone(config) ? _afterOnly(resolved) : resolved;
+    final plan = planChain(config, resolved,
+        lookup: state.chainHop, xray: config.useXray(state.net.core), openVpnChains: state.openVpnChains);
+    // (Nothing is before a server whose program reaches the network by itself, whatever the app or the group says.)
+    final path = state.leadsAloneHere(config) ? _afterOnly(resolved) : resolved;
     if (path.isEmpty) return null;
     return ChainBadge._(
         path: path,
@@ -312,8 +313,8 @@ class _ChainSheetState extends State<_ChainSheet> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final effectivePath = effective;
-    // A server that a program of its own carries has no hops before it, whatever the app or the group says.
-    final alone = level == ChainLevel.config && carriedAlone(scope.config!);
+    // A server whose program reaches the network by itself has no hops before it, whatever the app or the group says.
+    final alone = level == ChainLevel.config && state.leadsAloneHere(scope.config!);
     final p = alone ? _afterOnly(effectivePath) : effectivePath;
     final title = switch (scope.level) {
       ChainLevel.global => tr(context, 'chainTitleGlobal'),
@@ -323,7 +324,9 @@ class _ChainSheetState extends State<_ChainSheet> {
     final tooLong = p.hops > chainMaxNodes - 1;
     // For one server the chain is read and checked as a connection would (see planChain).
     final issues = level == ChainLevel.config && !tooLong
-        ? planChain(scope.config!, effectivePath, lookup: state.chainHop, xray: scope.config!.useXray(state.net.core)).issues
+        ? planChain(scope.config!, effectivePath,
+                lookup: state.chainHop, xray: scope.config!.useXray(state.net.core), openVpnChains: state.openVpnChains)
+            .issues
         : const <ChainIssue>[];
     final lastName = p.after.isNotEmpty
         ? chainHopName(p.after.last)
@@ -433,6 +436,9 @@ class _ChainSheetState extends State<_ChainSheet> {
         ChainProblem.noiseHop => tr(context, 'chainIssueNoiseHop', {'name': chainHopName(i.hop)}),
         ChainProblem.udpHop => tr(context, 'chainIssueUdp', {'name': chainHopName(i.hop)}),
         ChainProblem.otherCore => tr(context, 'chainIssueCore', {'name': chainHopName(i.hop)}),
+        ChainProblem.leadOnly => tr(context, 'chainIssueLeadOnly', {'name': chainHopName(i.hop)}),
+        ChainProblem.twoPrograms => tr(context, 'chainIssueTwoPrograms', {'name': chainHopName(i.hop)}),
+        ChainProblem.aloneOnly => tr(context, 'chainIssueAloneOnly'),
       };
 
   /// The hops of one side: what is taken from another place (dashed), or what is set here.
@@ -668,12 +674,14 @@ class _HopPickerState extends State<_HopPicker> {
 
   AppState get state => widget.state;
 
-  /// Whether [c] may be a hop of a chain at all.
-  bool _eligible(ProxyConfig c) => chainable(c) && !widget.taken.contains(c.link) && c.link != widget.subject?.link;
+  /// Whether [c] may be a hop of a chain at all (a server of a program of its own too, where it can stand: see helperPlace).
+  bool _eligible(ProxyConfig c) => state.chainableHere(c) && !widget.taken.contains(c.link) && c.link != widget.subject?.link;
 
   /// Whether [c] can run together with the server the chain is for (the same core).
   bool _fits(ProxyConfig c) {
     final s = widget.subject;
+    // A server of a program of its own: beside a server that sing-box carries (only one such program runs for a connection).
+    if (carriedAlone(c)) return s == null || (!carriedAlone(s) && s.canSingBox);
     if (s == null) return c.canSingBox || c.canXray;
     // (The hops of a server that a program of its own carries are dialled by sing-box, whichever core the server is on.)
     return s.useXray(state.net.core) && !carriedAlone(s) ? c.canXray : c.canSingBox;

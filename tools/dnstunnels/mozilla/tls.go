@@ -95,8 +95,11 @@ func (cl *Client) dialTLS(ctx context.Context, proto string) (net.Conn, *watchCo
 }
 
 func (cl *Client) dialWay(ctx context.Context, w tlsWay, proto string) (net.Conn, *watchConn, error) {
-	var d net.Dialer
-	raw, err := d.DialContext(ctx, "tcp", cl.authority())
+	dial := cl.cfg.Dial
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	raw, err := dial(ctx, "tcp", cl.authority())
 	if err != nil {
 		return nil, nil, &dialError{"tcp", err}
 	}

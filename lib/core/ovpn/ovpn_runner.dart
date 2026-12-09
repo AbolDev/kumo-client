@@ -84,7 +84,11 @@ String withLogin(OvpnServer server) {
 
 /// What is added to the configuration for the run (after what was read from the user's file, which
 /// holds none of these): the adapter, no routes from the server, and the management port.
-String runConfig(String config, {required int managementPort, required String passwordFile}) {
+///
+/// With [socks] (the servers before this one in a chain, which the core carries), the connection to the server is made through
+/// that SOCKS5 port of the core (TCP and UDP alike), with the login in [socks.authFile].
+String runConfig(String config,
+    {required int managementPort, required String passwordFile, ({int port, String authFile})? socks}) {
   final b = StringBuffer(config.trimRight())
     ..write('\n')
     ..writeln('dev-node $ovpnAdapterName')
@@ -101,6 +105,12 @@ String runConfig(String config, {required int managementPort, required String pa
     ..writeln('management-hold')
     ..writeln('management-query-passwords')
     ..writeln('auth-retry nointeract');
+  if (socks != null) {
+    // (Any proxy of the user's file gives way to this one: it is the way the chain asks for.)
+    b
+      ..writeln('socks-proxy 127.0.0.1 ${socks.port} ${_quote(socks.authFile)}')
+      ..writeln('socks-proxy-retry');
+  }
   return b.toString();
 }
 
@@ -219,7 +229,10 @@ class OvpnRunner {
   }
 
   /// Starts OpenVPN and waits until it is connected. Returns the name of the adapter to send through.
-  Future<String> start(OvpnServer server, {Duration timeout = const Duration(seconds: 60)}) async {
+  ///
+  /// With [socks] the server is reached through that SOCKS5 port of the core (see [runConfig]).
+  Future<String> start(OvpnServer server,
+      {Duration timeout = const Duration(seconds: 60), ({int port, String user, String pass})? socks}) async {
     if (!Platform.isWindows) {
       throw OvpnConnectException(OvpnFailure.unsupported, Platform.operatingSystem);
     }
@@ -237,10 +250,17 @@ class OvpnRunner {
     final pw = File('${dir.path}${Platform.pathSeparator}mgmt.pw')..writeAsStringSync(secret);
     final cfg = File('${dir.path}${Platform.pathSeparator}run.ovpn');
     final port = await _freePort();
-    cfg.writeAsStringSync(runConfig(withLogin(server), managementPort: port, passwordFile: pw.path));
+    File? socksAuth;
+    if (socks != null) {
+      socksAuth = File('${dir.path}${Platform.pathSeparator}socks.pw')..writeAsStringSync('${socks.user}\n${socks.pass}\n');
+    }
+    cfg.writeAsStringSync(runConfig(withLogin(server),
+        managementPort: port,
+        passwordFile: pw.path,
+        socks: socks == null ? null : (port: socks.port, authFile: socksAuth!.path)));
     _files
       ..clear()
-      ..addAll([pw, cfg]);
+      ..addAll([pw, cfg, if (socksAuth != null) socksAuth]);
 
     final process = await Process.start(binary, ['--config', cfg.path],
         workingDirectory: File(binary).parent.path, runInShell: false);

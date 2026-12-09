@@ -624,6 +624,24 @@ class AppState extends ChangeNotifier {
   /// What the three places say for [c]: the chain it goes through.
   ChainPath chainPathOf(ProxyConfig c) => chains.resolve(group: groupOf(c)?.id, config: c.link);
 
+  /// Whether OpenVPN can be told to go through a proxy of the core (on Windows, where Kumo runs it beside the core; on the phone it
+  /// is a connection of its own, and the other computers do not run it).
+  bool get openVpnChains => Platform.isWindows;
+
+  /// One server alone whose chain has a program of its own (kumo-dns, kumo-awg, OpenVPN) as a hop, or gives that program a way out
+  /// through the servers before it: only a connection makes such a chain.
+  bool _helperChain(List<ProxyConfig> chosen) {
+    if (chosen.length != 1) return false;
+    final p = chainPlans(chosen).first;
+    return p.helperHop || p.helperUpstream;
+  }
+
+  /// Where [c] can stand in a chain, when a program of its own carries it (see [helperPlace]).
+  bool leadsAloneHere(ProxyConfig c) => leadsAlone(c, openVpnChains: openVpnChains);
+
+  /// Whether [c] can be a hop of a chain here.
+  bool chainableHere(ProxyConfig c) => chainable(c, openVpnChains: openVpnChains);
+
   /// A hop read into a server: a link, the way of WARP in use for [chainWarp], or the WARP server of that name for a
   /// [warpWayHop]; null when it cannot be read (WARP is off, or that way is not in its list any more).
   ProxyConfig? chainHop(String hop) {
@@ -636,18 +654,25 @@ class AppState extends ChangeNotifier {
   }
 
   /// The chain of one server, read and checked. [xray] is true when the server is carried by Xray (on its own).
-  ChainPlan chainPlanOf(ProxyConfig c, {required bool xray}) =>
-      planChain(c, chainPathOf(c), lookup: chainHop, xray: xray);
+  ChainPlan chainPlanOf(ProxyConfig c, {required bool xray, bool group = false}) =>
+      planChain(c, chainPathOf(c), lookup: chainHop, xray: xray, group: group, openVpnChains: openVpnChains);
 
-  /// The chain a delay test of [c] goes through: the one a connection would make, so the number is that of the whole path.
-  ChainPlan _chainForTest(ProxyConfig c, {required bool xray}) =>
-      chains.isEmpty ? ChainPlan.none : chainPlanOf(c, xray: xray);
+  /// The chain a delay test of [c] goes through: the one a connection would make, so the number is that of the whole path. A chain
+  /// with a program of its own in it other than as the first of the path is not made by a test (the program would have to be
+  /// started): the server is measured with the hops after its program, as before, or alone.
+  ChainPlan _chainForTest(ProxyConfig c, {required bool xray}) {
+    if (chains.isEmpty) return ChainPlan.none;
+    final p = chainPlanOf(c, xray: xray);
+    if (p.helperHop || p.helperUpstream) return ChainPlan.none;
+    return p;
+  }
 
   /// The chain of each of [chosen], in the same order. One server on its own may run on Xray, a group never does.
   List<ChainPlan> chainPlans(List<ProxyConfig> chosen) {
     if (chains.isEmpty) return List.filled(chosen.length, ChainPlan.none);
     final xray = chosen.length == 1 && chosen.first.useXray(net.core);
-    return [for (final c in chosen) chainPlanOf(c, xray: xray)];
+    final group = chosen.length > 1;
+    return [for (final c in chosen) chainPlanOf(c, xray: xray, group: group)];
   }
 
   /// The servers of [chosen] that cannot be used with their chain are told in the log. True when none is left to connect
@@ -2921,7 +2946,10 @@ class AppState extends ChangeNotifier {
 
   /// Starts OpenVPN for [c] and returns the name of its adapter, which sing-box sends through. Null when
   /// it could not (the user is told why).
-  Future<String?> _startOpenVpn(ProxyConfig c, bool Function() cancelled) async {
+  ///
+  /// With [socks] it reaches the server through that SOCKS5 port of the core (the servers before it in a chain).
+  Future<String?> _startOpenVpn(ProxyConfig c, bool Function() cancelled,
+      {({int port, String user, String pass})? socks}) async {
     if (!Platform.isWindows) {
       _notice('ovpnUnsupported');
       return null;
@@ -2943,7 +2971,7 @@ class AppState extends ChangeNotifier {
     };
     _ovpnStarting = true;
     try {
-      return await runner.start(c.ovpn!);
+      return await runner.start(c.ovpn!, socks: socks);
     } on OvpnConnectException catch (e) {
       log('OpenVPN: $e');
       // The user stopped it while it was starting: nothing to tell.
@@ -3192,6 +3220,12 @@ class AppState extends ChangeNotifier {
       }
       // (Each chain that cannot be made is told in the log; with none left the proxy is not kept.)
       if (_chainsBlock(chosen, chainPlans(chosen))) {
+        await VpnChannel.stopStandby();
+        return;
+      }
+      // A chain in which a program of its own goes through other servers, or is a hop, is only made by a connection (the proxy
+      // kept alone has no way to give the program its way out).
+      if (_helperChain(chosen)) {
         await VpnChannel.stopStandby();
         return;
       }
@@ -3540,11 +3574,23 @@ class AppState extends ChangeNotifier {
         await _startOpenVpnAndroid(chosen.first);
         return;
       }
+      // The program of a chain (one server alone): the server itself, or a hop of its chain (see core/chain.dart). When servers are
+      // before it, it is told to go through them, over a SOCKS5 port of the core ([upstream]).
+      final plans = chainPlans(chosen);
+      final hp = chosen.length == 1 ? plans.first : ChainPlan.none;
+      final helperNode = hp.helperAt >= 0 ? hp.path(chosen.first)[hp.helperAt] : null;
+      final needsUp = hp.helperUpstream;
+      final HelperUpstream? upstream = needsUp ? (port: await _helperPort(0), auth: _newXrayAuth()) : null;
       // An OpenVPN server is carried by the OpenVPN program, which is started first; sing-box then sends
-      // everything out through its adapter.
-      String? ovpnInterface;
-      if (chosen.length == 1 && chosen.first.isOpenVpn) {
-        ovpnInterface = await _startOpenVpn(chosen.first, cancelled);
+      // everything out through its adapter. (When it goes through servers before it, the core is what it reaches them by: the
+      // core is started first, with the adapter Kumo always makes, and OpenVPN after it.)
+      final ovpnNode = helperNode != null && helperNode.isOpenVpn
+          ? helperNode
+          : (chosen.length == 1 && chosen.first.isOpenVpn ? chosen.first : null);
+      final ovpnAfterCore = ovpnNode != null && upstream != null;
+      String? ovpnInterface = ovpnAfterCore ? ovpnAdapterName : null;
+      if (ovpnNode != null && !ovpnAfterCore) {
+        ovpnInterface = await _startOpenVpn(ovpnNode, cancelled);
         if (cancelled()) {
           await stopOpenVpn();
           if (vpn.status != VpnStatus.stopped) _show(VpnStatus.stopped);
@@ -3579,14 +3625,17 @@ class AppState extends ChangeNotifier {
       apiPort = await _freePort();
       apiSecret = _randomSecret();
       await _ensureProxyPort();
-      final plans = chainPlans(chosen);
       // One chosen server runs on Xray when only Xray can carry it, or when Xray is the default
-      // core and can. A group of servers (automatic mode) is always sing-box.
-      final viaXray = chosen.length == 1 && chosen.first.useXray(net.core);
+      // core and can. A group of servers (automatic mode) is always sing-box. (Not when a hop of its chain is carried by a program of
+      // its own: that program is the one helper of the connection, and the server is on sing-box.)
+      final viaXray = chosen.length == 1 && chosen.first.useXray(net.core) && !hp.helperHop;
+      // That program, when it is kumo-dns or kumo-awg (OpenVPN is started on its own).
+      final hopHelper = hp.helperHop && helperNode != null && !helperNode.isOpenVpn ? helperNode : null;
+      final runsHelper = viaXray || hopHelper != null;
       // The AmneziaWG servers of a group on a computer are carried by kumo-awg: a SOCKS port each (see buildAwgGroupConfig).
       final awgGroup = _awgGroupOf(chosen);
       // Xray's local port asks for a login of its own, so no other program here can use it.
-      final xrayAuth = viaXray || awgGroup.isNotEmpty ? _newXrayAuth() : null;
+      final xrayAuth = runsHelper || awgGroup.isNotEmpty ? _newXrayAuth() : null;
       // The names of the chosen servers are looked up first (encrypted DNS, then the system's).
       final resolved = racedResolved ?? await _resolveAhead(chosen);
       if (cancelled()) return;
@@ -3602,13 +3651,19 @@ class AppState extends ChangeNotifier {
           viaXray: viaXray,
           routing: routing,
           ovpnInterface: ovpnInterface,
-          awgPort: awg);
+          awgPort: awg,
+          upstream: upstream);
       final proxyPort =
           isDesktop && !net.tun ? net.proxyPort : null;
-      final xrayPortNew = viaXray ? await _helperPort(0) : null;
+      var xrayPortNew = runsHelper ? await _helperPort(0) : null;
+      // (Two ports drawn one after the other may be the same one: the helper's is drawn again.)
+      while (xrayPortNew != null && xrayPortNew == upstream?.port) {
+        xrayPortNew = await _helperPort(0);
+      }
       final awgPortNew = awgGroup.isEmpty ? null : await _helperPort(awgGroup.length);
-      // The phone keeps the proxy alone after the tunnel stops; the desktop does it from here.
-      final standby = !isDesktop && net.keepProxy
+      // The phone keeps the proxy alone after the tunnel stops; the desktop does it from here. (Not for a chain that only a
+      // connection makes.)
+      final standby = !isDesktop && net.keepProxy && !_helperChain(chosen)
           ? _standbyParts(chosen, routing, sets, viaXray ? xrayPortNew : null, resolved: resolved, api: await _helperPort(0))
           : null;
       if (awgPortNew != null) {
@@ -3631,14 +3686,18 @@ class AppState extends ChangeNotifier {
           standbyConfig: standby?.config,
           proxyPort: net.proxyPort,
         );
-      } else if (viaXray) {
+      } else if (runsHelper) {
         final port = xrayPortNew!;
-        _xrayPort = port;
-        _xrayAuth = xrayAuth;
+        // The app's own requests go straight to the helper only when it is the server itself; with a hop of the chain as the
+        // helper they go through the proxy like everyone's (the whole path).
+        _xrayPort = hopHelper == null ? port : null;
+        _xrayAuth = hopHelper == null ? xrayAuth : null;
         await VpnChannel.start(
           config(port),
           serverNames: names,
-          xrayConfig: buildXrayConfig(chosen.first, port, options: net, auth: xrayAuth, chain: plans.first),
+          xrayConfig: hopHelper != null
+              ? buildXrayConfig(hopHelper, port, options: net, auth: xrayAuth, upstream: upstream)
+              : buildXrayConfig(chosen.first, port, options: net, auth: xrayAuth, chain: plans.first, upstream: upstream),
           xrayPort: port,
           showSpeed: showSpeed,
           showVolume: showVolume,
@@ -3668,6 +3727,17 @@ class AppState extends ChangeNotifier {
             holdProxy: isDesktop && net.keepProxy && !net.tun,
             standbyConfig: standby?.config,
             proxyPort: net.proxyPort);
+        // OpenVPN that goes through servers before it: started now that the core, which reaches them, runs.
+        if (ovpnAfterCore) {
+          final up = upstream!;
+          final started =
+              await _startOpenVpn(ovpnNode!, cancelled, socks: (port: up.port, user: up.auth.user, pass: up.auth.pass));
+          if (started == null || cancelled()) {
+            await stopOpenVpn();
+            await VpnChannel.stop();
+            if (vpn.status != VpnStatus.stopped) _show(VpnStatus.stopped);
+          }
+        }
       }
     } catch (e) {
       log('Could not start the connection: $e', level: LogLevel.error, tag: LogTag.connection);

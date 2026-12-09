@@ -138,16 +138,36 @@ void main() {
       expect(p.exit.single.link, warp.link);
     });
 
-    test('a server carried by a program of its own: no hops before it, only a chain set for it is an error', () {
+    test('a DNS tunnel: no hops before it, only a chain set for it is an error', () {
       final alone = ProxyConfig(
-          link: 'mozilla://h:1', protocol: 'mozilla', name: 'm', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {});
+          link: 'dnstt://h:1', protocol: 'dnstt', name: 'd', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {
+        '_kumoDns': {'mode': 'dnstt'},
+      });
       final inherited = planChain(alone, ChainPath([a.link], const [], ChainSource.global, ChainSource.none),
           lookup: _lookup, xray: false);
       expect(inherited.blocked, isFalse);
       expect(inherited.isEmpty, isTrue);
+      expect(inherited.helperAt, 0);
       final own = planChain(alone, ChainPath([a.link], const [], ChainSource.config, ChainSource.none),
           lookup: _lookup, xray: false);
       expect(own.issues.single.problem, ChainProblem.aloneEntry);
+    });
+
+    test("Mozilla's proxy goes out through the hops before it, and the ones after it go over it", () {
+      final moz = ProxyConfig(
+          link: 'mozilla://h:1', protocol: 'mozilla', name: 'm', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {});
+      final p = planChain(moz, ChainPath([a.link], [b.link], ChainSource.global, ChainSource.config),
+          lookup: _lookup, xray: true);
+      expect(p.blocked, isFalse);
+      expect(p.entry.single.link, a.link);
+      expect(p.exit.single.link, b.link);
+      expect(p.helperAt, 1);
+      expect(p.helperUpstream, isTrue);
+      expect(p.helperHop, isFalse);
+      // In a group the program is given no way out: the hops before it are left to the others, as before.
+      final g = planChain(moz, ChainPath([a.link], const [], ChainSource.global, ChainSource.none),
+          lookup: _lookup, xray: false, group: true);
+      expect(g.entry, isEmpty);
     });
 
     test('a server carried by a program of its own can leave through hops that sing-box carries', () {
@@ -160,12 +180,57 @@ void main() {
       expect(p.exit.single.link, b.link);
     });
 
-    test('a hop that a program of its own carries cannot be a hop', () {
-      final alone = ProxyConfig(
+    group('a hop that a program of its own carries', () {
+      final moz = ProxyConfig(
           link: 'mozilla://h:1', protocol: 'mozilla', name: 'm', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {});
-      final p = planChain(server, ChainPath(const [], [alone.link], ChainSource.config, ChainSource.config),
-          lookup: (h) => h == alone.link ? alone : null, xray: false);
-      expect(p.issues.single.problem, ChainProblem.cannotChain);
+      final dns = ProxyConfig(
+          link: 'dnstt://h:2', protocol: 'dnstt', name: 'd', host: 'h', port: 2, outbound: const {}, xrayOutbound: const {
+        '_kumoDns': {'mode': 'dnstt'},
+      });
+      final ssh = ProxyConfig(
+          link: 'ssh://h:22', protocol: 'ssh', name: 's', host: 'h', port: 22, outbound: const {}, xrayOutbound: const {
+        '_kumoDns': {'mode': 'ssh'},
+      });
+      ProxyConfig? look(String h) => {moz.link: moz, dns.link: dns, ssh.link: ssh}[h] ?? _lookup(h);
+
+      test('can be the way out, after the server', () {
+        final p = planChain(server, ChainPath([a.link], [moz.link], ChainSource.config, ChainSource.config),
+            lookup: look, xray: false);
+        expect(p.blocked, isFalse);
+        expect(p.helperAt, 2);
+        expect(p.helperHop, isTrue);
+        expect(p.path(server).map((c) => c.link), [a.link, server.link, moz.link]);
+      });
+
+      test('moves a server that sing-box can carry off Xray', () {
+        final p = planChain(server, ChainPath(const [], [ssh.link], ChainSource.config, ChainSource.config),
+            lookup: look, xray: true);
+        expect(p.blocked, isFalse);
+        expect(p.helperAt, 1);
+      });
+
+      test('a DNS tunnel only as the first of the path', () {
+        final first = planChain(server, ChainPath([dns.link], const [], ChainSource.config, ChainSource.config),
+            lookup: look, xray: false);
+        expect(first.blocked, isFalse);
+        expect(first.helperAt, 0);
+        expect(first.helperUpstream, isFalse);
+        final later = planChain(server, ChainPath([a.link, dns.link], const [], ChainSource.config, ChainSource.config),
+            lookup: look, xray: false);
+        expect(later.issues.single.problem, ChainProblem.leadOnly);
+        final out = planChain(server, ChainPath(const [], [dns.link], ChainSource.config, ChainSource.config),
+            lookup: look, xray: false);
+        expect(out.issues.single.problem, ChainProblem.leadOnly);
+      });
+
+      test('only one of them in a path, and none in a group', () {
+        final two = planChain(server, ChainPath([dns.link], [moz.link], ChainSource.config, ChainSource.config),
+            lookup: look, xray: false);
+        expect(two.issues.single.problem, ChainProblem.twoPrograms);
+        final g = planChain(server, ChainPath(const [], [moz.link], ChainSource.config, ChainSource.config),
+            lookup: look, xray: false, group: true);
+        expect(g.issues.single.problem, ChainProblem.cannotChain);
+      });
     });
 
     final noisy = ProxyConfig(
@@ -230,6 +295,48 @@ void main() {
       final last = byTag(json, 'proxy');
       expect(last['server'], 'b.example.com');
       expect(last['detour'], 'proxy-c0');
+    });
+
+    test('a program of its own as the way out goes through the servers before it, over an inbound of the core', () {
+      final s = _vless('server.example.com');
+      final a = _vless('a.example.com', 'A');
+      final moz = ProxyConfig(
+          link: 'mozilla://h:1', protocol: 'mozilla', name: 'm', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {});
+      final json = jsonDecode(buildSingBoxConfig([s],
+          xrayPort: 40001,
+          chains: [ChainPlan(entry: [a], exit: [moz], helperAt: 2)],
+          upstream: (port: 40002, auth: (user: 'u', pass: 'p')))) as Map<String, dynamic>;
+      expect(byTag(json, 'helper-up-c0')['server'], 'a.example.com');
+      expect(byTag(json, 'helper-up-c0').containsKey('detour'), isFalse);
+      expect(byTag(json, 'helper-up')['server'], 'server.example.com');
+      expect(byTag(json, 'helper-up')['detour'], 'helper-up-c0');
+      final proxy = byTag(json, 'proxy');
+      expect(proxy['type'], 'socks');
+      expect(proxy['server_port'], 40001);
+      final inbound = (json['inbounds'] as List).cast<Map<String, dynamic>>().firstWhere((i) => i['tag'] == 'helper-up-in');
+      expect(inbound['listen_port'], 40002);
+      expect(inbound['users'], [
+        {'username': 'u', 'password': 'p'},
+      ]);
+      final first = ((json['route'] as Map)['rules'] as List).first as Map;
+      expect(first['inbound'], ['helper-up-in']);
+      expect(first['outbound'], 'helper-up');
+    });
+
+    test('a DNS tunnel first: the server and the rest are dialled over its port', () {
+      final s = _vless('server.example.com');
+      final b = _vless('b.example.com', 'B');
+      final dns = ProxyConfig(link: 'dnstt://h:2', protocol: 'dnstt', name: 'd', host: 'h', port: 2, outbound: const {}, xrayOutbound: const {
+        '_kumoDns': {'mode': 'dnstt'},
+      });
+      final json = jsonDecode(buildSingBoxConfig([s], xrayPort: 40001, chains: [ChainPlan(entry: [dns], exit: [b], helperAt: 0)]))
+          as Map<String, dynamic>;
+      expect(byTag(json, 'proxy-h')['type'], 'socks');
+      expect(byTag(json, 'proxy-c1')['server'], 'server.example.com');
+      expect(byTag(json, 'proxy-c1')['detour'], 'proxy-h');
+      expect(byTag(json, 'proxy')['server'], 'b.example.com');
+      expect(byTag(json, 'proxy')['detour'], 'proxy-c1');
+      expect((json['inbounds'] as List).any((i) => (i as Map)['tag'] == 'helper-up-in'), isFalse);
     });
 
     test('the throw-away core of a delay test dials the layers one through the next, the chain after the server', () {
