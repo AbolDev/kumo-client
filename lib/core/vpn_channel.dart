@@ -454,6 +454,18 @@ class VpnChannel {
     }
   }
 
+  /// Android: opens the FreeSocks.org account creation page in a WebView (see FreeSocksActivity.kt)
+  /// and returns the subscription URL (`https://freesocks.org/api/v1/sub/<id>#FreeSocks`) when the
+  /// user finishes creating an account, or null when they close without completing one.
+  static Future<String?> freeSocksOpen() async {
+    if (_win) return null;
+    try {
+      return await _control.invokeMethod<String>('freeSocksOpen');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Android: Mozilla's sign-in page in the system's WebView (see MozillaSignInActivity.kt). Answers a map with `status` (`ok`,
   /// `cancel` or `error`), `url` (what the page ended with) and, when [exchangeUrl] was given, `exchangeStatus` and
   /// `exchangeBody` (the answer of the token call the page made: 0 when it did not finish, -1 when none was made). Null where there is no such screen.

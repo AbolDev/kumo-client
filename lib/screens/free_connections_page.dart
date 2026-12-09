@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
 
+import '../core/vpn_channel.dart';
 import '../widgets/option_tile.dart' show SettingsScaffold, SwitchOption;
 import '../widgets/kumo_mark.dart';
 
@@ -10,6 +11,7 @@ import '../l10n/strings.dart';
 import '../state/app_state.dart';
 import '../state/mozilla_controller.dart' show mozillaAvailable;
 import 'collector_info_page.dart';
+import 'freesocks_page.dart';
 import 'share_sheet.dart' show ToastKind, toast;
 import 'mozilla_page.dart' show MozillaPage;
 import 'warp_page.dart';
@@ -149,6 +151,7 @@ class FreeConnectionsPage extends StatelessWidget {
               ),
               // OpenVPN runs on Windows and Android for now.
               if (Platform.isWindows || Platform.isAndroid) _vpnGate(context),
+              _FreeSocksCard(state: state),
             ],
           );
         },
@@ -216,6 +219,87 @@ class FreeConnectionsPage extends StatelessWidget {
           ),
         ]),
       ),
+    );
+  }
+}
+
+class _FreeSocksCard extends StatefulWidget {
+  const _FreeSocksCard({required this.state});
+  final AppState state;
+
+  @override
+  State<_FreeSocksCard> createState() => _FreeSocksCardState();
+}
+
+class _FreeSocksCardState extends State<_FreeSocksCard> {
+  bool _busy = false;
+
+  Future<void> _openAndroid() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final url = await VpnChannel.freeSocksOpen();
+      if (url != null && mounted) {
+        await widget.state.importText(url);
+        if (mounted) toast(context, tr(context, 'freesocksAdded'), kind: ToastKind.ok);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.state.subscriptions
+        .where((s) => (s.url ?? '').contains('freesocks.org/api/v1/sub/'))
+        .fold(0, (acc, s) => acc + s.configs.length);
+
+    return Card(
+      elevation: 0,
+      color: Theme.of(context).colorScheme.surfaceContainer,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Column(children: [
+        ListTile(
+          leading: _busy
+              ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.lock_person_outlined),
+          title: Text(tr(context, 'freesocksTitle'), style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text(tr(context, 'freesocksDesc')),
+        ),
+        if (count > 0)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(72, 0, 16, 8),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                tr(context, 'freesocksStatus', {'n': '$count'}),
+                style: TextStyle(color: Theme.of(context).colorScheme.primary),
+              ),
+            ),
+          ),
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(end: 12, bottom: 12),
+            child: FilledButton.tonalIcon(
+              icon: Icon(count > 0 ? Icons.refresh : Icons.person_add_outlined, size: 18),
+              onPressed: _busy
+                  ? null
+                  : Platform.isAndroid
+                      ? _openAndroid
+                      : () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              settings: const RouteSettings(name: '/FreeSocksPage'),
+                              builder: (_) => FreeSocksPage(state: widget.state),
+                            ),
+                          ),
+              label: Text(tr(context, 'freesocksGet')),
+            ),
+          ),
+        ),
+      ]),
     );
   }
 }

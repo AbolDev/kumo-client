@@ -29,10 +29,12 @@ class KumoActivity : FlutterActivity() {
         const val REQUEST_VPN = 1001
         const val REQUEST_NOTIFICATIONS = 1002
         const val REQUEST_MOZILLA = 1003
+        const val REQUEST_FREESOCKS = 1004
     }
 
     private var pendingPrepare: MethodChannel.Result? = null
     private var pendingMozilla: MethodChannel.Result? = null
+    private var pendingFreeSocks: MethodChannel.Result? = null
     private var control: MethodChannel? = null
 
     /** A link or file was handed to the app while it was running: the Dart side is told to ask for it. */
@@ -493,6 +495,13 @@ class KumoActivity : FlutterActivity() {
                         runOnUiThread { result.success(png) }
                     }.start()
                 }
+                // FreeSocks.org account creation in a WebView: gives back the subscription URL (see FreeSocksActivity).
+                "freeSocksOpen" -> {
+                    pendingFreeSocks?.success(FreeSocksResult.take())
+                    pendingFreeSocks = result
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(this, FreeSocksActivity::class.java), REQUEST_FREESOCKS)
+                }
                 // Mozilla's sign-in page in a WebView: gives back what the page ended with (see MozillaSignInActivity).
                 "mozillaSignIn" -> {
                     pendingMozilla?.success(MozillaSignInResult.take())
@@ -743,6 +752,11 @@ class KumoActivity : FlutterActivity() {
         if (requestCode == REQUEST_MOZILLA) {
             pendingMozilla?.success(MozillaSignInResult.take())
             pendingMozilla = null
+            return
+        }
+        if (requestCode == REQUEST_FREESOCKS) {
+            pendingFreeSocks?.success(FreeSocksResult.take())
+            pendingFreeSocks = null
             return
         }
         @Suppress("DEPRECATION")

@@ -71,7 +71,7 @@
 - اتصال با یک لمس، انتخاب خودکار سریع‌ترین سرور و رفتن به سرور بعدی وقتی سرور جواب نمی‌دهد.
 - کل دستگاه (اندروید) یا پروکسی محلی؛ مسیریابی بر اساس برنامه، کشورهای مستقیم و قوانین شخصی.
 - سرورهای عمومی رایگان، کانفیگ و اشتراک شخصی (لینک، QR، فایل؛ فرمت‌های Clash، sing-box، Xray و Surge).
-- پروتکل‌های متعدد: VLESS، VMess، Trojan، Shadowsocks، Hysteria 1 و 2، TUIC، AnyTLS، WireGuard، AmneziaWG، OpenVPN، SOCKS، SSH و بیشتر. Cloudflare WARP (با WireGuard و MASQUE) هم داخل برنامه است.
+- پروتکل‌های متعدد: VLESS، VMess، Trojan، Shadowsocks، Hysteria 1 و 2، TUIC، AnyTLS، WireGuard، AmneziaWG، OpenVPN، SOCKS، SSH و تونل‌های DNS (‏DNSTT، VayDNS، NoizDNS، Slipstream، Soar) و بیشتر. Cloudflare WARP (با WireGuard و MASQUE) هم داخل برنامه است.
 - حریم خصوصی: کیل سوییچ، DNS سخت‌گیرانه، جلوگیری از نشت WebRTC، مسدود کردن تبلیغات و ردیاب‌ها، تست نشت IP و DNS.
 - تست سرعت، سرعت و مصرف زنده، ویجت، آیکون نوار وظیفه، Android TV و هفت زبان.
 

@@ -9,6 +9,7 @@ import 'extra_langs.dart';
 import 'extra_settings_ui.dart';
 import 'extra_sync.dart';
 import 'extra_more.dart';
+import 'extra_freesocks.dart';
 import 'extra_mozilla.dart';
 import 'extra_port.dart';
 import 'extra_privacy.dart';
@@ -36,10 +37,10 @@ String trFor(String lang, String key, [Map<String, Object>? args]) {
 }
 
 const _extra = <String, Map<String, String>>{
-  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraMozillaRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu, ...extraSettingsUiRu, ...extraCopyRu, ...extraChainRu},
-  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraMozillaVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi, ...extraSettingsUiVi, ...extraCopyVi, ...extraChainVi},
-  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraMozillaZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh, ...extraSettingsUiZh, ...extraCopyZh, ...extraChainZh},
-  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraMozillaAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr, ...extraSettingsUiAr, ...extraCopyAr, ...extraChainAr},
+  'ru': {...extraRu, ...extraMoreRu, ...extraPrivacyRu, ...extraToolsRu, ...extraAwgRu, ...extraWarpOwnRu, ...extraMozillaRu, ...extraDonateRu, ...extraSpeedPathRu, ...extraPortRu, ...extraSettingsUiRu, ...extraCopyRu, ...extraChainRu, ...extraFreeSocksRu},
+  'vi': {...extraVi, ...extraMoreVi, ...extraPrivacyVi, ...extraToolsVi, ...extraAwgVi, ...extraWarpOwnVi, ...extraMozillaVi, ...extraDonateVi, ...extraSpeedPathVi, ...extraPortVi, ...extraSettingsUiVi, ...extraCopyVi, ...extraChainVi, ...extraFreeSocksVi},
+  'zh': {...extraZh, ...extraMoreZh, ...extraPrivacyZh, ...extraToolsZh, ...extraAwgZh, ...extraWarpOwnZh, ...extraMozillaZh, ...extraDonateZh, ...extraSpeedPathZh, ...extraPortZh, ...extraSettingsUiZh, ...extraCopyZh, ...extraChainZh, ...extraFreeSocksZh},
+  'ar': {...extraAr, ...extraMoreAr, ...extraPrivacyAr, ...extraToolsAr, ...extraAwgAr, ...extraWarpOwnAr, ...extraMozillaAr, ...extraDonateAr, ...extraSpeedPathAr, ...extraPortAr, ...extraSettingsUiAr, ...extraCopyAr, ...extraChainAr, ...extraFreeSocksAr},
   'en': {
     ...extraSettingsUiEn,
     ...extraCopyEn,
@@ -55,6 +56,7 @@ const _extra = <String, Map<String, String>>{
     ...extraToolsEn,
     ...extraDisguiseEn,
     ...extraSyncEn,
+    ...extraFreeSocksEn,
     'languageDevice': 'Same as device',
     'notifIdle': 'Notification when not connected',
     'notifIdleDesc': 'Keeps a notification with a Connect button after you disconnect.',
@@ -183,6 +185,7 @@ const _extra = <String, Map<String, String>>{
     ...extraToolsFa,
     ...extraDisguiseFa,
     ...extraSyncFa,
+    ...extraFreeSocksFa,
     'languageDevice': 'مطابق دستگاه',
     'notifIdle': 'اعلان در حالت قطع',
     'notifIdleDesc': 'بعد از قطع اتصال، یک اعلان با دکمهٔ اتصال باقی می‌ماند.',
