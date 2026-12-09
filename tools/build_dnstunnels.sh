@@ -73,7 +73,8 @@ EOF
 export GOTOOLCHAIN=auto GOFLAGS=-mod=mod
 go get "github.com/getlantern/soar@$SOAR_VERSION" github.com/coder/websocket golang.org/x/crypto/ssh
 # The tunnel of OpenVPN on the phone as a SOCKS5 port (mode "openvpn", ovpnstack_android.go): wireguard-go's network stack (gVisor).
-go get "golang.zx2c4.com/wireguard/tun/netstack@${WIREGUARD_GO_VERSION:-master}"
+# (The module is golang.zx2c4.com/wireguard itself: tun/netstack was once a module of its own, whose old gVisor no longer builds.)
+go get "golang.zx2c4.com/wireguard@${WIREGUARD_GO_VERSION:-master}"
 go mod tidy
 
 flags=(-trimpath -buildvcs=false -ldflags "-s -w -buildid=")
