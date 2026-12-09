@@ -3631,6 +3631,10 @@ class AppState extends ChangeNotifier {
       // The program of a chain (one server alone): the server itself, or a hop of its chain (see core/chain.dart). When servers are
       // before it, it is told to go through them, over a SOCKS5 port of the core ([upstream]).
       final plans = chainPlans(chosen);
+      // (OpenVPN on the phone without a chain, in the proxy mode: the core's helper all the same, the server itself.)
+      if (Platform.isAndroid && chosen.length == 1 && chosen.first.isOpenVpn && plans.first.helperAt < 0 && !plans.first.blocked) {
+        plans[0] = ChainPlan(entry: plans.first.entry, exit: plans.first.exit, issues: plans.first.issues, helperAt: plans.first.entry.length);
+      }
       // (A group: the program its servers share in the servers before them, see planChain; it runs once for all of them.)
       final hpAt = chosen.length == 1
           ? 0
@@ -3641,7 +3645,7 @@ class AppState extends ChangeNotifier {
       final HelperUpstream? upstream = needsUp ? (port: await _helperPort(0), auth: _newXrayAuth()) : null;
       // The other programs of the chain (the phone), nearer you than the first: a port each, and the way through the servers before
       // each (see ChainPlan.leads).
-      final leadNodes = [for (final i in hp.leads) hp.path(chosen.first)[i]];
+      final leadNodes = [for (final i in hp.leads) hp.path(chosen[hpAt])[i]];
       final taken = <int>{if (upstream != null) upstream.port};
       Future<int> freshPort() async {
         var p = await _helperPort(0);
