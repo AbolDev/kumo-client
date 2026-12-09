@@ -3729,9 +3729,9 @@ class AppState extends ChangeNotifier {
             proxyPort: net.proxyPort);
         // OpenVPN that goes through servers before it: started now that the core, which reaches them, runs.
         if (ovpnAfterCore) {
-          final up = upstream!;
+          final up = upstream;
           final started =
-              await _startOpenVpn(ovpnNode!, cancelled, socks: (port: up.port, user: up.auth.user, pass: up.auth.pass));
+              await _startOpenVpn(ovpnNode, cancelled, socks: (port: up.port, user: up.auth.user, pass: up.auth.pass));
           if (started == null || cancelled()) {
             await stopOpenVpn();
             await VpnChannel.stop();
