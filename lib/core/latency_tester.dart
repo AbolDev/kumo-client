@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'awg.dart' show amneziaEndpoint;
+import 'chain.dart' show ChainPlan;
 import 'desktop_vpn.dart' show DesktopVpn;
 import 'ovpn/ovpn_probe.dart';
 import 'net_options.dart' show NetOptions;
@@ -75,10 +76,22 @@ const udpProtocols = {'hysteria2', 'tuic', 'hysteria', 'wireguard', 'amneziawg'}
 
 /// Minimal sing-box config holding only [c] (and the layers it is dialled through), used by the
 /// throw-away test core. WireGuard is an endpoint there, everything else an outbound.
+///
+/// [layers] are in the order of dialling: the first is what the traffic leaves by (tagged `proxy`), each one is dialled through
+/// the next. With a chain the layers of its servers follow the layers of the server, the last one dialling the network.
 String _delayConfig(List<Map<String, dynamic>> layers, {Map<String, String>? hosts, String? logFile, String? dns}) {
   final wireguard = layers.first['type'] == 'wireguard';
-  // Two WireGuard tunnels (Warp-in-Warp): the first is dialled through the second.
-  final two = wireguard && layers.length > 1 && layers[1]['type'] == 'wireguard';
+  String tagOf(int i) => i == 0 ? 'proxy' : 'proxy-l$i';
+  final outbounds = <Map<String, dynamic>>[];
+  final endpoints = <Map<String, dynamic>>[];
+  for (var i = 0; i < layers.length; i++) {
+    final layer = {...layers[i], 'tag': tagOf(i), if (i + 1 < layers.length) 'detour': tagOf(i + 1)};
+    if (layers[i]['type'] == 'wireguard') {
+      endpoints.add(amneziaEndpoint(layer));
+    } else {
+      outbounds.add(layer);
+    }
+  }
   return jsonEncode({
     // [logFile]: everything the core says is written there (see [probeLog]).
     'log': logFile == null ? {'level': 'error'} : {'level': 'debug', 'output': logFile, 'timestamp': true},
@@ -106,20 +119,8 @@ String _delayConfig(List<Map<String, dynamic>> layers, {Map<String, String>? hos
       if (wireguard && !((layers.first['address'] as List?) ?? const []).any((a) => '$a'.contains(':')))
         'strategy': 'ipv4_only',
     },
-    if (!wireguard)
-      'outbounds': [
-        for (var i = 0; i < layers.length; i++)
-          {
-            ...layers[i],
-            'tag': i == 0 ? 'proxy' : 'proxy-l$i',
-            if (i + 1 < layers.length) 'detour': 'proxy-l${i + 1}',
-          },
-      ],
-    if (wireguard)
-      'endpoints': [
-        amneziaEndpoint({...layers.first, 'tag': 'proxy', if (two) 'detour': 'proxy-l1'}),
-        if (two) amneziaEndpoint({...layers[1], 'tag': 'proxy-l1'}),
-      ],
+    if (outbounds.isNotEmpty) 'outbounds': outbounds,
+    if (endpoints.isNotEmpty) 'endpoints': endpoints,
     'route': {
       'default_domain_resolver': 'dns',
       // A WireGuard server is an endpoint, so the configuration has no outbound at all, and the core then makes a
@@ -127,7 +128,7 @@ String _delayConfig(List<Map<String, dynamic>> layers, {Map<String, String>? hos
       // that direct outbound ends the test at its start with a nil pointer (it asks an interface monitor that is
       // not there): every test of a WireGuard server "timed out" at once, and before the tests were guarded the
       // whole app closed. With the endpoint named as the default, no direct outbound is made.
-      if (wireguard) 'final': 'proxy',
+      if (endpoints.isNotEmpty) 'final': 'proxy',
     },
   });
 }
@@ -141,10 +142,18 @@ String delayConfigForTest(List<Map<String, dynamic>> layers, {Map<String, String
 /// Resolving them inside the throw-away core went through a fixed public DNS server, which is slow
 /// or blocked on many networks and was counted in every result. The name stays where a server
 /// needs it (TLS server name, Host header).
-Future<List<Map<String, dynamic>>> _resolvedLayers(ProxyConfig c) async => [
-      await _resolved(c.outbound),
-      for (final layer in c.inner) await _resolved(layer),
+///
+/// With a [chain] the layers of its servers follow, the one the traffic leaves by first (see [_delayConfig]).
+Future<List<Map<String, dynamic>>> _resolvedLayers(ProxyConfig c, [ChainPlan chain = ChainPlan.none]) async => [
+      for (final node in [...chain.entry, c, ...chain.exit].reversed) ...[
+        await _resolved(node.outbound),
+        for (final layer in node.inner) await _resolved(layer),
+      ],
     ];
+
+/// The chain a test goes through: what the connection would go through for [c], read for the core that carries it
+/// ([xray] is true when that is Xray). Null, or the plan [ChainPlan.none], for a server with no chain.
+typedef ChainFor = ChainPlan Function(ProxyConfig c, {required bool xray});
 
 Future<Map<String, dynamic>> _resolved(Map<String, dynamic> outbound) => resolveOutbound(outbound, systemLookup);
 
@@ -160,7 +169,10 @@ String? _linkDns(ProxyConfig c) => wireguardLinkDns(c.link).firstOrNull;
 /// instead of a plain outbound; this is for servers sing-box carries.
 ///
 /// [url] is the page to fetch when it is not [delayTestUrl] (the domestic page, see [realDelayOrDomestic]).
-Future<int> realDelay(ProxyConfig c, {Duration? timeout, NetOptions? options, String? url}) async {
+///
+/// With [chainFor] the test goes through the chain of the server, as a connection does, so what is measured is the whole
+/// path; a server whose chain cannot be made is not reachable (-1), as a connection would not be made with it.
+Future<int> realDelay(ProxyConfig c, {Duration? timeout, NetOptions? options, String? url, ChainFor? chainFor}) async {
   final page = url ?? delayTestUrl;
   // The usual limit grows on a slow network; one the caller gives is kept as it is.
   timeout ??= NetPace.scale(const Duration(seconds: 8));
@@ -174,10 +186,14 @@ Future<int> realDelay(ProxyConfig c, {Duration? timeout, NetOptions? options, St
   // A server whose link carries a final mask is measured the way it is used: through Xray.
   if (!c.canSingBox || (c.preferXray && c.canXray)) {
     if (!c.canXray) return -1;
-    return VpnChannel.xrayDelay((port) => buildXrayConfig(c, port), page, awg: c.isAmnezia, dns: c.isDnsTunnel,
+    final plan = chainFor?.call(c, xray: true) ?? ChainPlan.none;
+    if (plan.blocked) return -1;
+    return VpnChannel.xrayDelay((port) => buildXrayConfig(c, port, chain: plan), page, awg: c.isAmnezia, dns: c.isDnsTunnel,
         timeoutMs: timeout.inMilliseconds);
   }
-  var layers = await _resolvedLayers(c);
+  final plan = chainFor?.call(c, xray: false) ?? ChainPlan.none;
+  if (plan.blocked) return -1;
+  var layers = await _resolvedLayers(c, plan);
   if (options != null) layers = tweakLayers(layers, options);
   // A WireGuard tunnel is given addresses, so the core looks the name of the page up itself, through the tunnel.
   // A server inside Iran may not reach that DNS server either; the name of the domestic page is looked up by the
@@ -192,7 +208,10 @@ Future<int> realDelay(ProxyConfig c, {Duration? timeout, NetOptions? options, St
   // A Reality server may answer Xray and refuse what sing-box sends ("reality verification failed"): the same server
   // is tried on Xray, and when that one gets through it is kept for Xray from then on (see [XrayLearned]).
   if (ms == -1 && options == null && c.canXray && c.usesReality && !c.isAmnezia && !c.isDnsTunnel) {
-    final viaXray = await VpnChannel.xrayDelay((port) => buildXrayConfig(c, port), page, timeoutMs: timeout.inMilliseconds);
+    final xrayPlan = chainFor?.call(c, xray: true) ?? ChainPlan.none;
+    final viaXray = xrayPlan.blocked
+        ? -1
+        : await VpnChannel.xrayDelay((port) => buildXrayConfig(c, port, chain: xrayPlan), page, timeoutMs: timeout.inMilliseconds);
     if (viaXray >= 0) {
       XrayLearned.learn(c.link);
       return viaXray;
@@ -205,11 +224,11 @@ Future<int> realDelay(ProxyConfig c, {Duration? timeout, NetOptions? options, St
 /// gets only that one works, for the sites of its own country. [ProxyConfig.domesticOnly] is set to what was
 /// found. The second try costs a dead server its time limit twice, so a list is not tested this way (see
 /// [testReal]).
-Future<int> realDelayOrDomestic(ProxyConfig c, {Duration? timeout}) async {
-  final ms = await realDelay(c, timeout: timeout);
+Future<int> realDelayOrDomestic(ProxyConfig c, {Duration? timeout, ChainFor? chainFor}) async {
+  final ms = await realDelay(c, timeout: timeout, chainFor: chainFor);
   if (ms >= 0) c.domesticOnly = false;
   if (ms != -1 || c.isOpenVpn) return ms;
-  final second = await realDelay(c, timeout: timeout, url: domesticDelayUrl);
+  final second = await realDelay(c, timeout: timeout, url: domesticDelayUrl, chainFor: chainFor);
   if (second == -2) return ms;
   c.domesticOnly = second >= 0;
   return second >= 0 ? second : -1;
@@ -448,6 +467,7 @@ Future<void> testReal(
   bool Function()? isCancelled,
   void Function(ProxyConfig c)? onResult,
   bool udpDelay = false,
+  ChainFor? chainFor,
 }) async {
   if (!real) {
     // A server that runs over UDP (WireGuard, Hysteria, TUIC) has no TCP port: a TCP connect to it only times out,
@@ -460,7 +480,7 @@ Future<void> testReal(
       while (queue.isNotEmpty && !(isCancelled?.call() ?? false)) {
         final c = queue.removeFirst();
         if (udpDelay) {
-          final ms = await realDelayOrDomestic(c, timeout: NetPace.scale(const Duration(seconds: 5)));
+          final ms = await realDelayOrDomestic(c, timeout: NetPace.scale(const Duration(seconds: 5)), chainFor: chainFor);
           if (ms != -2) c.latencyMs = ms;
         }
         onResult?.call(c);
@@ -519,7 +539,9 @@ Future<void> testReal(
       // A server known to reach domestic sites only keeps being tested with the domestic page too; the others
       // are not, so that a list of dead servers does not take twice as long.
       final limit = NetPace.scale(const Duration(seconds: 5));
-      final ms = c.domesticOnly ? await realDelayOrDomestic(c, timeout: limit) : await realDelay(c, timeout: limit);
+      final ms = c.domesticOnly
+          ? await realDelayOrDomestic(c, timeout: limit, chainFor: chainFor)
+          : await realDelay(c, timeout: limit, chainFor: chainFor);
       // -2: skipped, so the old value stays
       if (ms != -2) c.latencyMs = ms;
       if (c.isAlive) alive++;

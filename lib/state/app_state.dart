@@ -624,6 +624,10 @@ class AppState extends ChangeNotifier {
   ChainPlan chainPlanOf(ProxyConfig c, {required bool xray}) =>
       planChain(c, chainPathOf(c), lookup: chainHop, xray: xray);
 
+  /// The chain a delay test of [c] goes through: the one a connection would make, so the number is that of the whole path.
+  ChainPlan _chainForTest(ProxyConfig c, {required bool xray}) =>
+      chains.isEmpty ? ChainPlan.none : chainPlanOf(c, xray: xray);
+
   /// The chain of each of [chosen], in the same order. One server on its own may run on Xray, a group never does.
   List<ChainPlan> chainPlans(List<ProxyConfig> chosen) {
     if (chains.isEmpty) return List.filled(chosen.length, ChainPlan.none);
@@ -2163,6 +2167,7 @@ class AppState extends ChangeNotifier {
           real: real,
           udpDelay: _real,
           tcpFirst: g.kind == GroupKind.collector,
+          chainFor: _chainForTest,
           list,
           isCancelled: () => _stale(key, gen),
           onResult: (c) {
@@ -2230,7 +2235,7 @@ class AppState extends ChangeNotifier {
                 url: c.domesticOnly ? domesticDelayUrl : null)
             : -2;
       } else {
-        ms = real || (overUdp && _real) ? await realDelayOrDomestic(c) : await tcpLatency(c);
+        ms = real || (overUdp && _real) ? await realDelayOrDomestic(c, chainFor: _chainForTest) : await tcpLatency(c);
       }
       if (ms != -2) c.latencyMs = ms;
       final result = ms == -2

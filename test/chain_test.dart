@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kumo/core/chain.dart';
+import 'package:kumo/core/latency_tester.dart' show delayConfigForTest;
 import 'package:kumo/core/proxy_config.dart';
 import 'package:kumo/core/singbox_config.dart';
 
@@ -220,6 +221,21 @@ void main() {
       final last = byTag(json, 'proxy');
       expect(last['server'], 'b.example.com');
       expect(last['detour'], 'proxy-c0');
+    });
+
+    test('the throw-away core of a delay test dials the layers one through the next, the chain after the server', () {
+      final s = _vless('server.example.com');
+      final a = _vless('a.example.com', 'A');
+      final b = _vless('b.example.com', 'B');
+      // The order of dialling reversed: what the traffic leaves by first (b), the server, then what it enters by (a).
+      final json = jsonDecode(delayConfigForTest([b.outbound, s.outbound, a.outbound])) as Map<String, dynamic>;
+      final proxy = byTag(json, 'proxy');
+      expect(proxy['server'], 'b.example.com');
+      expect(proxy['detour'], 'proxy-l1');
+      expect(byTag(json, 'proxy-l1')['server'], 'server.example.com');
+      expect(byTag(json, 'proxy-l1')['detour'], 'proxy-l2');
+      expect(byTag(json, 'proxy-l2')['server'], 'a.example.com');
+      expect(byTag(json, 'proxy-l2').containsKey('detour'), isFalse);
     });
 
     test('no chain leaves the server as it was', () {
