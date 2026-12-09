@@ -2285,7 +2285,8 @@ class _SubscriptionInfoState extends State<_SubscriptionInfo> {
       icon = Icons.all_inclusive;
       text = t.timeWord;
     } else {
-      final left = DateTime.fromMillisecondsSinceEpoch(info.expire * 1000)
+      // A provider that sends a date far beyond the calendar (or in milliseconds) must not make the row fail to draw.
+      final left = DateTime.fromMillisecondsSinceEpoch(info.expire.clamp(0, 8000000000000) * 1000)
           .difference(DateTime.now());
       if (left.inMinutes <= 0) {
         text = t.expired;
