@@ -522,6 +522,36 @@ func TestCutHelloStillConnects(t *testing.T) {
 	}
 }
 
+func TestTheProxyIsReachedThroughTheDialOfTheChain(t *testing.T) {
+	f := &fake{}
+	var mu sync.Mutex
+	var dialled []string
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		mu.Lock()
+		dialled = append(dialled, addr)
+		mu.Unlock()
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	cl := newClient(t, startFake(t, f), Config{Pass: "p", Dial: dial})
+	c, err := cl.DialTCP(ctx5(t), "example.com:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 2)
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "hi" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(dialled) == 0 || dialled[0] != cl.authority() {
+		t.Fatalf("the proxy was not dialled through the chain: %v", dialled)
+	}
+}
+
 func TestNameOffsetFindsTheServerName(t *testing.T) {
 	a, b := net.Pipe()
 	defer a.Close()

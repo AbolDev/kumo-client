@@ -163,6 +163,19 @@ class KumoActivity : FlutterActivity() {
                         intent.putExtra(BoxVpnService.EXTRA_XRAY_CONFIG_PATH, xrayFile.path)
                             .putExtra(BoxVpnService.EXTRA_XRAY_PORT, call.argument<Int>("xrayPort") ?: 0)
                     }
+                    // The other helpers of a chain, nearest you first (see ChainPlan.leads).
+                    val leadConfigs = call.argument<List<String>>("leadConfigs").orEmpty()
+                    val leadPorts = call.argument<List<Int>>("leadPorts").orEmpty()
+                    if (leadConfigs.isNotEmpty() && leadPorts.size == leadConfigs.size) {
+                        val paths = ArrayList<String>()
+                        leadConfigs.forEachIndexed { i, c ->
+                            val leadFile = File(filesDir, "lead_config_$i.json")
+                            leadFile.writeText(c)
+                            paths.add(leadFile.path)
+                        }
+                        intent.putStringArrayListExtra(BoxVpnService.EXTRA_LEAD_CONFIG_PATHS, paths)
+                            .putExtra(BoxVpnService.EXTRA_LEAD_PORTS, leadPorts.toIntArray())
+                    }
                     // The configuration of the proxy kept running after the tunnel stops (none: off).
                     val standbyConfig = call.argument<String>("standbyConfig")
                     val standby = writeStandby(
@@ -428,6 +441,15 @@ class KumoActivity : FlutterActivity() {
                     val file = File(dir, "run.ovpn")
                     file.writeText(config)
                     runCatching { android.system.Os.chmod(file.path, 384) }
+                    // The servers before it in a chain: the configuration of the program that carries them (see OvpnVpnService).
+                    val upstream = call.argument<String>("upstreamConfig")
+                    val upFile = File(dir, "upstream.json")
+                    if (upstream.isNullOrBlank()) {
+                        upFile.delete()
+                    } else {
+                        upFile.writeText(upstream)
+                        runCatching { android.system.Os.chmod(upFile.path, 384) }
+                    }
                     val name = call.argument<String>("name") ?: ""
                     val showSpeed = call.argument<Boolean>("showSpeed") ?: true
                     val showVolume = call.argument<Boolean>("showVolume") ?: false
@@ -443,6 +465,10 @@ class KumoActivity : FlutterActivity() {
                         .putExtra(OvpnVpnService.EXTRA_SHOW_VOLUME, showVolume)
                         .putExtra(OvpnVpnService.EXTRA_SHOW_NAME, showName)
                         .putExtra(OvpnVpnService.EXTRA_KILL_SWITCH, killSwitch)
+                        .putExtra(OvpnVpnService.EXTRA_UPSTREAM_PATH, if (upstream.isNullOrBlank()) null else upFile.path)
+                        .putExtra(OvpnVpnService.EXTRA_UPSTREAM_PORT, call.argument<Int>("upstreamPort") ?: 0)
+                        .putExtra(OvpnVpnService.EXTRA_UPSTREAM_USER, call.argument<String>("upstreamUser"))
+                        .putExtra(OvpnVpnService.EXTRA_UPSTREAM_PASS, call.argument<String>("upstreamPass"))
                         .putStringArrayListExtra(OvpnVpnService.EXTRA_INCLUDE, ArrayList(call.argument<List<String>>("include") ?: emptyList()))
                         .putStringArrayListExtra(OvpnVpnService.EXTRA_EXCLUDE, ArrayList(call.argument<List<String>>("exclude") ?: emptyList()))
                     // Not repeated by the tile, the widget or the device-startup receiver (see VpnControl).

@@ -107,6 +107,8 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         const val EXTRA_SERVER_NAMES = "server_names"
         const val EXTRA_XRAY_CONFIG_PATH = "xray_config_path"
         const val EXTRA_XRAY_PORT = "xray_port"
+        const val EXTRA_LEAD_CONFIG_PATHS = "lead_config_paths"
+        const val EXTRA_LEAD_PORTS = "lead_ports"
         const val EXTRA_SHOW_SPEED = "show_speed"
         const val EXTRA_SHOW_VOLUME = "show_volume"
         const val EXTRA_SHOW_NAME = "show_name"
@@ -167,6 +169,13 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private var xrayConfigPath: String? = null
     private var xrayPort = 0
     @Volatile private var xrayProcess: java.lang.Process? = null
+    /** OpenVPN, when the helper is the tunnel of OpenVPN (see OvpnHelper). */
+    @Volatile private var ovpnHelper: OvpnHelper? = null
+    /** The other helpers, nearer you in a chain than the first, nearest first (see ChainPlan.leads): configurations, ports, programs. */
+    private var leadConfigPaths: List<String> = emptyList()
+    private var leadPorts = IntArray(0)
+    @Volatile private var leadProcesses: Array<java.lang.Process?> = emptyArray()
+    @Volatile private var leadOvpnHelpers: Array<OvpnHelper?> = emptyArray()
     @Volatile private var xrayStopping = false
 
     // What the notification shows.
@@ -257,6 +266,11 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         configPath = path
         xrayConfigPath = intent.getStringExtra(EXTRA_XRAY_CONFIG_PATH)
         xrayPort = intent.getIntExtra(EXTRA_XRAY_PORT, 0)
+        leadConfigPaths = intent.getStringArrayListExtra(EXTRA_LEAD_CONFIG_PATHS).orEmpty()
+        leadPorts = intent.getIntArrayExtra(EXTRA_LEAD_PORTS) ?: IntArray(0)
+        if (leadPorts.size != leadConfigPaths.size) leadConfigPaths = emptyList()
+        leadProcesses = arrayOfNulls(leadConfigPaths.size)
+        leadOvpnHelpers = arrayOfNulls(leadConfigPaths.size)
         showSpeed = intent.getBooleanExtra(EXTRA_SHOW_SPEED, true)
         showVolume = intent.getBooleanExtra(EXTRA_SHOW_VOLUME, false)
         showName = intent.getBooleanExtra(EXTRA_SHOW_NAME, true)
@@ -674,6 +688,9 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             App.ensureLibbox()
             val content = RuleSetGuard.withoutMissing(File(path).readText())
             require(content.isNotBlank()) { "empty configuration" }
+            // The other helpers first, nearest you first: each may be told to go through the one before (over the core, which starts
+            // last).
+            leadConfigPaths.forEachIndexed { i, path -> xrayStopping = false; startXrayOnce(path, lead = i) }
             xrayConfigPath?.let { startXray(it) }
             // A stop that came while Xray was starting: the core is not started at all (its teardown follows).
             if (VpnBridge.status != VpnBridge.STARTING) return
@@ -818,13 +835,19 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             // The Xray of the last connection may still be letting go of the port: once more, a moment later.
             if (e.message?.contains("address already in use") != true) throw e
             Log.w(TAG, "the Xray port is still held: trying once more", e)
-            stopXray()
+            // (Only this helper: a second one, already up, stays.)
+            xrayStopping = true
+            ovpnHelper?.let { runCatching { it.stop() } }
+            ovpnHelper = null
+            xrayProcess?.destroy()
+            xrayProcess = null
             Thread.sleep(1500)
             startXrayOnce(configFile)
         }
     }
 
-    private fun startXrayOnce(configFile: String) {
+    /** [lead]: which of the other helpers this is (see leadConfigPaths); -1 for the first one. */
+    private fun startXrayOnce(configFile: String, lead: Int = -1) {
         val config = JSONObject(File(configFile).readText())
         // The configuration of kumo-dns (a DNS tunnel, or SSH over a transport of its own) has a tunnel and a SOCKS5 port, and
         // no outbounds: its program is carried the way Xray's is, and it reads the addresses it is given itself.
@@ -836,10 +859,27 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             // built with tools/xray_patch/capget.patch: the check for a kernel TUN wrote past its buffer.)
             resolveXrayConfig(config)
         }
+        // OpenVPN as a helper (mode "openvpn"): kumo-dns makes the SOCKS5 port of its tunnel, and OpenVPN is started beside it
+        // (see OvpnHelper). The part of the configuration that is OpenVPN's is taken out before it is written back.
+        val ovpn = if (config.optString("mode") == "openvpn") OvpnHelper.prepare(this, config, if (lead >= 0) "lead$lead" else "helper") else null
         File(configFile).writeText(config.toString())
 
         xrayStopping = false
-        startHelperProcess(exe, configFile)
+        startHelperProcess(exe, configFile, lead)
+        if (ovpn != null) {
+            val dns = if (lead >= 0) leadProcesses[lead] else xrayProcess
+            val helper = OvpnHelper(this, ovpn.configPath, ovpn.tunSocket, ovpn.user, ovpn.password, ovpn.keyPassword, ovpn.tag) { reason ->
+                // OpenVPN ended on its own: its port leads nowhere now, so the helper is ended too, which ends the connection
+                // the way a helper that stops does.
+                Log.e(TAG, reason)
+                VpnBridge.addCoreLog(2, reason)
+                if ((xrayProcess === dns || leadProcesses.any { it === dns }) && !xrayStopping) runCatching { dns?.destroy() }
+            }
+            if (lead >= 0) leadOvpnHelpers[lead] = helper else ovpnHelper = helper
+            // Through servers before it: the core that reaches them starts after this, so OpenVPN is not waited for (it tries
+            // again until the core's port answers).
+            helper.start(wait = !ovpn.throughCore)
+        }
     }
 
     /** Go's resolver cannot read Android's DNS settings, so the server name of an Xray configuration is resolved here. */
@@ -876,12 +916,15 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     /** Runs the program of a helper ([exe]: Xray or kumo-dns) with [configFile] and watches it. */
-    private fun startHelperProcess(exe: File, configFile: String) {
+    private fun startHelperProcess(exe: File, configFile: String, lead: Int = -1) {
         val process = ProcessBuilder(exe.path, "run", "-c", configFile)
             .directory(filesDir)
             .redirectErrorStream(true)
             .start()
-        xrayProcess = process
+        val leads = leadProcesses
+        if (lead >= 0) leads[lead] = process else xrayProcess = process
+        val port = if (lead >= 0) leadPorts[lead] else xrayPort
+        fun current() = if (lead >= 0) leads.getOrNull(lead) else xrayProcess
         val output = StringBuffer()
         Thread {
             // Destroying the process closes this stream; that must not crash the app.
@@ -909,12 +952,12 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             } catch (_: InterruptedException) {
                 return@Thread
             }
-            if (!xrayStopping && xrayProcess === process) {
+            if (!xrayStopping && current() === process) {
                 Log.e(TAG, "xray exited unexpectedly")
                 scope.launch {
                     lifecycle.withLock {
                         // Only if this process is still the one in use (not replaced or stopped).
-                        if (xrayProcess !== process || xrayStopping) return@withLock
+                        if (current() !== process || xrayStopping) return@withLock
                         shutDown()
                         if (proxyMode) {
                             proxyMode = false
@@ -943,7 +986,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 throw IllegalStateException("xray failed to start: ${output.toString().trim()}")
             }
             try {
-                Socket().use { it.connect(InetSocketAddress("127.0.0.1", xrayPort), 200) }
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 200) }
                 return
             } catch (_: IOException) {
                 Thread.sleep(100)
@@ -954,8 +997,14 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private fun stopXray() {
         xrayStopping = true
+        ovpnHelper?.let { runCatching { it.stop() } }
+        ovpnHelper = null
         xrayProcess?.destroy()
         xrayProcess = null
+        leadOvpnHelpers.forEach { h -> h?.let { runCatching { it.stop() } } }
+        leadOvpnHelpers.fill(null)
+        leadProcesses.forEach { it?.destroy() }
+        leadProcesses.fill(null)
     }
 
     /** Routes everything into a VPN that goes nowhere. */
@@ -1136,7 +1185,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
             // Xray runs inside this app: keep its own traffic out of the tunnel.
             // (An allow-list already keeps this app out, and the two kinds cannot be mixed.)
-            if (xrayProcess != null && !hasInclude) builder.addDisallowedApplication(packageName)
+            if ((xrayProcess != null || leadProcesses.any { it != null }) && !hasInclude) builder.addDisallowedApplication(packageName)
         }
 
         if (options.isHTTPProxyEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

@@ -42,6 +42,9 @@ type Config struct {
 
 	// Insecure skips the check of the certificate. Only tests set it.
 	Insecure bool
+
+	// Dial opens the TCP connections to the proxy (through the servers before this one in a chain); nil dials directly.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // TCPPortAllowed and UDPPortAllowed are what the proxy carries; anything else is refused here, without asking it.

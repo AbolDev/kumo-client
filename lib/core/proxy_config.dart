@@ -135,8 +135,13 @@ class ProxyConfig {
   bool get isMozilla => protocol == 'mozilla';
 
   /// The same server under another link text (the one it was saved with).
-  ProxyConfig withLink(String original) => ProxyConfig(
-        link: original,
+  ProxyConfig withLink(String original) => _copy(link: original);
+
+  /// The same OpenVPN server with [server] (another login), under the same link.
+  ProxyConfig withOvpn(OvpnServer server) => _copy(ovpn: server);
+
+  ProxyConfig _copy({String? link, OvpnServer? ovpn}) => ProxyConfig(
+        link: link ?? this.link,
         protocol: protocol,
         name: name,
         host: host,
@@ -145,7 +150,7 @@ class ProxyConfig {
         xrayOutbound: xrayOutbound,
         inner: inner,
         xrayNote: xrayNote,
-        ovpn: ovpn,
+        ovpn: ovpn ?? this.ovpn,
         preferXray: _preferXray,
         pinned: pinned,
       )

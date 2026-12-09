@@ -65,12 +65,15 @@ class VpnChannel {
   /// (the notification uses them to show the server that is in use).
   ///
   /// [xrayConfig] (with the SOCKS [xrayPort] sing-box connects to) starts the Xray process
-  /// that XHTTP servers need.
+  /// that XHTTP servers need. [leadConfigs] start the other helpers on [leadPorts], nearer you in a chain than the
+  /// first, nearest first (see ChainPlan.leads).
   static Future<void> start(
     String configJson, {
     List<String> serverNames = const [],
     String? xrayConfig,
     int? xrayPort,
+    List<String> leadConfigs = const [],
+    List<int> leadPorts = const [],
     bool showSpeed = true,
     bool showVolume = false,
     bool showName = true,
@@ -91,6 +94,8 @@ class VpnChannel {
           holdProxy: holdProxy,
           xrayConfig: xrayConfig,
           xrayPort: xrayPort,
+          leadConfigs: leadConfigs,
+          leadPorts: leadPorts,
           apiPort: apiPort ?? 9090,
           apiSecret: apiSecret,
           systemProxyPort: systemProxyPort,
@@ -107,14 +112,23 @@ class VpnChannel {
         'standbyConfig': standbyConfig,
         'standbyXrayConfig': standbyXrayConfig,
         'xrayPort': xrayPort,
+        'leadConfigs': leadConfigs,
+        'leadPorts': leadPorts,
         'proxyPort': proxyPort,
       });
 
   /// Android: a connection carried by the OpenVPN program (see OvpnVpnService.kt). [config] is the
   /// configuration Kumo wrote from the user's file; the login goes with the request and is not saved.
   /// [include] / [exclude] are the apps that go through it / stay out of it.
+  ///
+  /// With [upstreamConfig] (the servers before it in a chain) the service first starts that program (Xray, or kumo-dns) on
+  /// [upstreamPort] and has OpenVPN go through it, with the login [upstreamUser] / [upstreamPass].
   static Future<void> startOpenVpn({
     required String config,
+    String? upstreamConfig,
+    int? upstreamPort,
+    String? upstreamUser,
+    String? upstreamPass,
     String? username,
     String? password,
     String? keyPassword,
@@ -128,6 +142,10 @@ class VpnChannel {
   }) =>
       _control.invokeMethod('startOpenVpn', {
         'config': config,
+        'upstreamConfig': upstreamConfig,
+        'upstreamPort': upstreamPort,
+        'upstreamUser': upstreamUser,
+        'upstreamPass': upstreamPass,
         'username': username,
         'password': password,
         'keyPassword': keyPassword,

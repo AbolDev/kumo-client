@@ -193,8 +193,10 @@ ProxyConfig _dnsConfig(String link, String protocol, String name, String host, M
     );
 
 /// The configuration of kumo-dns for [server] (a server of these): a SOCKS5 port on 127.0.0.1:[port], with a login when [auth] is
-/// given, and the tunnel.
-String dnsTunnelHelperConfig(ProxyConfig server, int port, {String? user, String? pass}) {
+/// given, and the tunnel. With [upstream] (the servers before it in a chain, a SOCKS5 port of the core) SSH and Mozilla's proxy are
+/// reached through that port; the DNS tunnels, which ask their resolvers directly, are never given one.
+String dnsTunnelHelperConfig(ProxyConfig server, int port,
+    {String? user, String? pass, ({String addr, String user, String pass})? upstream}) {
   final spec = Map<String, dynamic>.from(server.xrayOutbound![dnsTunnelKey] as Map);
   final moz = spec['mozilla'];
   if (moz is Map && mozillaPassFile.isNotEmpty) {
@@ -205,6 +207,7 @@ String dnsTunnelHelperConfig(ProxyConfig server, int port, {String? user, String
     ...spec,
     'listen': '127.0.0.1:$port',
     if (user != null && user.isNotEmpty) ...{'user': user, 'pass': pass ?? ''},
+    if (upstream != null) 'upstream': {'addr': upstream.addr, 'user': upstream.user, 'pass': upstream.pass},
   });
 }
 

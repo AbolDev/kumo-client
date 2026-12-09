@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 
 import '../core/chain.dart';
@@ -26,7 +28,11 @@ class ChainScope {
 }
 
 /// The name of a hop: WARP, or the name of the server its link is.
-String chainHopName(String hop) => isWarpHop(hop) ? warpHopName(hop) : (parseLink(hop)?.name ?? '?');
+String chainHopName(String hop) => isWarpHop(hop)
+    ? warpHopName(hop)
+    : isMozillaHop(hop)
+        ? mozillaHopName(hop)
+        : (parseLink(hop)?.name ?? '?');
 
 String _groupTitle(BuildContext context, ServerGroup g) {
   final t = S.of(context);
@@ -81,11 +87,11 @@ class ChainBadge extends StatelessWidget {
   static Widget? forConfig(BuildContext context, AppState state, ServerGroup group, ProxyConfig config) {
     // (Asked of every card of a long list at each redraw: the usual case, no chain anywhere, is answered first.)
     if (state.chains.isEmpty) return null;
-    final resolved = state.chains.resolve(group: group.id, config: config.link);
+    final resolved = state.chains.resolve(group: group.id, config: state.chainKeyOf(config));
     if (resolved.isEmpty) return null;
-    final plan = planChain(config, resolved, lookup: state.chainHop, xray: config.useXray(state.net.core));
-    // (Nothing is before a server that a program of its own carries, whatever the app or the group says.)
-    final path = carriedAlone(config) ? _afterOnly(resolved) : resolved;
+    final plan = state.planChainHere(config, resolved, xray: config.useXray(state.net.core));
+    // (Nothing is before a server whose program reaches the network by itself, whatever the app or the group says.)
+    final path = state.leadsAloneHere(config) ? _afterOnly(resolved) : resolved;
     if (path.isEmpty) return null;
     return ChainBadge._(
         path: path,
@@ -208,7 +214,7 @@ class _ChainSheetState extends State<_ChainSheet> {
   }
 
   ChainRule _stored(ChainLevel l) => switch (l) {
-        ChainLevel.config => state.chains.configs[scope.config!.link] ?? const ChainRule(),
+        ChainLevel.config => state.chains.configs[state.chainKeyOf(scope.config!)] ?? const ChainRule(),
         ChainLevel.group => state.chains.groups[scope.group!.id] ?? const ChainRule(),
         ChainLevel.global => state.chains.global,
       };
@@ -224,7 +230,7 @@ class _ChainSheetState extends State<_ChainSheet> {
       final r = draft[l]!;
       switch (l) {
         case ChainLevel.config:
-          book.setConfig(scope.config!.link, r);
+          book.setConfig(state.chainKeyOf(scope.config!), r);
         case ChainLevel.group:
           book.setGroup(scope.group!.id, r);
         case ChainLevel.global:
@@ -233,7 +239,7 @@ class _ChainSheetState extends State<_ChainSheet> {
     }
     return book.resolve(
       group: level == ChainLevel.global ? null : scope.group!.id,
-      config: level == ChainLevel.config ? scope.config!.link : null,
+      config: level == ChainLevel.config ? state.chainKeyOf(scope.config!) : null,
     );
   }
 
@@ -297,7 +303,7 @@ class _ChainSheetState extends State<_ChainSheet> {
         final r = draft[l]!;
         switch (l) {
           case ChainLevel.config:
-            b.setConfig(scope.config!.link, r);
+            b.setConfig(state.chainKeyOf(scope.config!), r);
           case ChainLevel.group:
             b.setGroup(scope.group!.id, r);
           case ChainLevel.global:
@@ -312,8 +318,8 @@ class _ChainSheetState extends State<_ChainSheet> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final effectivePath = effective;
-    // A server that a program of its own carries has no hops before it, whatever the app or the group says.
-    final alone = level == ChainLevel.config && carriedAlone(scope.config!);
+    // A server whose program reaches the network by itself has no hops before it, whatever the app or the group says.
+    final alone = level == ChainLevel.config && state.leadsAloneHere(scope.config!);
     final p = alone ? _afterOnly(effectivePath) : effectivePath;
     final title = switch (scope.level) {
       ChainLevel.global => tr(context, 'chainTitleGlobal'),
@@ -323,7 +329,7 @@ class _ChainSheetState extends State<_ChainSheet> {
     final tooLong = p.hops > chainMaxNodes - 1;
     // For one server the chain is read and checked as a connection would (see planChain).
     final issues = level == ChainLevel.config && !tooLong
-        ? planChain(scope.config!, effectivePath, lookup: state.chainHop, xray: scope.config!.useXray(state.net.core)).issues
+        ? state.planChainHere(scope.config!, effectivePath, xray: scope.config!.useXray(state.net.core)).issues
         : const <ChainIssue>[];
     final lastName = p.after.isNotEmpty
         ? chainHopName(p.after.last)
@@ -433,6 +439,9 @@ class _ChainSheetState extends State<_ChainSheet> {
         ChainProblem.noiseHop => tr(context, 'chainIssueNoiseHop', {'name': chainHopName(i.hop)}),
         ChainProblem.udpHop => tr(context, 'chainIssueUdp', {'name': chainHopName(i.hop)}),
         ChainProblem.otherCore => tr(context, 'chainIssueCore', {'name': chainHopName(i.hop)}),
+        ChainProblem.leadOnly => tr(context, 'chainIssueLeadOnly', {'name': chainHopName(i.hop)}),
+        ChainProblem.twoPrograms => tr(context, 'chainIssueTwoPrograms', {'name': chainHopName(i.hop)}),
+        ChainProblem.aloneOnly => tr(context, 'chainIssueAloneOnly'),
       };
 
   /// The hops of one side: what is taken from another place (dashed), or what is set here.
@@ -668,15 +677,21 @@ class _HopPickerState extends State<_HopPicker> {
 
   AppState get state => widget.state;
 
-  /// Whether [c] may be a hop of a chain at all.
-  bool _eligible(ProxyConfig c) => chainable(c) && !widget.taken.contains(c.link) && c.link != widget.subject?.link;
+  /// Whether [c] may be a hop of a chain at all (a server of a program of its own too, where it can stand: see helperPlace).
+  bool _eligible(ProxyConfig c) =>
+      state.chainableHere(c) && !widget.taken.contains(state.chainKeyOf(c)) && c.link != widget.subject?.link;
 
   /// Whether [c] can run together with the server the chain is for (the same core).
   bool _fits(ProxyConfig c) {
     final s = widget.subject;
+    // A server of a program of its own: beside a server that sing-box carries (only one such program runs for a connection).
+    // (The phone and Windows run several such programs, and a server only Xray carries can be one of them: the sheet says what
+    // cannot be.)
+    final two = Platform.isAndroid || Platform.isWindows;
+    if (carriedAlone(c)) return s == null || two || (!carriedAlone(s) && s.canSingBox);
     if (s == null) return c.canSingBox || c.canXray;
     // (The hops of a server that a program of its own carries are dialled by sing-box, whichever core the server is on.)
-    return s.useXray(state.net.core) && !carriedAlone(s) ? c.canXray : c.canSingBox;
+    return s.useXray(state.net.core) && !carriedAlone(s) ? c.canXray : c.canSingBox || (two && c.canXray);
   }
 
   bool _matches(ProxyConfig c, String q) =>
@@ -688,7 +703,7 @@ class _HopPickerState extends State<_HopPicker> {
     final q = query.trim().toLowerCase();
     final groups = [
       for (final g in state.groups)
-        if (g.kind != GroupKind.warp && g.kind != GroupKind.mozilla) g,
+        if (g.kind != GroupKind.warp) g, // (WARP has a group of its own below)
     ];
     var results = 0;
     var resultGroups = 0;
@@ -780,7 +795,7 @@ class _HopPickerState extends State<_HopPicker> {
           title: FlagName(c.name),
           subtitle: Text(fits ? '${c.label} · ${c.maskedAddress}' : tr(context, 'chainPickNoFit'),
               textDirection: fits ? TextDirection.ltr : null, maxLines: 1, overflow: TextOverflow.ellipsis),
-          onTap: fits ? () => Navigator.pop(context, c.link) : null,
+          onTap: fits ? () => Navigator.pop(context, state.chainKeyOf(c)) : null,
         ));
       }
       if (list.length > count) {

@@ -17,9 +17,13 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
 import java.io.File
 import java.io.FileDescriptor
+import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.Locale
 
 /**
@@ -43,6 +47,12 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
         const val EXTRA_KILL_SWITCH = "kill_switch"
         const val EXTRA_INCLUDE = "include"
         const val EXTRA_EXCLUDE = "exclude"
+        // The servers before OpenVPN in a chain: the configuration of the program that carries them (Xray, or kumo-dns), and the
+        // SOCKS5 port and login it listens with.
+        const val EXTRA_UPSTREAM_PATH = "upstream_path"
+        const val EXTRA_UPSTREAM_PORT = "upstream_port"
+        const val EXTRA_UPSTREAM_USER = "upstream_user"
+        const val EXTRA_UPSTREAM_PASS = "upstream_pass"
         private const val TAG = "OvpnVpnService"
         private const val CHANNEL_ID = "vpn"
         private const val NOTIFICATION_ID = 1
@@ -55,6 +65,12 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
     }
 
     private var process: java.lang.Process? = null
+    /** The program that carries the servers before OpenVPN (null: OpenVPN reaches its server itself). */
+    @Volatile private var upstream: java.lang.Process? = null
+    private var upstreamPath: String? = null
+    private var upstreamPort = 0
+    private var upstreamUser: String? = null
+    private var upstreamPass: String? = null
     private var management: OvpnManagement? = null
     private var tunFd: ParcelFileDescriptor? = null
     private var blockFd: ParcelFileDescriptor? = null
@@ -132,6 +148,10 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
         killSwitch = intent.getBooleanExtra(EXTRA_KILL_SWITCH, false)
         include = intent.getStringArrayListExtra(EXTRA_INCLUDE) ?: emptyList()
         exclude = intent.getStringArrayListExtra(EXTRA_EXCLUDE) ?: emptyList()
+        upstreamPath = intent.getStringExtra(EXTRA_UPSTREAM_PATH)
+        upstreamPort = intent.getIntExtra(EXTRA_UPSTREAM_PORT, 0)
+        upstreamUser = intent.getStringExtra(EXTRA_UPSTREAM_USER)
+        upstreamPass = intent.getStringExtra(EXTRA_UPSTREAM_PASS)
         stopping = false
         failure = null
         tail.clear()
@@ -152,6 +172,16 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
         try {
             val exe = File(applicationInfo.nativeLibraryDir, "libopenvpn.so")
             require(exe.exists()) { "ovpn:nobinary" }
+            // The servers before it in a chain: their program is started first, and OpenVPN is told to go through its port.
+            val up = upstreamPath
+            if (up != null && upstreamPort > 0) {
+                startUpstream(up)
+                val auth = File(filesDir, "ovpn/socks.pw")
+                auth.writeText("${upstreamUser ?: ""}\n${upstreamPass ?: ""}\n")
+                runCatching { android.system.Os.chmod(auth.path, 384) }
+                // (Any proxy of the user's file gives way to this one: it is the way the chain asks for.)
+                File(configPath).appendText("\nsocks-proxy 127.0.0.1 $upstreamPort \"${auth.path}\"\nsocks-proxy-retry\n")
+            }
             val socketPath = File(filesDir, "ovpn/mgmt.sock").path
             val mgmt = OvpnManagement(socketPath, this)
             mgmt.listen()
@@ -197,6 +227,99 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
             Log.e(TAG, "start failed", e)
             fail(if (e.message?.startsWith("ovpn:") == true) e.message!! else "ovpn:exited|${e.message ?: e}")
         }
+    }
+
+    /**
+     * Starts the program of the servers before OpenVPN ([path]: the configuration of Xray, or of kumo-dns) and waits until its
+     * port answers. While it runs this app is kept out of the tunnel (see openTun), so the program reaches its servers directly.
+     */
+    private fun startUpstream(path: String) {
+        val config = JSONObject(File(path).readText())
+        // kumo-dns (a DNS tunnel, SSH, the Firefox VPN) has a mode and a port of its own and reads its addresses itself.
+        val helper = config.has("mode") && config.has("listen")
+        val exe = File(applicationInfo.nativeLibraryDir, if (helper) "libkumodns.so" else "libxray.so")
+        require(exe.exists()) { "ovpn:exited|" + (if (helper) "kumo-dns" else "xray") + " is missing" }
+        if (!helper) {
+            // Go's resolver cannot read Android's DNS settings: the names of the servers are resolved here.
+            resolveXrayOutbounds(config)
+            File(path).writeText(config.toString())
+        }
+        val p = ProcessBuilder(exe.path, "run", "-c", path).directory(filesDir).redirectErrorStream(true).start()
+        upstream = p
+        val output = StringBuffer()
+        Thread({
+            try {
+                p.inputStream.bufferedReader().forEachLine {
+                    Log.d("ovpn-upstream", it)
+                    if (output.length < 2000) output.append(it).append('\n')
+                    VpnBridge.addCoreLog(if (it.contains("[Error]")) 2 else 4, (if (helper) "kumo-dns: " else "xray: ") + it)
+                }
+            } catch (_: Exception) {
+            }
+        }, "ovpn-upstream-output").start()
+        Thread({
+            try {
+                p.waitFor()
+            } catch (_: InterruptedException) {
+                return@Thread
+            }
+            // Without it OpenVPN has no way to its server: the connection ends (it would not show the real address, but it
+            // would wait for nothing).
+            if (upstream === p && !stopping) fail("ovpn:exited|the program of the servers before OpenVPN stopped\n${output.toString().trim()}")
+        }, "ovpn-upstream-wait").start()
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+            check(p.isAlive) { "ovpn:exited|the program of the servers before OpenVPN did not start\n${output.toString().trim()}" }
+            try {
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", upstreamPort), 200) }
+                return
+            } catch (_: IOException) {
+                Thread.sleep(100)
+            }
+        }
+        throw IllegalStateException("ovpn:exited|the program of the servers before OpenVPN did not listen")
+    }
+
+    /** The server names of every outbound of an Xray configuration, as addresses. */
+    private fun resolveXrayOutbounds(config: JSONObject) {
+        fun resolve(host: String): String = runCatching { InetAddress.getByName(host).hostAddress }.getOrNull() ?: host
+        val outbounds = config.optJSONArray("outbounds") ?: return
+        for (i in 0 until outbounds.length()) {
+            val settings = outbounds.getJSONObject(i).optJSONObject("settings") ?: continue
+            val targets = settings.optJSONArray("vnext") ?: settings.optJSONArray("servers")
+            for (k in 0 until (targets?.length() ?: 0)) {
+                val t = targets!!.getJSONObject(k)
+                if (t.has("address")) t.put("address", resolve(t.getString("address")))
+            }
+            if (targets == null && settings.has("address") && settings.has("port")) {
+                settings.put("address", resolve(settings.getString("address")))
+            }
+            val peers = settings.optJSONArray("peers")
+            for (k in 0 until (peers?.length() ?: 0)) {
+                val peer = peers!!.getJSONObject(k)
+                val endpoint = peer.optString("endpoint")
+                val colon = endpoint.lastIndexOf(':')
+                if (colon > 0 && !endpoint.startsWith("[")) {
+                    peer.put("endpoint", resolve(endpoint.substring(0, colon)) + endpoint.substring(colon))
+                }
+            }
+        }
+        val inbounds = config.optJSONArray("inbounds")
+        for (i in 0 until (inbounds?.length() ?: 0)) {
+            val inbound = inbounds!!.getJSONObject(i)
+            if (inbound.optString("protocol") == "dokodemo-door") {
+                val s = inbound.getJSONObject("settings")
+                s.put("address", resolve(s.getString("address")))
+            }
+        }
+    }
+
+    private fun stopUpstream() {
+        val p = upstream ?: return
+        upstream = null
+        runCatching { p.destroy() }
+        val ended = runCatching { p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+        if (!ended) runCatching { p.destroyForcibly() }
     }
 
     private fun remember(line: String) {
@@ -269,10 +392,13 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
         }
         runCatching { management?.close() }
         management = null
+        runCatching { stopUpstream() }
         runCatching { tunFd?.close() }
         tunFd = null
-        // The configuration holds the certificates: it is not kept.
+        // The configuration holds the certificates: it is not kept (nor the logins of the servers before it).
         runCatching { File(configPath).delete() }
+        upstreamPath?.let { runCatching { File(it).delete() } }
+        runCatching { File(filesDir, "ovpn/socks.pw").delete() }
         plan = Plan()
     }
 
@@ -502,6 +628,9 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
                 } catch (_: NameNotFoundException) {
                 }
             }
+            // The program of the servers before OpenVPN runs inside this app: its traffic stays out of the tunnel (an allow-list
+            // already keeps this app out, and the two kinds cannot be mixed).
+            if (upstream != null && packageName !in exclude) runCatching { builder.addDisallowedApplication(packageName) }
         }
         val old = tunFd
         val pfd = builder.establish()

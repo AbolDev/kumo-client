@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'awg.dart';
 import 'chain.dart';
 import 'net_options.dart';
+import 'ovpn/ovpn_runner.dart' show withLogin;
 import 'proxy_config.dart';
 import 'routing_rules.dart';
 import 'rule_services.dart';
@@ -41,6 +42,10 @@ const xrayViaKey = '_via';
 /// The user name and password of the local SOCKS port that sing-box reaches Xray through.
 typedef XrayAuth = ({String user, String pass});
 
+/// A SOCKS5 port of the core on 127.0.0.1 that a program of its own (kumo-dns, kumo-awg, OpenVPN) is told to dial through, with
+/// its login: it leads to the servers before that program in a chain.
+typedef HelperUpstream = ({int port, XrayAuth auth});
+
 /// Builds the Xray configuration for one server: a local SOCKS inbound on 127.0.0.1:[port] that
 /// forwards everything to it. sing-box connects to that port.
 ///
@@ -48,13 +53,18 @@ typedef XrayAuth = ({String user, String pass});
 /// dials the network) and the servers of its `exit` are dialled through [server]; the last one of all is the outbound
 /// that the traffic goes to. (Each of them is an outbound of Xray with a `dialerProxy` to the one before it.)
 String buildXrayConfig(ProxyConfig server, int port,
-    {String logLevel = 'error', NetOptions? options, XrayAuth? auth, ChainPlan chain = ChainPlan.none}) {
+    {String logLevel = 'error', NetOptions? options, XrayAuth? auth, ChainPlan chain = ChainPlan.none, HelperUpstream? upstream}) {
   assert(server.canXray);
   // A server of AmneziaWG on a computer: the helper is kumo-awg, sing-box with the endpoint, so its configuration is one of
-  // sing-box (a SOCKS inbound and the endpoint).
-  if (server.isAmnezia) return _awgHelperConfig([server], port, logLevel: logLevel, auth: auth);
+  // sing-box (a SOCKS inbound and the endpoint). With [upstream] (the servers before it in a chain) it dials through that port.
+  if (server.isAmnezia) return _awgHelperConfig([server], port, logLevel: logLevel, auth: auth, upstream: upstream);
   // A DNS tunnel (or SSH over a transport of its own): kumo-dns, a SOCKS5 port with the same login.
-  if (server.isDnsTunnel) return dnsTunnelHelperConfig(server, port, user: auth?.user, pass: auth?.pass);
+  if (server.isDnsTunnel) {
+    return dnsTunnelHelperConfig(server, port,
+        user: auth?.user,
+        pass: auth?.pass,
+        upstream: upstream == null ? null : (addr: '127.0.0.1:${upstream.port}', user: upstream.auth.user, pass: upstream.auth.pass));
+  }
   final o = options ?? NetOptions();
   final outbound =
       jsonDecode(jsonEncode(server.xrayOutbound!)) as Map<String, dynamic>;
@@ -258,7 +268,69 @@ String buildXrayConfig(ProxyConfig server, int port,
     ],
     if (rules.isNotEmpty) 'routing': {'rules': rules},
   };
+  // A helper hop of a chain on the phone ([upstream]): what faces the network (the outer tunnel, or the loopback relay's way out)
+  // dials through the SOCKS5 port of the core that leads to the servers before it.
+  if (upstream != null && chain.isEmpty) {
+    final outs = config['outbounds'] as List;
+    final facingTag = outs.any((x) => (x as Map)['tag'] == 'relay-out')
+        ? 'relay-out'
+        : via != null
+            ? 'via'
+            : 'proxy';
+    for (final x in outs.cast<Map<String, dynamic>>()) {
+      if (x['tag'] != facingTag) continue;
+      x['streamSettings'] = mergeJson(
+          x['streamSettings'] is Map<String, dynamic> ? x['streamSettings'] as Map<String, dynamic> : <String, dynamic>{}, {
+        'sockopt': {'dialerProxy': 'up'},
+      });
+    }
+    outs.add({
+      'protocol': 'socks',
+      'tag': 'up',
+      'settings': {
+        'servers': [
+          {
+            'address': '127.0.0.1',
+            'port': upstream.port,
+            'users': [
+              {'user': upstream.auth.user, 'pass': upstream.auth.pass},
+            ],
+          },
+        ],
+      },
+    });
+  }
   return const JsonEncoder.withIndent('  ').convert(config);
+}
+
+/// The configuration of the program that carries the servers before OpenVPN on the phone ([hops], nearest you first; see
+/// [HelperPlace.last]): a SOCKS5 port on 127.0.0.1:[port] with [auth] that leads through all of them, the last one being the way
+/// out. Xray for servers it carries (one through the other), kumo-dns for one server of its own (a DNS tunnel, SSH, the Firefox VPN).
+String ovpnUpstreamConfig(List<ProxyConfig> hops, int port, {required XrayAuth auth, NetOptions? options}) {
+  assert(hops.isNotEmpty && hops.every((h) => h.canXray));
+  return buildXrayConfig(hops.last, port,
+      options: options, auth: auth, chain: ChainPlan(entry: hops.sublist(0, hops.length - 1)));
+}
+
+/// The configuration of OpenVPN as a helper of the core on the phone ([server]: a hop of a chain, or one with servers after it): a
+/// SOCKS5 port of kumo-dns on 127.0.0.1:[port] with [auth] that leads into OpenVPN's tunnel (mode "openvpn"). The part under
+/// `kumo_ovpn` is for the app, which runs OpenVPN beside it and takes that part out (see OvpnHelper.kt): OpenVPN's configuration, its
+/// login, and with [upstream] the SOCKS5 port of the core that leads to the servers before it.
+String ovpnHelperConfig(ProxyConfig server, int port, {required XrayAuth auth, HelperUpstream? upstream}) {
+  final s = server.ovpn!;
+  return jsonEncode({
+    'mode': 'openvpn',
+    'listen': '127.0.0.1:$port',
+    'user': auth.user,
+    'pass': auth.pass,
+    'kumo_ovpn': {
+      'config': withLogin(s),
+      'user': s.username,
+      'pass': s.password,
+      'key_pass': s.keyPassword,
+      if (upstream != null) 'socks': {'port': upstream.port, 'user': upstream.auth.user, 'pass': upstream.auth.pass},
+    },
+  });
 }
 
 /// The outbounds of a chain for Xray: [server] (already adjusted) between the servers before it and after it. The one the
@@ -524,6 +596,10 @@ String buildSingBoxConfig(
   XrayAuth? xrayAuth,
   String? ovpnInterface,
   int? awgPort,
+  HelperUpstream? upstream,
+  List<int> leadPorts = const [],
+  List<XrayAuth?> leadAuths = const [],
+  List<HelperUpstream?> leadUpstreams = const [],
 }) {
   assert(servers.isNotEmpty);
   // The AmneziaWG servers of a group on a computer are carried by kumo-awg, one SOCKS port each from [awgPort] on, in the
@@ -586,7 +662,7 @@ String buildSingBoxConfig(
   /// Adds one server under [tag], with the servers of its chain: [plan.entry] before it, each reached through the one
   /// before, and [plan.exit] after it, each one dialled through the one before it, so that the last of them is what the
   /// traffic leaves by (and carries [tag], the name the rest of the configuration knows the server by).
-  void addServer(ProxyConfig s, String tag, [ChainPlan plan = ChainPlan.none]) {
+  void addServer(ProxyConfig s, String tag, [ChainPlan plan = ChainPlan.none, String? via]) {
     if (s.viaAwgHelper) {
       addCarried({
         'type': 'socks',
@@ -598,7 +674,7 @@ String buildSingBoxConfig(
       return;
     }
     final nodes = [...plan.entry, s, ...plan.exit];
-    String? before;
+    String? before = via;
     for (var i = 0; i < nodes.length; i++) {
       final nodeTag = i == nodes.length - 1 ? tag : '$tag-c$i';
       addNode(nodes[i], nodeTag, before, main: i == plan.entry.length);
@@ -610,7 +686,84 @@ String buildSingBoxConfig(
 
   final useXray =
       viaXray || (servers.length == 1 && servers.first.needsXray);
-  if (ovpnInterface != null) {
+  // One server whose path has a program of its own in it (the server itself or a hop of its chain), when that program runs: the
+  // servers before the program are its way out (it is told to dial through [upstream], an inbound of this core that leads to
+  // them), and the ones after it are dialled over it. (Without the program, see the branches below.)
+  final helperPlan = servers.length == 1 ? planOf(0) : ChainPlan.none;
+  final helperRuns = helperPlan.helperAt >= 0 && !helperPlan.blocked && (ovpnInterface != null || xrayPort != null);
+  // A group whose servers share a program in the servers before them (see planChain): it runs once, and each server is dialled
+  // over its port ("group-h"), with the servers of its own chain after the program.
+  ChainPlan? groupPlan;
+  if (servers.length > 1 && xrayPort != null) {
+    for (var i = 0; i < servers.length; i++) {
+      final p = planOf(i);
+      if (p.helperAt >= 0 && p.helperAt < p.entry.length && !p.blocked) {
+        groupPlan = p;
+        break;
+      }
+    }
+  }
+  final helperUp = (helperRuns && helperPlan.helperUpstream) || (groupPlan?.helperUpstream ?? false);
+  if (helperUp && upstream == null) throw ArgumentError('a chain before a program of its own needs the upstream port');
+  // The other programs, nearer you (see ChainPlan.leads): a SOCKS5 port each ([leadPorts]), each told to go through the one of
+  // [leadUpstreams] when servers are before it.
+  final leads = helperRuns ? helperPlan.leads : const <int>[];
+  if (leadPorts.length < leads.length) throw ArgumentError('each program of a chain needs its port');
+  for (var j = 0; j < leads.length; j++) {
+    if (leads[j] > 0 && (j >= leadUpstreams.length || leadUpstreams[j] == null)) {
+      throw ArgumentError('a chain before a program of its own needs the upstream port');
+    }
+  }
+  String upTag(int j) => j == leads.length ? 'helper-up' : 'lead$j-up';
+  if (helperRuns) {
+    final nodes = helperPlan.path(servers.first);
+    final h = helperPlan.helperAt;
+    final mainAt = helperPlan.entry.length;
+    // The servers before each program, each through the one before it; the last one is what the inbound of the program leads to.
+    // The first of them, after another program, is that program's SOCKS5 port.
+    final progs = [...leads, h];
+    for (var j = 0; j < progs.length; j++) {
+      final start = j == 0 ? 0 : progs[j - 1];
+      String? prev;
+      for (var i = start; i < progs[j]; i++) {
+        final t = i == progs[j] - 1 ? upTag(j) : '${upTag(j)}-c$i';
+        if (j > 0 && i == start) {
+          final auth = leadAuths.length > j - 1 ? leadAuths[j - 1] : null;
+          outbounds.add({
+            'type': 'socks',
+            'tag': t,
+            'server': '127.0.0.1',
+            'server_port': leadPorts[j - 1],
+            'version': '5',
+            if (auth != null) ...{'username': auth.user, 'password': auth.pass},
+          });
+        } else {
+          addNode(nodes[i], t, prev, main: i == mainAt);
+        }
+        prev = t;
+      }
+    }    final base = ovpnInterface != null
+        ? <String, dynamic>{'type': 'direct', 'bind_interface': ovpnInterface}
+        : <String, dynamic>{
+            'type': 'socks',
+            'server': '127.0.0.1',
+            'server_port': xrayPort,
+            'version': '5',
+            if (xrayAuth != null) ...{'username': xrayAuth.user, 'password': xrayAuth.pass},
+          };
+    // The program, then the servers after it, each dialled over the one before; the last one is the way out ("proxy").
+    if (h == nodes.length - 1) {
+      outbounds.add({...base, 'tag': 'proxy'});
+    } else {
+      outbounds.add({...base, 'tag': 'proxy-h'});
+      var before = 'proxy-h';
+      for (var i = h + 1; i < nodes.length; i++) {
+        final t = i == nodes.length - 1 ? 'proxy' : 'proxy-c$i';
+        addNode(nodes[i], t, before, main: i == mainAt);
+        before = t;
+      }
+    }
+  } else if (ovpnInterface != null) {
     // OpenVPN carries the traffic: what leaves sing-box as proxy is sent out through its adapter.
     addCarried({'type': 'direct', 'bind_interface': ovpnInterface}, 'proxy', planOf(0));
   } else if (useXray) {
@@ -626,6 +779,23 @@ String buildSingBoxConfig(
   } else if (servers.length == 1) {
     addServer(servers.first, 'proxy', planOf(0));
   } else {
+    final gp = groupPlan;
+    if (gp != null) {
+      String? up;
+      for (var i = 0; i < gp.helperAt; i++) {
+        final t = i == gp.helperAt - 1 ? 'helper-up' : 'helper-up-c$i';
+        addNode(gp.entry[i], t, up, main: false);
+        up = t;
+      }
+      outbounds.add({
+        'type': 'socks',
+        'tag': 'group-h',
+        'server': '127.0.0.1',
+        'server_port': xrayPort,
+        'version': '5',
+        if (xrayAuth != null) ...{'username': xrayAuth.user, 'password': xrayAuth.pass},
+      });
+    }
     final tags = <String>[];
     var n = 0;
     for (var i = 0; i < servers.length; i++) {
@@ -633,9 +803,16 @@ String buildSingBoxConfig(
       if (!s.canSingBox && !(s.viaAwgHelper && awgPort != null)) continue;
       // A server whose chain cannot be made stays out (it would go out without it).
       if (planOf(i).blocked) continue;
+      final p = planOf(i);
+      // (A server whose chain has the program: only with it running, and dialled over it.)
+      if (p.helperAt >= 0 && (gp == null || s.viaAwgHelper)) continue;
       final tag = 'server-${n++}';
       tags.add(tag);
-      addServer(s, tag, planOf(i));
+      if (p.helperAt >= 0) {
+        addServer(s, tag, ChainPlan(entry: p.entry.sublist(p.helperAt + 1), exit: p.exit), 'group-h');
+      } else {
+        addServer(s, tag, p);
+      }
     }
     outbounds.insert(0, {
       'type': 'urltest',
@@ -669,6 +846,34 @@ String buildSingBoxConfig(
         ],
     },
   ];
+  // The way out of the program of the path (see helperRuns above), with a login of its own so that no other program uses it. It takes
+  // UDP too (OpenVPN over UDP, AmneziaWG).
+  for (var j = 0; j < leads.length; j++) {
+    final u = leads[j] > 0 ? leadUpstreams[j]! : null;
+    if (u == null) continue;
+    inbounds.add({
+      'type': 'socks',
+      'tag': 'lead$j-up-in',
+      'listen': '127.0.0.1',
+      'listen_port': u.port,
+      if (!windows) 'reuse_addr': true,
+      'users': [
+        {'username': u.auth.user, 'password': u.auth.pass},
+      ],
+    });
+  }
+  if (helperUp) {
+    inbounds.add({
+      'type': 'socks',
+      'tag': 'helper-up-in',
+      'listen': '127.0.0.1',
+      'listen_port': upstream!.port,
+      if (!windows) 'reuse_addr': true,
+      'users': [
+        {'username': upstream.auth.user, 'password': upstream.auth.pass},
+      ],
+    });
+  }
   // A second proxy for other devices on the network. It always needs the user name and password,
   // and the local one above stays open for this device (the Windows system proxy has no login).
   if (o.shareLan && o.lanPassword.isNotEmpty && o.lanPort != o.proxyPort) {
@@ -746,11 +951,22 @@ String buildSingBoxConfig(
   // The proxy of Mozilla is an HTTP proxy that looks the names up itself (and carries TCP only), so the names are not looked up
   // here either: a lookup through it (DNS over HTTPS to an address) is one more thing that can fail, and when it does nothing
   // that is reached by name opens, while what is reached by address (Telegram) does.
-  final tcpOnly = servers.isNotEmpty && servers.every((s) => s.protocol == 'mozilla');
-  final fakeIp = (o.fakeIp || tcpOnly || (servers.length == 1 && servers.first.isDnsTunnel)) && o.tun;
+  // (With a program of its own as a hop, it is the server the traffic leaves by that counts, and a DNS tunnel anywhere in the path.)
+  final leaving = helperRuns ? helperPlan.path(servers.first).last : null;
+  final tcpOnly = leaving != null
+      ? leaving.protocol == 'mozilla'
+      : servers.isNotEmpty && servers.every((s) => s.protocol == 'mozilla');
+  final slowPath = helperRuns
+      ? helperPlan.path(servers.first).any((c) => c.isDnsTunnel)
+      : servers.length == 1 && servers.first.isDnsTunnel;
+  final fakeIp = (o.fakeIp || tcpOnly || slowPath) && o.tun;
   // The user's own rules come before everything else: what is blocked first, then "through the
   // VPN" (which wins over "direct" if a domain is in both lists), then "direct".
   final rules = <Map<String, dynamic>>[
+    // What the program of the path dials goes to the servers before it, whatever the rules below say of its address.
+    if (helperUp) {'inbound': ['helper-up-in'], 'action': 'route', 'outbound': 'helper-up'},
+    for (var j = 0; j < leads.length; j++)
+      if (leads[j] > 0) {'inbound': ['lead$j-up-in'], 'action': 'route', 'outbound': upTag(j)},
     {'action': 'sniff'},
     {'protocol': 'dns', 'action': 'hijack-dns'},
     ...block.rules({'action': 'reject'}, desktop: windows),
@@ -791,7 +1007,7 @@ String buildSingBoxConfig(
   // so that the app falls back to TCP in the moment instead of waiting for a timeout (and some never do).
   // (With the helper, kumo-dns carries the UDP of the ports Mozilla's proxy takes, so only the other ports are refused.)
   if (tcpOnly && o.tun) {
-    rules.add(useXray && mozillaH2
+    rules.add((useXray || helperRuns) && mozillaH2
         ? {'network': 'udp', 'port_range': mozillaUdpRefused, 'action': 'reject'}
         : {'network': 'udp', 'action': 'reject'});
   }
@@ -827,7 +1043,7 @@ String buildSingBoxConfig(
 
   // The DNS server of the only server's WireGuard configuration (see where it is used).
   final String? tunnelDns = () {
-    if (servers.length != 1 || useXray || ovpnInterface != null || o.dns == 'custom') return null;
+    if (servers.length != 1 || useXray || helperRuns || ovpnInterface != null || o.dns == 'custom') return null;
     if (servers.first.outbound['type'] != 'wireguard') return null;
     return wireguardLinkDns(servers.first.link).firstOrNull;
   }();
@@ -915,14 +1131,20 @@ String buildSingBoxConfig(
 /// The configuration of kumo-awg for [server] (an AmneziaWG one that the core of the computer cannot carry): a local SOCKS inbound
 /// on [port] (with a login when [auth] is given, so no other program can use it) and the endpoint, which every connection
 /// goes to. Names are looked up through the tunnel, at the DNS server the link names (else Cloudflare's).
-String _awgHelperConfig(List<ProxyConfig> servers, int port, {required String logLevel, XrayAuth? auth}) {
+String _awgHelperConfig(List<ProxyConfig> servers, int port,
+    {required String logLevel, XrayAuth? auth, HelperUpstream? upstream}) {
   // Several servers (the automatic group): one SOCKS inbound each, on [port] and the ones after it, and each inbound goes to its
   // own endpoint (and asks its own DNS server through it). One server keeps the names a single one always had.
   final many = servers.length > 1;
   String endpointTag(int i) => many ? 'awg-$i' : 'proxy';
   String inboundTag(int i) => many ? 'socks-in-$i' : 'socks-in';
   final endpoints = <Map<String, dynamic>>[
-    for (var i = 0; i < servers.length; i++) amneziaEndpoint({...servers[i].xrayOutbound!, 'tag': endpointTag(i)}),
+    for (var i = 0; i < servers.length; i++)
+      {
+        ...amneziaEndpoint({...servers[i].xrayOutbound!, 'tag': endpointTag(i)}),
+        // The servers before this one in a chain: the packets of the tunnel go to them, over the SOCKS5 port of the core.
+        if (upstream != null) 'detour': 'up',
+      },
   ];
   // A tunnel with no IPv6 address of its own cannot dial an IPv6 address: only IPv4 ones are asked for.
   bool hasV6(int i) => ((endpoints[i]['address'] as List?) ?? const []).any((a) => '$a'.contains(':'));
@@ -964,6 +1186,18 @@ String _awgHelperConfig(List<ProxyConfig> servers, int port, {required String lo
         },
     ],
     'endpoints': endpoints,
+    if (upstream != null)
+      'outbounds': [
+        {
+          'type': 'socks',
+          'tag': 'up',
+          'server': '127.0.0.1',
+          'server_port': upstream.port,
+          'version': '5',
+          'username': upstream.auth.user,
+          'password': upstream.auth.pass,
+        },
+      ],
     'route': {
       'default_domain_resolver': 'dns-local',
       if (many)

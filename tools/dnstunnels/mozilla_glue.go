@@ -34,7 +34,11 @@ func startMozilla(c *config) (dialFunc, func(), error) {
 		return nil, nil, errors.New("no proxy of Mozilla in the configuration")
 	}
 	mozilla.Logf = logf
-	cl, err := mozilla.New(mozilla.Config{Host: m.Host, Port: m.Port, Pass: m.Pass, PassFile: m.PassFile, UserAgent: m.UA, Frag: m.Frag, HTTP1Only: !m.H2})
+	cfg := mozilla.Config{Host: m.Host, Port: m.Port, Pass: m.Pass, PassFile: m.PassFile, UserAgent: m.UA, Frag: m.Frag, HTTP1Only: !m.H2}
+	if upstream != nil {
+		cfg.Dial = dialNet // through the servers before this one in a chain
+	}
+	cl, err := mozilla.New(cfg)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -100,6 +100,50 @@ type config struct {
 
 	// mozilla: the proxy of Mozilla's Firefox VPN (see mozilla_glue.go)
 	Mozilla *mozillaSpec `json:"mozilla"`
+
+	// openvpn (the phone): the tunnel of OpenVPN, whose packets come over a socket the app hands over (see ovpnstack_android.go)
+	OpenVPN *ovpnSpec `json:"openvpn"`
+
+	// A SOCKS5 server that the connections of the tunnel itself are made through (the servers before this one in a chain, which
+	// Kumo's core carries): taken by the tunnels that dial TCP themselves, SSH and Mozilla's proxy. The DNS tunnels ask their
+	// resolvers directly, so they are always first in a chain and never get one.
+	Upstream *upstreamSpec `json:"upstream"`
+}
+
+type ovpnSpec struct {
+	FDSocket string `json:"fd_socket"` // the UNIX socket the descriptors of OpenVPN's tunnel come over
+}
+
+type upstreamSpec struct {
+	Addr string `json:"addr"` // host:port
+	User string `json:"user"`
+	Pass string `json:"pass"`
+}
+
+// upstream is the SOCKS5 server of the configuration, or nil when the tunnel reaches the network itself.
+var upstream *upstreamSpec
+
+// dialNet opens a TCP connection to [addr] for the tunnel itself: through the upstream SOCKS5 server when there is one, else
+// directly.
+func dialNet(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := &net.Dialer{Timeout: 15 * time.Second}
+	if upstream == nil {
+		return d.DialContext(ctx, network, addr)
+	}
+	conn, err := d.DialContext(ctx, "tcp", upstream.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("the servers before this one in the chain: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	err = socks5Connect(conn, upstream.User, upstream.Pass, addr)
+	if !stop() {
+		err = ctx.Err()
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("the servers before this one in the chain: %w", err)
+	}
+	return conn, nil
 }
 
 // On Android Go's resolver cannot read the phone's DNS settings (there is no /etc/resolv.conf): the names this program looks up
@@ -134,6 +178,15 @@ func main() {
 	}
 	if c.Listen == "" {
 		fatal("no listen address")
+	}
+	if c.Upstream != nil && c.Upstream.Addr != "" {
+		switch c.Mode {
+		case "ssh", "mozilla":
+			upstream = c.Upstream
+			logf("the tunnel is made through %s", c.Upstream.Addr)
+		default:
+			logf("a %s tunnel asks its resolvers directly; the upstream server is not used", c.Mode)
+		}
 	}
 	dial, closeAll, err := start(&c)
 	if err != nil {
@@ -185,6 +238,8 @@ func start(c *config) (dialFunc, func(), error) {
 		return sshDial, func() { closeSSH(); closeFn() }, nil
 	case "mozilla":
 		return startMozilla(c)
+	case "openvpn":
+		return startOpenVPN(c)
 	case "ssh":
 		d, closeFn := sshDialer(c.SSH, func(ctx context.Context) (net.Conn, error) { return dialSSHBase(ctx, c.SSH) })
 		return d, closeFn, nil
@@ -421,13 +476,12 @@ func dialSSHBase(ctx context.Context, s *sshConfig) (net.Conn, error) {
 		port = 22
 	}
 	target := net.JoinHostPort(s.Host, strconv.Itoa(port))
-	d := &net.Dialer{Timeout: 15 * time.Second}
 	switch s.Transport {
 	case "ws":
-		return dialWS(ctx, s, target, d)
+		return dialWS(ctx, s, target)
 	case "http":
 		proxy := net.JoinHostPort(s.ProxyHost, strconv.Itoa(s.ProxyPort))
-		conn, err := d.DialContext(ctx, "tcp", proxy)
+		conn, err := dialNet(ctx, "tcp", proxy)
 		if err != nil {
 			return nil, err
 		}
@@ -443,7 +497,7 @@ func dialSSHBase(ctx context.Context, s *sshConfig) (net.Conn, error) {
 		}
 		return sendPayload(conn, s)
 	case "tls":
-		raw, err := d.DialContext(ctx, "tcp", target)
+		raw, err := dialNet(ctx, "tcp", target)
 		if err != nil {
 			return nil, err
 		}
@@ -458,7 +512,7 @@ func dialSSHBase(ctx context.Context, s *sshConfig) (net.Conn, error) {
 		}
 		return sendPayload(t, s)
 	}
-	return dialWithPayload(ctx, s, d.DialContext, target)
+	return dialWithPayload(ctx, s, dialNet, target)
 }
 
 func dialWithPayload(ctx context.Context, s *sshConfig, dial func(context.Context, string, string) (net.Conn, error), target string) (net.Conn, error) {
@@ -484,7 +538,7 @@ func sendPayload(conn net.Conn, s *sshConfig) (net.Conn, error) {
 	return conn, nil
 }
 
-func dialWS(ctx context.Context, s *sshConfig, target string, d *net.Dialer) (net.Conn, error) {
+func dialWS(ctx context.Context, s *sshConfig, target string) (net.Conn, error) {
 	scheme := "ws"
 	if s.WSTLS {
 		scheme = "wss"
@@ -507,7 +561,7 @@ func dialWS(ctx context.Context, s *sshConfig, target string, d *net.Dialer) (ne
 	}
 	// The Host header and the name in the hello are the ones asked for; the connection goes to the address of the server.
 	client := &http.Client{Transport: &http.Transport{
-		DialContext:     func(ctx context.Context, network, _ string) (net.Conn, error) { return d.DialContext(ctx, network, target) },
+		DialContext:     func(ctx context.Context, network, _ string) (net.Conn, error) { return dialNet(ctx, network, target) },
 		TLSClientConfig: &tls.Config{ServerName: name, InsecureSkipVerify: true}, //nolint:gosec // the SSH key is what is checked
 	}}
 	ws, _, err := websocket.Dial(ctx, scheme+"://"+host+path, &websocket.DialOptions{HTTPClient: client})
@@ -880,6 +934,12 @@ func serveUDP(c net.Conn, dial dialFunc) {
 		assoc = newMozAssoc(pc)
 		defer close(assoc.done)
 	}
+	// With the tunnel of OpenVPN every datagram, DNS queries too, is a flow of its own (see udp_flows.go).
+	var flows *udpAssoc
+	if udpDial != nil {
+		flows = newUDPAssoc(pc)
+		defer close(flows.done)
+	}
 	addr := pc.LocalAddr().(*net.UDPAddr)
 	reply := append([]byte{5, 0, 0, 1}, addr.IP.To4()...)
 	reply = append(reply, byte(addr.Port>>8), byte(addr.Port))
@@ -898,6 +958,10 @@ func serveUDP(c net.Conn, dial dialFunc) {
 			return
 		}
 		pkt := append([]byte(nil), buf[:n]...)
+		if flows != nil {
+			flows.handle(pkt, from)
+			continue
+		}
 		if assoc != nil && assoc.handle(pkt, from) {
 			continue
 		}
