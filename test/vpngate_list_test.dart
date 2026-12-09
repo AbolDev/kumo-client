@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kumo/core/ovpn/ovpn_runner.dart' show withLogin;
 import 'package:kumo/core/proxy_config.dart';
 import 'package:kumo/core/vpngate.dart';
 
@@ -26,6 +27,10 @@ void main() {
       expect(c.name, isNot(contains('Mbps')));
       // (Their published login, vpn / vpn, is filled in: nothing is asked.)
       expect(withVpnGateLogin(c).ovpn!.needsLogin, isFalse);
+      // Also to the many whose file has no auth-user-pass line: it is added, since they answer AUTH_FAILED without a login.
+      final run = withLogin(withVpnGateLogin(c).ovpn!);
+      expect(RegExp(r'^auth-user-pass\s*$', multiLine: true).hasMatch(run), isTrue);
+      expect(withVpnGateLogin(c).ovpn!.username, isNotEmpty);
     }
     expect(withoutVpnGateSpeed('openvpn://x#%F0%9F%87%AF%F0%9F%87%B5%20VPN%20Gate%20JP%20707%20Mbps'),
         'openvpn://x#%F0%9F%87%AF%F0%9F%87%B5%20VPN%20Gate%20JP');

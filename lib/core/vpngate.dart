@@ -29,9 +29,12 @@ String withoutVpnGateSpeed(String link) {
 
 /// A server of the VPN Gate list with the login VPN Gate publishes for all of them (vpn / vpn), so that none is asked for. Only the
 /// servers of the list get it, not one the user added that has the same name; its link stays as it is.
+///
+/// Their files leave `auth-user-pass` out (it is there but commented), yet many of them answer AUTH_FAILED to a client that sends no
+/// login: every one is given it, and withLogin (ovpn_runner.dart) then adds the line.
 ProxyConfig withVpnGateLogin(ProxyConfig c) {
   final s = c.ovpn;
-  if (s == null || !s.needsLogin) return c;
+  if (s == null || ((s.username ?? '').isNotEmpty && s.password != null)) return c;
   return c.withOvpn(OvpnServer(s.profile,
       username: (s.username ?? '').isEmpty ? 'vpn' : s.username, password: s.password ?? 'vpn', keyPassword: s.keyPassword));
 }
