@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kumo/core/proxy_config.dart';
@@ -25,7 +25,7 @@ void main() {
       expect(c.name, contains(vpnGateMark));
       expect(c.name, isNot(contains('Mbps')));
       // (Their published login, vpn / vpn, is filled in: nothing is asked.)
-      expect(c.ovpn!.needsLogin, isFalse);
+      expect(withVpnGateLogin(c).ovpn!.needsLogin, isFalse);
     }
     expect(withoutVpnGateSpeed('openvpn://x#%F0%9F%87%AF%F0%9F%87%B5%20VPN%20Gate%20JP%20707%20Mbps'),
         'openvpn://x#%F0%9F%87%AF%F0%9F%87%B5%20VPN%20Gate%20JP');

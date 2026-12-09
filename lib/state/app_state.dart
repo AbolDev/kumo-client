@@ -668,6 +668,8 @@ class AppState extends ChangeNotifier {
       final name = mozillaName ?? c!.name;
       return mozilla.enabled ? mozillaGroup.configs.where((m) => m.name == name).firstOrNull : null;
     }
+    // A server of the VPN Gate list, with the login it is given there (see withVpnGateLogin).
+    if (c != null && c.isOpenVpn) return vpnGateGroup.configs.where((g) => g.link == c.link).firstOrNull ?? c;
     return c;
   }
 
@@ -1809,8 +1811,9 @@ class AppState extends ChangeNotifier {
     }
     try {
       // (Without the speed that earlier versions kept in the names.)
-      vpnGateGroup.configs.addAll(await parseLinksOff(
-          [for (final l in ((j['vpngate'] ?? const []) as List).cast<String>()) withoutVpnGateSpeed(l)]));
+      vpnGateGroup.configs.addAll((await parseLinksOff(
+              [for (final l in ((j['vpngate'] ?? const []) as List).cast<String>()) withoutVpnGateSpeed(l)]))
+          .map(withVpnGateLogin));
     } catch (e) {
       log('The saved VPN Gate servers were skipped: $e');
     }
@@ -1819,7 +1822,7 @@ class AppState extends ChangeNotifier {
     if (oldGate.isNotEmpty) {
       manual.configs.removeWhere(oldGate.contains);
       for (final c in await parseLinksOff([for (final c in oldGate) withoutVpnGateSpeed(c.link)])) {
-        if (!vpnGateGroup.configs.any((e) => e.link == c.link)) vpnGateGroup.configs.add(c);
+        if (!vpnGateGroup.configs.any((e) => e.link == c.link)) vpnGateGroup.configs.add(withVpnGateLogin(c));
       }
     }
     try {
@@ -2776,7 +2779,7 @@ class AppState extends ChangeNotifier {
     working.add(vpnGateGroup.id);
     notifyListeners();
     try {
-      final parsed = parseLinks(await fetchVpnGate()).where((c) => c.isOpenVpn).toList();
+      final parsed = parseLinks(await fetchVpnGate()).where((c) => c.isOpenVpn).map(withVpnGateLogin).toList();
       if (parsed.isEmpty) return 0;
       vpnGateUpdated = DateTime.now().millisecondsSinceEpoch;
       showVpnGate = true; // what was just fetched is shown

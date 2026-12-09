@@ -1,4 +1,5 @@
-﻿import 'sources.dart';
+import 'proxy_config.dart';
+import 'sources.dart';
 
 /// The OpenVPN servers of VPN Gate (run by volunteers, University of Tsukuba), all of them. vpngate.net itself
 /// cannot be opened from Iran, so a repository (github.com/AbolDev/vpngate-mirror) copies the list every few
@@ -24,4 +25,13 @@ String withoutVpnGateSpeed(String link) {
   if (hash < 0) return link;
   final name = link.substring(hash + 1).replaceFirst(RegExp(r'(%20|\+| )+\d+(\.\d+)?(%20|\+| )*Mbps$', caseSensitive: false), '');
   return '${link.substring(0, hash + 1)}$name';
+}
+
+/// A server of the VPN Gate list with the login VPN Gate publishes for all of them (vpn / vpn), so that none is asked for. Only the
+/// servers of the list get it, not one the user added that has the same name; its link stays as it is.
+ProxyConfig withVpnGateLogin(ProxyConfig c) {
+  final s = c.ovpn;
+  if (s == null || !s.needsLogin) return c;
+  return c.withOvpn(OvpnServer(s.profile,
+      username: (s.username ?? '').isEmpty ? 'vpn' : s.username, password: s.password ?? 'vpn', keyPassword: s.keyPassword));
 }
