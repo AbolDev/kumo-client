@@ -2163,10 +2163,11 @@ class _GroupHeader extends StatelessWidget {
             tooltip: t.more,
             constraints: const BoxConstraints(minWidth: 220),
             icon: const Icon(Icons.more_vert),
-            // A narrower button: the room is better used by the time and the usage under the name.
+            // 48 by 48, the least a finger can be sure to hit (and what screen readers ask for); no padding beyond that, so it
+            // takes no more room than it must from the time and the usage under the name.
             style: IconButton.styleFrom(
-              minimumSize: const Size(34, 40),
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+              minimumSize: const Size(48, 48),
+              padding: EdgeInsets.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             onSelected: (a) => _onAction(context, a),
