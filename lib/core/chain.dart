@@ -272,7 +272,7 @@ class ChainIssue {
 
 /// A chain ready to be built: the servers before and after, already read.
 class ChainPlan {
-  const ChainPlan({this.entry = const [], this.exit = const [], this.issues = const [], this.helperAt = -1, this.leadAt = -1});
+  const ChainPlan({this.entry = const [], this.exit = const [], this.issues = const [], this.helperAt = -1, this.leads = const []});
 
   static const none = ChainPlan();
 
@@ -285,11 +285,14 @@ class ChainPlan {
   /// are dialled over it.
   final int helperAt;
 
-  /// A second program of its own (on the phone), nearer you than [helperAt]; -1 when none. It is told to dial through the servers
-  /// before it, the way the first one is; the servers after it, up to the first program, are dialled over it.
-  final int leadAt;
+  /// The other programs of their own (on the phone), nearer you than [helperAt], nearest first. Each is told to dial through the
+  /// servers before it, the way the last one is: up to the program before it, which those servers are dialled over.
+  final List<int> leads;
 
-  /// The second program is told to go through servers before it.
+  /// The first of [leads]; -1 when there is none.
+  int get leadAt => leads.isEmpty ? -1 : leads.first;
+
+  /// The first of [leads] is told to go through servers before it.
   bool get leadUpstream => leadAt > 0;
 
   bool get isEmpty => entry.isEmpty && exit.isEmpty;
@@ -309,7 +312,7 @@ class ChainPlan {
 
   /// Tells this plan from another in a key of a running core.
   String get signature =>
-      '${[for (final c in entry) c.link]}|${[for (final c in exit) c.link]}|${[for (final i in issues) i.problem.name]}|$helperAt|$leadAt';
+      '${[for (final c in entry) c.link]}|${[for (final c in exit) c.link]}|${[for (final i in issues) i.problem.name]}|$helperAt|$leads';
 }
 
 /// Reads a hop into a server ([chainWarp] into the way of WARP in use); null when it cannot be.
@@ -365,7 +368,7 @@ bool chainable(ProxyConfig c, {bool openVpnChains = true}) {
 /// program runs for a connection, and only for a server connected alone: in a [group] such a hop cannot be. [openVpnChains] is false
 /// where OpenVPN is a connection of its own (the phone).
 ChainPlan planChain(ProxyConfig server, ChainPath path,
-    {required HopLookup lookup, required bool xray, bool group = false, bool openVpnChains = true, bool ovpnBeside = false, bool twoHelpers = false}) {
+    {required HopLookup lookup, required bool xray, bool group = false, bool openVpnChains = true, bool ovpnBeside = false, bool manyHelpers = false}) {
   if (path.isEmpty) return ChainPlan.none;
   final issues = <ChainIssue>[];
   final alone = carriedAlone(server);
@@ -398,23 +401,26 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
       server.isOpenVpn &&
       path.after.isEmpty &&
       ovpnServiceCarries(before.map(lookup).whereType<ProxyConfig>().toList());
-  // A second program, nearer you than [helperAt] ([twoHelpers]: the phone runs two).
-  var leadAt = -1;
+  // The other programs, nearer you than [helperAt] ([manyHelpers]: the phone runs any number of them).
+  final leads = <int>[];
+  // In a group one program runs for all its servers: in the servers before them that they all share (of the group, or of the whole
+  // app), and only one. (OpenVPN only where it is a helper like the others, the phone.)
+  bool sharedProgram(ProxyConfig c, int index) =>
+      index < before.length && path.beforeFrom != ChainSource.config && (manyHelpers || !c.isOpenVpn);
   // Takes the hop at [index] as a program of its own; the problem when it cannot be one more.
   ChainProblem? takeProgram(int index) {
     if (helperAt < 0) {
       helperAt = index;
       return null;
     }
-    if (!twoHelpers || leadAt >= 0) {
-      return ChainProblem.twoPrograms;
-    }
+    if (!manyHelpers || group) return ChainProblem.twoPrograms;
     if (index < helperAt) {
-      leadAt = index;
+      leads.add(index);
     } else {
-      leadAt = helperAt;
+      leads.add(helperAt);
       helperAt = index;
     }
+    leads.sort();
     return null;
   }
   ProxyConfig? read(String hop, int index) {
@@ -430,7 +436,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
     if (carriedAlone(c)) {
       final p = helperPlace(c, openVpnChains: openVpnChains);
       final problem = switch (p) {
-        _ when group || p == HelperPlace.alone => ChainProblem.cannotChain,
+        _ when p == HelperPlace.alone || (group && !sharedProgram(c, index)) => ChainProblem.cannotChain,
         HelperPlace.first when index != 0 => ChainProblem.leadOnly,
         _ when byXray => ChainProblem.otherCore,
         _ when tcpOnly && _needsUdp(c) => ChainProblem.udpHop,
@@ -462,7 +468,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
           ? ChainProblem.otherCore
           : xrayBeside && index < before.length
               ? null
-              : !twoHelpers
+              : !manyHelpers || (group && !sharedProgram(c, index))
                   ? ChainProblem.otherCore
                   : index != 0 && _hasNoise(c.xrayOutbound!)
                       ? ChainProblem.noiseHop
@@ -489,7 +495,7 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
   if (tcpOnly && _needsUdp(server)) issues.add(ChainIssue(ChainProblem.udpHop, server.link));
   if (alone && _tcpOnly(server)) tcpOnly = true;
   if (alone) {
-    if (leadAt >= 0 && leadAt >= entry.length) leadAt = -1; // (a hop that was left out: the plan is blocked anyway)
+    leads.removeWhere((l) => l >= entry.length); // (a hop that was left out: the plan is blocked anyway)
     helperAt = entry.length;
   }
   final exit = [
@@ -500,5 +506,5 @@ ChainPlan planChain(ProxyConfig server, ChainPath path,
   if (byXray && entry.isNotEmpty && own != null && _hasNoise(own)) {
     issues.add(const ChainIssue(ChainProblem.noiseEntry));
   }
-  return ChainPlan(entry: entry, exit: exit, issues: issues, helperAt: helperAt, leadAt: leadAt);
+  return ChainPlan(entry: entry, exit: exit, issues: issues, helperAt: helperAt, leads: List.unmodifiable(leads));
 }

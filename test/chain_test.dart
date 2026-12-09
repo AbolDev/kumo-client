@@ -289,21 +289,25 @@ void main() {
         ProxyConfig? look2(String h) => h == masque.link ? masque : look(h);
         ChainPlan plan(ProxyConfig s, List<String> before, [List<String> after = const []]) =>
             planChain(s, ChainPath(before, after, ChainSource.config, ChainSource.config),
-                lookup: look2, xray: false, ovpnBeside: true, twoHelpers: true);
+                lookup: look2, xray: false, ovpnBeside: true, manyHelpers: true);
         final p = plan(udp, [masque.link], [b.link]);
         expect(p.blocked, isFalse);
         expect(p.leadAt, 0);
         expect(p.helperAt, 1);
-        final q = plan(tcp, [a.link, moz.link], [b.link]);
+        // (Three servers at most in a path: two besides the server.)
+        final q = plan(tcp, [a.link, moz.link]);
         expect(q.blocked, isFalse);
         expect(q.leadAt, 1);
         expect(q.leadUpstream, isTrue);
-        expect(plan(tcp, [moz.link, masque.link], [b.link]).issues.single.problem, ChainProblem.twoPrograms);
+        final three = plan(tcp, [moz.link, masque.link]);
+        expect(three.blocked, isFalse);
+        expect(three.leads, [0, 1]);
+        expect(three.helperAt, 2);
         // Two OpenVPN: one for each helper.
         final other = ovpn('tcp');
         ProxyConfig? look3(String h) => h == 'ovpn-other' ? other : look2(h);
         final two = planChain(udp, ChainPath(const ['ovpn-other'], [b.link], ChainSource.config, ChainSource.config),
-            lookup: look3, xray: false, ovpnBeside: true, twoHelpers: true);
+            lookup: look3, xray: false, ovpnBeside: true, manyHelpers: true);
         expect(two.blocked, isFalse);
         expect(two.leadAt, 0);
         final json = jsonDecode(buildSingBoxConfig([udp],
@@ -311,12 +315,12 @@ void main() {
             xrayAuth: (user: 'u', pass: 'p'),
             chains: [q],
             upstream: (port: 32000, auth: (user: 'x', pass: 'y')),
-            leadPort: 33000,
-            leadAuth: (user: 'l', pass: 'k'),
-            leadUpstream: (port: 34000, auth: (user: 'm', pass: 'n')))) as Map<String, dynamic>;
+            leadPorts: [33000],
+            leadAuths: [(user: 'l', pass: 'k')],
+            leadUpstreams: [(port: 34000, auth: (user: 'm', pass: 'n'))])) as Map<String, dynamic>;
         expect(out(json, 'helper-up')['server_port'], 33000);
-        expect(out(json, 'lead-up')['server'], a.host);
-        expect((json['inbounds'] as List).map((i) => i['tag']), containsAll(['lead-up-in', 'helper-up-in']));
+        expect(out(json, 'lead0-up')['server'], a.host);
+        expect((json['inbounds'] as List).map((i) => i['tag']), containsAll(['lead0-up-in', 'helper-up-in']));
         final x = jsonDecode(buildXrayConfig(masque, 33000, auth: (user: 'l', pass: 'k'), upstream: (port: 34000, auth: (user: 'm', pass: 'n'))))
             as Map<String, dynamic>;
         expect(out(x, 'proxy')['streamSettings']['sockopt']['dialerProxy'], 'up');
@@ -358,6 +362,28 @@ void main() {
         expect(helper['kumo_ovpn']['socks'], {'port': 32000, 'user': 'x', 'pass': 'y'});
         expect(ovpnServiceCarries([moz, a]), isFalse);
       });
+    });
+    test('a group shares one program in the servers before its servers, and dials each over it', () {
+      final moz = ProxyConfig(
+          link: 'mozilla://h:1', protocol: 'mozilla', name: 'm', host: 'h', port: 1, outbound: const {}, xrayOutbound: const {
+        '_kumoDns': {'mode': 'mozilla'},
+      });
+      final s1 = _vless('s1.example.com', 'S1');
+      final s2 = _vless('s2.example.com', 'S2');
+      ProxyConfig? look(String h) => h == moz.link ? moz : _lookup(h);
+      ChainPlan plan(ProxyConfig s, ChainSource from) =>
+          planChain(s, ChainPath([moz.link], const [], from, ChainSource.none), lookup: look, xray: false, group: true);
+      expect(plan(s1, ChainSource.config).issues.single.problem, ChainProblem.cannotChain);
+      final p1 = plan(s1, ChainSource.group);
+      final p2 = plan(s2, ChainSource.group);
+      expect(p1.blocked, isFalse);
+      expect(p1.helperAt, 0);
+      final json = jsonDecode(buildSingBoxConfig([s1, s2], xrayPort: 31000, xrayAuth: (user: 'u', pass: 'p'), chains: [p1, p2]))
+          as Map<String, dynamic>;
+      final outs = (json['outbounds'] as List).cast<Map<String, dynamic>>();
+      expect(outs.firstWhere((o) => o['tag'] == 'group-h')['server_port'], 31000);
+      expect(outs.firstWhere((o) => o['tag'] == 'server-0')['detour'], 'group-h');
+      expect(outs.firstWhere((o) => o['tag'] == 'server-1')['detour'], 'group-h');
     });
     final noisy = ProxyConfig(
         link: 'wg://noisy',

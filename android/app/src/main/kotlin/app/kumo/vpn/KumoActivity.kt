@@ -163,12 +163,18 @@ class KumoActivity : FlutterActivity() {
                         intent.putExtra(BoxVpnService.EXTRA_XRAY_CONFIG_PATH, xrayFile.path)
                             .putExtra(BoxVpnService.EXTRA_XRAY_PORT, call.argument<Int>("xrayPort") ?: 0)
                     }
-                    val leadConfig = call.argument<String>("leadConfig")
-                    if (!leadConfig.isNullOrBlank()) {
-                        val leadFile = File(filesDir, "lead_config.json")
-                        leadFile.writeText(leadConfig)
-                        intent.putExtra(BoxVpnService.EXTRA_LEAD_CONFIG_PATH, leadFile.path)
-                            .putExtra(BoxVpnService.EXTRA_LEAD_PORT, call.argument<Int>("leadPort") ?: 0)
+                    // The other helpers of a chain, nearest you first (see ChainPlan.leads).
+                    val leadConfigs = call.argument<List<String>>("leadConfigs").orEmpty()
+                    val leadPorts = call.argument<List<Int>>("leadPorts").orEmpty()
+                    if (leadConfigs.isNotEmpty() && leadPorts.size == leadConfigs.size) {
+                        val paths = ArrayList<String>()
+                        leadConfigs.forEachIndexed { i, c ->
+                            val leadFile = File(filesDir, "lead_config_$i.json")
+                            leadFile.writeText(c)
+                            paths.add(leadFile.path)
+                        }
+                        intent.putStringArrayListExtra(BoxVpnService.EXTRA_LEAD_CONFIG_PATHS, paths)
+                            .putExtra(BoxVpnService.EXTRA_LEAD_PORTS, leadPorts.toIntArray())
                     }
                     // The configuration of the proxy kept running after the tunnel stops (none: off).
                     val standbyConfig = call.argument<String>("standbyConfig")
