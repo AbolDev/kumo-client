@@ -36,6 +36,66 @@ void main() {
     });
   });
 
+  group('tunnel and name options', () {
+    Map<String, dynamic> build(NetOptions o, [List<String> link = const ['ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ@s.example.com:8388#ss']]) =>
+        jsonDecode(buildSingBoxConfig(parseLinks(link), options: o)) as Map<String, dynamic>;
+    Map tun(Map<String, dynamic> c) => (c['inbounds'] as List).firstWhere((i) => (i as Map)['type'] == 'tun') as Map;
+
+    test('nothing changes with the defaults', () {
+      final t = tun(build(NetOptions()..tun = true));
+      expect((t['address'] as List).length, 2);
+      for (final k in ['route_exclude_address', 'endpoint_independent_nat', 'udp_timeout']) {
+        expect(t.containsKey(k), isFalse, reason: k);
+      }
+      expect((build(NetOptions()..tun = true)['dns'] as Map).containsKey('strategy'), isFalse);
+    });
+
+    test('the options reach the tunnel and the name lookup', () {
+      final c = build(NetOptions()
+        ..tun = true
+        ..tunIpv6 = false
+        ..tunNat = true
+        ..udpTimeout = 120
+        ..tunExclude = ['192.168.0.0/16']
+        ..domainStrategy = 'prefer_ipv4');
+      final t = tun(c);
+      expect(t['address'], ['172.19.0.1/30']);
+      expect(t['endpoint_independent_nat'], true);
+      expect(t['udp_timeout'], '120s');
+      expect(t['route_exclude_address'], ['192.168.0.0/16']);
+      expect((c['dns'] as Map)['strategy'], 'prefer_ipv4');
+      final aaaa = ((c['dns'] as Map)['rules'] as List).any((r) => (r as Map)['query_type']?.toString() == '[AAAA]');
+      expect(aaaa, isTrue, reason: 'with no IPv6 in the tunnel, names get no IPv6 address');
+      // the system stack has no endpoint-independent NAT
+      expect(tun(build(NetOptions()..tun = true..tunNat = true..tunStack = 'system')).containsKey('endpoint_independent_nat'), isFalse);
+    });
+
+    test('saved and loaded, with bad values dropped', () {
+      final o = NetOptions()
+        ..tunIpv6 = false
+        ..tunExclude = ['10.0.0.0/8']
+        ..udpTimeout = 30
+        ..domainStrategy = 'ipv4_only';
+      final back = NetOptions()..load(o.toJson());
+      expect([back.tunIpv6, back.tunExclude, back.udpTimeout, back.domainStrategy], [false, ['10.0.0.0/8'], 30, 'ipv4_only']);
+      final bad = NetOptions()..load({'tunExclude': ['nonsense', '10.0.0.1'], 'udpTimeout': 5, 'domainStrategy': 'x'});
+      expect(bad.tunExclude, ['10.0.0.1/32']);
+      expect(bad.udpTimeout, 0);
+      expect(bad.domainStrategy, 'default');
+    });
+
+    test('rules by protocol and by transport', () {
+      expect(parseRouteRule('proto:bittorrent')?.kind, RuleKind.protocol);
+      expect(parseRouteRule('PROTO:QUIC')?.text, 'proto:quic');
+      expect(parseRouteRule('proto:nonsense'), isNull);
+      expect(parseRouteRule('net:udp')?.text, 'net:udp');
+      expect(parseRouteRule('net:icmp'), isNull);
+      final c = build(NetOptions()..tun = true..blockRules = ['proto:bittorrent', 'net:udp']);
+      final rules = (c['route'] as Map)['rules'] as List;
+      expect(rules.any((r) => (r as Map)['protocol']?.toString() == '[bittorrent]' && r['action'] == 'reject'), isTrue);
+      expect(rules.any((r) => (r as Map)['network']?.toString() == '[udp]' && r['action'] == 'reject'), isTrue);
+    });
+  });
   group('DNS address', () {
     test('what is accepted and what is not', () {
       for (final ok in [

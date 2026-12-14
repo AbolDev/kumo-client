@@ -356,6 +356,8 @@ class _RoutingRulesPageState extends State<RoutingRulesPage> {
             switch (e.rule.kind) {
               RuleKind.ip => Icons.numbers,
               RuleKind.port => Icons.settings_ethernet,
+              RuleKind.protocol => Icons.hub_outlined,
+              RuleKind.network => Icons.swap_calls,
               RuleKind.keyword || RuleKind.regex => Icons.manage_search,
               _ => Icons.language,
             },

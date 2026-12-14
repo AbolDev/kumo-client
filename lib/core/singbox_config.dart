@@ -522,6 +522,10 @@ class _RuleFields {
   /// The apps (Android packages, or programs on a computer) whose traffic the rule is about.
   final apps = <String>[];
 
+  /// The protocols the core finds in what is sent, and the transports (tcp, udp) a rule names.
+  final protocols = <String>[];
+  final networks = <String>[];
+
   _RuleFields(List<String> texts) {
     for (final t in texts) {
       final r = parseRouteRule(t);
@@ -545,6 +549,10 @@ class _RuleFields {
           }
         case RuleKind.app:
           if (!apps.contains(r.value)) apps.add(r.value);
+        case RuleKind.protocol:
+          if (!protocols.contains(r.value)) protocols.add(r.value);
+        case RuleKind.network:
+          if (!networks.contains(r.value)) networks.add(r.value);
         case RuleKind.service:
           // A service is all its names (each also covers its sub-domains).
           for (final d in ruleServices[r.value]?.domains ?? const <String>[]) {
@@ -568,6 +576,8 @@ class _RuleFields {
         if (!domainsOnly && cidr.isNotEmpty) {'ip_cidr': cidr, ...target},
         if (!domainsOnly && ports.isNotEmpty) {'port': ports, ...target},
         if (!domainsOnly && ranges.isNotEmpty) {'port_range': ranges, ...target},
+        if (!domainsOnly && protocols.isNotEmpty) {'protocol': protocols, ...target},
+        if (!domainsOnly && networks.isNotEmpty) {'network': networks, ...target},
       ];
 }
 
@@ -893,11 +903,15 @@ String buildSingBoxConfig(
     inbounds.add({
       'type': 'tun',
       'tag': 'tun-in',
-      'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
+      'address': ['172.19.0.1/30', if (o.tunIpv6) 'fdfe:dcba:9876::1/126'],
       'mtu': o.mtu,
       'auto_route': true,
       'strict_route': true,
       'stack': o.tunStack,
+      if (o.tunExclude.isNotEmpty) 'route_exclude_address': o.tunExclude,
+      // Only the stacks that carry UDP in the program have it.
+      if (o.tunNat && o.tunStack != 'system') 'endpoint_independent_nat': true,
+      if (o.udpTimeout > 0) 'udp_timeout': '${o.udpTimeout}s',
       if (!windows && o.appMode == AppMode.only && apps.isNotEmpty)
         'include_package': apps,
       if (!windows && o.appMode == AppMode.except && apps.isNotEmpty)
@@ -1023,7 +1037,7 @@ String buildSingBoxConfig(
     ...block.rules({'action': 'reject'}, domainsOnly: true),
     // A server that cannot carry IPv6: no names have an IPv6 address, so that apps do not try one (an empty answer).
     // (The proxy of Mozilla is asked for names, not addresses, and an app that is given an IPv6 one tries it first.)
-    if (noIpv6 || tcpOnly) {'query_type': ['AAAA'], 'action': 'predefined', 'rcode': 'NOERROR'},
+    if (noIpv6 || tcpOnly || (o.tun && !o.tunIpv6)) {'query_type': ['AAAA'], 'action': 'predefined', 'rcode': 'NOERROR'},
     // The name of an ad server does not exist: the app gives up at once instead of trying again.
     if (builtIn.isNotEmpty) ...[
       adRule({'domain_suffix': builtIn}, {'action': 'predefined', 'rcode': 'NXDOMAIN'}),
@@ -1081,6 +1095,7 @@ String buildSingBoxConfig(
       ],
       if (dnsRules.isNotEmpty) 'rules': dnsRules,
       'final': 'dns-remote',
+      if (o.domainStrategy != 'default') 'strategy': o.domainStrategy,
     },
     'inbounds': inbounds,
     'outbounds': outbounds,

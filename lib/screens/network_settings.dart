@@ -190,6 +190,18 @@ List<Widget> networkSections(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: _DnsField(state: state),
         ),
+      ValueOption(
+        icon: const Icon(Icons.swap_vert),
+        title: Text(tr(context, 'domainStrategy')),
+        subtitle: Text(tr(context, 'domainStrategyDesc')),
+        value: tr(context, 'domainStrategy_${o.domainStrategy}'),
+        onTap: () async {
+          final v = await pickOption<String>(context, tr(context, 'domainStrategy'), o.domainStrategy, {
+            for (final s in domainStrategies) s: tr(context, 'domainStrategy_$s'),
+          });
+          if (v != null) await state.updateNet((o) => o.domainStrategy = v);
+        },
+      ),
       flag(Icons.masks_outlined, tr(context, 'fakeIp'), tr(context, 'fakeIpDesc'), o.fakeIp,
           (v) => o.fakeIp = v),
       flag(Icons.lock_outline, tr(context, 'encryptedLookup'), tr(context, 'encryptedLookupDesc'), o.encryptedLookup,
@@ -299,6 +311,25 @@ List<Widget> networkSections(
             if (v != null) await state.updateNet((o) => o.tunStack = v);
           },
         ),
+      if (o.tun) ...[
+        flag(Icons.looks_6_outlined, tr(context, 'tunIpv6'), tr(context, 'tunIpv6Desc'), o.tunIpv6, (v) => o.tunIpv6 = v),
+        flag(Icons.compare_arrows, tr(context, 'tunNat'), tr(context, 'tunNatDesc'), o.tunNat, (v) => o.tunNat = v),
+        ValueOption(
+          icon: const Icon(Icons.hourglass_bottom),
+          title: Text(tr(context, 'udpTimeout')),
+          subtitle: Text(tr(context, 'udpTimeoutDesc')),
+          value: o.udpTimeout == 0 ? '—' : '${o.udpTimeout} s',
+          onTap: () => _editUdpTimeout(context, state),
+        ),
+        ListTile(
+          leading: const Icon(Icons.alt_route),
+          title: Text(tr(context, 'tunExclude')),
+          subtitle: Text(o.tunExclude.isEmpty
+              ? tr(context, 'tunExcludeDesc')
+              : o.tunExclude.take(3).join(', ') + (o.tunExclude.length > 3 ? ' +${o.tunExclude.length - 3}' : '')),
+          onTap: () => _editTunExclude(context, state),
+        ),
+      ],
       ListTile(
         leading: const Icon(Icons.straighten),
         title: Text(tr(context, 'mtu')),
@@ -691,6 +722,47 @@ Future<void> _editPort(BuildContext context, AppState state) async {
   final port = int.tryParse(value?.trim() ?? '');
   if (port == null) return;
   await state.updateNet((o) => o.proxyPort = port);
+}
+
+Future<void> _editUdpTimeout(BuildContext context, AppState state) async {
+  final invalid = tr(context, 'invalidNumber');
+  final value = await showPrompt(
+    context,
+    icon: Icons.hourglass_bottom,
+    title: tr(context, 'udpTimeout'),
+    label: tr(context, 'udpTimeout'),
+    helper: '0 | 10 - 3600',
+    initial: '${state.net.udpTimeout}',
+    keyboard: TextInputType.number,
+    check: (v) async {
+      final n = int.tryParse(v.trim());
+      return n == null || (n != 0 && (n < 10 || n > 3600)) ? invalid : null;
+    },
+  );
+  final seconds = int.tryParse(value?.trim() ?? '');
+  if (seconds == null) return;
+  await state.updateNet((o) => o.udpTimeout = seconds);
+}
+
+Future<void> _editTunExclude(BuildContext context, AppState state) async {
+  final values = await showForm(
+    context,
+    title: tr(context, 'tunExclude'),
+    icon: Icons.alt_route,
+    fields: [
+      PromptField(
+        label: tr(context, 'tunExclude'),
+        helper: tr(context, 'tunExcludeHint'),
+        initial: state.net.tunExclude.join('\n'),
+        lines: 4,
+        maxLines: 10,
+        ltr: true,
+      ),
+    ],
+  );
+  if (values == null) return;
+  final list = cleanTunExclude(values.first.split(RegExp(r'[\s,;]+')));
+  await state.updateNet((o) => o.tunExclude = list);
 }
 
 Future<void> _editMtu(BuildContext context, AppState state) async {
