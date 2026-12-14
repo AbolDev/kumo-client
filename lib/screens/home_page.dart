@@ -74,7 +74,7 @@ class HomePage extends StatelessWidget {
   // The login of an OpenVPN server is asked for here when a connection needs it.
   @override
   Widget build(BuildContext context) =>
-      CoreCrashNotice(child: OvpnLoginHost(state: state, child: _page(context)));
+      CoreCrashNotice(child: OvpnLoginHost(state: state, child: PortConflictHost(state: state, child: _page(context))));
 
   Widget _page(BuildContext context) {
     final t = S.of(context);

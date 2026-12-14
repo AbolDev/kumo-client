@@ -25,6 +25,7 @@ import '../core/desktop_vpn.dart';
 import '../core/chain.dart';
 import '../core/net_options.dart';
 import '../core/platform.dart';
+import '../core/port_owner.dart';
 import '../core/proxy_config.dart';
 import '../core/provider_routing.dart';
 import '../core/rule_sets.dart';
@@ -113,6 +114,15 @@ class GroupTest {
   int alive = 0;
   bool running = true;
   int get percent => total == 0 ? 100 : (done * 100 ~/ total);
+}
+
+/// A question to the user: another program holds the proxy port, may Kumo close it? ([answer] is true when it may.)
+class PortConflict {
+  PortConflict(this.port, this.name, this.pid);
+  final int port;
+  final String name;
+  final int pid;
+  final answer = Completer<bool>();
 }
 
 const _logFile = 'app.log';
@@ -3884,7 +3894,9 @@ class AppState extends ChangeNotifier {
   /// the new port is saved and the user is told, so that a connection never fails on a port again and again. (On the phone a busy
   /// port may be the proxy kept running by Kumo itself, so only a forbidden one is moved there.)
   Future<void> _ensureProxyPort() async {
-    final problem = await _portProblem(net.proxyPort);
+    var problem = await _portProblem(net.proxyPort);
+    // The port the user chose is kept when its holder can be closed (see [_freeProxyPort]); only then is another one taken.
+    if (problem == 'busy' && isDesktop && await _freeProxyPort()) problem = await _portProblem(net.proxyPort);
     if (problem == null || (problem == 'busy' && !isDesktop)) return;
     final old = net.proxyPort;
     final random = Random();
@@ -3897,6 +3909,45 @@ class AppState extends ChangeNotifier {
       return;
     }
   }
+  /// Set when another program holds the proxy port and the user is asked whether to close it: the home screen shows the question
+  /// and answers [PortConflict.answer].
+  final portConflict = ValueNotifier<PortConflict?>(null);
+
+  /// Frees the proxy port the user chose, on a computer: a Kumo core left over from before (or the always-on proxy) is stopped; another
+  /// program is closed only when the user agrees. True when the port is free now.
+  Future<bool> _freeProxyPort() async {
+    final port = net.proxyPort;
+    final owner = await portOwner(port);
+    if (owner == null) return false;
+    Future<bool> freed() async {
+      for (var i = 0; i < 30; i++) {
+        if (await _portProblem(port) == null) return true;
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      return false;
+    }
+
+    if (isKumoProgram(owner.name)) {
+      // (The always-on proxy of this app is stopped the proper way first, then the program if it is still there.)
+      await VpnChannel.stopStandby();
+      if (await freed()) return true;
+      log('Port $port: stopping ${owner.name} (${owner.pid})', tag: LogTag.connection);
+      return await closePortOwner(owner) && await freed();
+    }
+    if (!closablePortOwner(owner)) return false;
+    final ask = PortConflict(port, owner.name, owner.pid);
+    portConflict.value = ask;
+    final agreed = await ask.answer.future.timeout(const Duration(seconds: 90), onTimeout: () => false);
+    if (identical(portConflict.value, ask)) portConflict.value = null;
+    if (!agreed) return false;
+    log('Port $port: closing ${owner.name} (${owner.pid}), as the user agreed', tag: LogTag.connection);
+    if (await closePortOwner(owner) && await freed()) {
+      _notice('proxyPortFreed', {'name': owner.name, 'port': port});
+      return true;
+    }
+    return false;
+  }
+
   Future<int> _freePort() async {
     final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final port = s.port;

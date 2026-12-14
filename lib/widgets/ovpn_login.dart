@@ -4,7 +4,7 @@ import '../core/proxy_config.dart';
 import '../l10n/extra.dart';
 import '../l10n/strings.dart';
 import '../state/app_state.dart';
-import 'prompt_dialog.dart';
+import 'prompt_dialog.dart' show showConfirm, showForm, PromptField;
 
 /// Asks for the user name and password of an OpenVPN server (and the passphrase of its private key
 /// when it has one) and gives them to [state]. With [connect], the connection is tried again after.
@@ -35,6 +35,55 @@ Future<void> showOvpnLogin(BuildContext context, AppState state, ProxyConfig con
   await state.setOvpnLogin(config, username: u, password: p, keyPassword: k.isEmpty ? null : k);
   if (connect) await state.toggle();
 }
+/// Asks whether the program that holds the proxy port may be closed ([AppState.portConflict]).
+class PortConflictHost extends StatefulWidget {
+  const PortConflictHost({super.key, required this.state, required this.child});
+
+  final AppState state;
+  final Widget child;
+
+  @override
+  State<PortConflictHost> createState() => _PortConflictHostState();
+}
+
+class _PortConflictHostState extends State<PortConflictHost> {
+  @override
+  void initState() {
+    super.initState();
+    widget.state.portConflict.addListener(_asked);
+  }
+
+  @override
+  void dispose() {
+    widget.state.portConflict.removeListener(_asked);
+    super.dispose();
+  }
+
+  void _asked() {
+    final ask = widget.state.portConflict.value;
+    if (ask == null || ask.answer.isCompleted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        if (!ask.answer.isCompleted) ask.answer.complete(false);
+        return;
+      }
+      final ok = await showConfirm(
+        context,
+        title: tr(context, 'portConflictTitle', {'port': ask.port}),
+        message: tr(context, 'portConflictBody', {'name': ask.name, 'pid': ask.pid, 'port': ask.port}),
+        icon: Icons.settings_ethernet,
+        confirm: tr(context, 'portConflictClose'),
+        cancel: tr(context, 'portConflictOther'),
+        destructive: true,
+      );
+      if (!ask.answer.isCompleted) ask.answer.complete(ok);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// Shows the login dialog by itself when a connection needs one ([AppState.ovpnLoginRequest]).
 class OvpnLoginHost extends StatefulWidget {
   const OvpnLoginHost({super.key, required this.state, required this.child});
