@@ -406,7 +406,6 @@ class NetOptions {
     final m = j['mtu'];
     // 9000 was the default of the earlier versions, not a choice: it moves to the new default.
     if (m is int && m >= 1280 && m <= 9000) mtu = m == 9000 ? defaultMtu : m;
-    tunStack = pick('tunStack', tunStacks);
     final fp = j['fingerprint'];
     fingerprint = fp is String && fingerprints.contains(fp) ? fp : '';
     final level = j['logLevel'];
@@ -422,6 +421,7 @@ class NetOptions {
     muxProtocol = pick('muxProtocol', muxProtocols);
     certStore = pick('certStore', certStores);
     networkStrategy = pick('networkStrategy', networkStrategies);
+    tunStack = pick('tunStack', tunStacks);
     tlsRecordFragment = flag('tlsRecordFragment', false);
     tcpFastOpen = flag('tcpFastOpen', false);
     tcpMultiPath = flag('tcpMultiPath', false);
