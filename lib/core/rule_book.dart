@@ -228,6 +228,10 @@ bool _matches(RouteRule r, _Query q) {
       return p >= from && p <= to;
     case RuleKind.app:
       return q.names.contains(r.value.toLowerCase());
+    case RuleKind.protocol:
+    case RuleKind.network:
+      // Found only while data flows: a name, address or port tells nothing of them.
+      return false;
     case RuleKind.service:
       final s = ruleServices[r.value];
       if (s == null) return false;
