@@ -897,7 +897,7 @@ String buildSingBoxConfig(
       'mtu': o.mtu,
       'auto_route': true,
       'strict_route': true,
-      'stack': 'mixed',
+      'stack': o.tunStack,
       if (!windows && o.appMode == AppMode.only && apps.isNotEmpty)
         'include_package': apps,
       if (!windows && o.appMode == AppMode.except && apps.isNotEmpty)

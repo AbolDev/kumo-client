@@ -63,6 +63,11 @@ const certStores = ['system', 'mozilla', 'chrome'];
 /// Android: how the phone picks between Wi-Fi and mobile data for the connection.
 const networkStrategies = ['default', 'hybrid', 'fallback'];
 
+/// The network stack of the tunnel (sing-box stack): mixed carries TCP through the system and UDP through gVisor (fast), gvisor
+/// does it all in the program (slower, but it asks less of the system: for a computer where the tunnel does not work), system all
+/// through the system.
+const tunStacks = ['mixed', 'gvisor', 'system'];
+
 /// The core a server is run with when both can carry it.
 const cores = ['singbox', 'xray'];
 
@@ -177,6 +182,7 @@ class NetOptions {
         connectTimeout = d.connectTimeout;
         networkStrategy = d.networkStrategy;
         mtu = d.mtu;
+        tunStack = d.tunStack;
         fingerprint = d.fingerprint;
         chain = d.chain;
     }
@@ -206,6 +212,7 @@ class NetOptions {
   /// TUIC, WireGuard, QUIC) send through the tunnel; 9000, the old default, was dropped or split by
   /// many networks.
   int mtu = defaultMtu;
+  String tunStack = tunStacks.first;
   String fingerprint = '';
 
   /// Log level of the core (sing-box, and Xray when it runs).
@@ -335,6 +342,7 @@ class NetOptions {
         'tlsFragment': tlsFragment,
         'mux': mux,
         'mtu': mtu,
+        'tunStack': tunStack,
         'fingerprint': fingerprint,
         'logLevel': logLevel,
         'core': core,
@@ -398,6 +406,7 @@ class NetOptions {
     final m = j['mtu'];
     // 9000 was the default of the earlier versions, not a choice: it moves to the new default.
     if (m is int && m >= 1280 && m <= 9000) mtu = m == 9000 ? defaultMtu : m;
+    tunStack = pick('tunStack', tunStacks);
     final fp = j['fingerprint'];
     fingerprint = fp is String && fingerprints.contains(fp) ? fp : '';
     final level = j['logLevel'];

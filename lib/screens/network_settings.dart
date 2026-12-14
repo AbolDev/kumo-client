@@ -286,6 +286,19 @@ List<Widget> networkSections(
             if (v != null) await state.updateNet((o) => o.networkStrategy = v);
           },
         ),
+      if (o.tun)
+        ValueOption(
+          icon: const Icon(Icons.layers_outlined),
+          title: Text(tr(context, 'tunStack')),
+          subtitle: Text(tr(context, 'tunStackDesc')),
+          value: tr(context, 'tunStack_${o.tunStack}'),
+          onTap: () async {
+            final v = await pickOption<String>(context, tr(context, 'tunStack'), o.tunStack, {
+              for (final s in tunStacks) s: tr(context, 'tunStack_$s'),
+            });
+            if (v != null) await state.updateNet((o) => o.tunStack = v);
+          },
+        ),
       ListTile(
         leading: const Icon(Icons.straighten),
         title: Text(tr(context, 'mtu')),

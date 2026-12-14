@@ -24,6 +24,18 @@ void main() {
     });
   });
 
+  group('the tunnel stack', () {
+    test('mixed by default, and what is saved comes back; an unknown name falls back', () {
+      expect(NetOptions().tunStack, 'mixed');
+      expect((NetOptions()..load({'tunStack': 'gvisor'})).tunStack, 'gvisor');
+      expect((NetOptions()..load({'tunStack': 'nonsense'})).tunStack, 'mixed');
+      final o = NetOptions()..tunStack = 'system';
+      expect((NetOptions()..load(o.toJson())).tunStack, 'system');
+      o.resetSection('advanced');
+      expect(o.tunStack, 'mixed');
+    });
+  });
+
   group('DNS address', () {
     test('what is accepted and what is not', () {
       for (final ok in [
