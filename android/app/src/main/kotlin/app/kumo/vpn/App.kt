@@ -30,10 +30,50 @@ class App : Application() {
             }
             previous?.uncaughtException(thread, error)
         }
+        // Why the system ended this app's process the last times (low memory, the battery manager, a crash of the core ...): the log
+        // says it, so that a connection that went off by itself can be explained.
+        runCatching { noteProcessExits() }
         // Exactly one launcher entry (the picked icon) must be enabled, or the app cannot be opened.
         AppIcons.ensure(this)
         // The list of widgets (Android 15+) shows the real widget; a failure only leaves the plain preview.
         runCatching { KumoWidget.publishPreviews(this) }
+    }
+
+    /** Puts into the log the ends of this app's process that the system recorded since the last time (Android 11 and later). */
+    private fun noteProcessExits() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val am = getSystemService<ActivityManager>() ?: return
+        val prefs = getSharedPreferences("exits", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        // (Not older than three days: the first run of this version would otherwise tell what is long past.)
+        val seen = maxOf(prefs.getLong("seen", 0L), now - 3 * 24 * 3600_000L)
+        val fresh = am.getHistoricalProcessExitReasons(packageName, 0, 10).filter { it.timestamp > seen }.sortedBy { it.timestamp }
+        val clock = java.text.SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
+        for (e in fresh) {
+            val why = when (e.reason) {
+                1 -> "the app ended itself"
+                2 -> "killed by a signal"
+                3 -> "low memory"
+                4 -> "crash (Java)"
+                5 -> "crash (native: the core or a library)"
+                6 -> "the app did not respond (ANR)"
+                7 -> "failed to start"
+                8 -> "a permission was changed"
+                9 -> "too many resources used"
+                10 -> "the user (recent apps, or the settings)"
+                11 -> "the app was stopped by the user"
+                12 -> "a service it depends on died"
+                14 -> "frozen by the system (battery saving)"
+                13 -> "other"
+                else -> "unknown (${e.reason})"
+            }
+            val text = e.description?.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+            VpnBridge.addCoreLog(
+                if (e.reason == 10 || e.reason == 11 || e.reason == 1) 4 else 3,
+                "The system recorded that Kumo's process (${e.processName}) ended at ${clock.format(java.util.Date(e.timestamp))}: $why, status ${e.status}$text",
+            )
+        }
+        fresh.maxOfOrNull { it.timestamp }?.let { prefs.edit().putLong("seen", it).apply() }
     }
 
     /** The phone switched between light and dark: before Android 12 the widgets are painted again for it (later

@@ -193,6 +193,9 @@ class KumoActivity : FlutterActivity() {
                             .put("killSwitch", call.argument<Boolean>("killSwitch") ?: false)
                             .put("xrayPort", if (xrayConfig.isNullOrBlank()) 0 else (call.argument<Int>("xrayPort") ?: 0))
                             .put("standby", standby != null)
+                            // A chain with programs of its own (OpenVPN as a helper, several helpers) is made by the app: the tile, the
+                            // notification and the system cannot repeat it from these files.
+                            .put("needsApp", leadConfigs.isNotEmpty() || xrayConfig?.contains("\"mode\":\"openvpn\"") == true)
                             .put("proxyPort", call.argument<Int>("proxyPort") ?: 0)
                             .toString(),
                     )
