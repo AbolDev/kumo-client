@@ -239,7 +239,11 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         // The Connect button of the "not connected" notification repeats the last connection, and so
         // does the system when it starts the service itself: "Always-on VPN" (after the phone starts
         // and whenever the connection is lost) and its "Block connections without VPN" setting.
-        val intent = if (startIntent?.action == ACTION_CONNECT || startIntent?.action == VpnService.SERVICE_INTERFACE) {
+        // And so does the system when it starts the service again after it ended the process of the app (low memory, the battery
+        // manager of the maker): a start with no intent at all, asked for by START_STICKY below; only when the connection was up and
+        // nobody ended it (see [resumeAfterKill]).
+        val resume = startIntent == null && resumeAfterKill()
+        val intent = if (resume || startIntent?.action == ACTION_CONNECT || startIntent?.action == VpnService.SERVICE_INTERFACE) {
             showForegroundSafely()
             VpnControl.lastStartIntent(this) ?: run {
                 stopForegroundAndSelf()
@@ -293,7 +297,34 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 startVpn(path)
             }
         }
-        return START_NOT_STICKY
+        // Sticky: if the system ends the process while the connection is up, it starts the service again (with no intent), and the
+        // connection is brought back (see [resumeAfterKill]). A stop clears the mark, so a stopped service is not started again.
+        return START_STICKY
+    }
+
+    /**
+     * Whether a start with no intent is the system bringing back a connection that it ended with the process: the mark that the
+     * connection was up is still there (every stop, the user's or an error's, clears it), and it was not done more than 3 times in
+     * 10 minutes (a connection that dies at once, again and again, is not for the phone to keep trying).
+     */
+    private fun resumeAfterKill(): Boolean {
+        val p = getSharedPreferences("resume", MODE_PRIVATE)
+        if (!p.getBoolean("up", false)) return false
+        val now = System.currentTimeMillis()
+        val tries = (p.getString("tries", "") ?: "").split(',').mapNotNull { it.toLongOrNull() }.filter { now - it < 10 * 60_000L }
+        if (tries.size >= 3) {
+            p.edit().putBoolean("up", false).apply()
+            VpnBridge.addCoreLog(2, "The system ended Kumo's process again and again: the connection is not brought back.")
+            return false
+        }
+        p.edit().putString("tries", (tries + now).joinToString(",")).apply()
+        VpnBridge.addCoreLog(3, "The system ended Kumo's process while the connection was up: it is brought back.")
+        return true
+    }
+
+    /** The mark that the connection is up and is to be brought back if the system ends the process (see [resumeAfterKill]). */
+    private fun markUp(up: Boolean) {
+        getSharedPreferences("resume", MODE_PRIVATE).edit().putBoolean("up", up).apply()
     }
 
     private fun readStandby(intent: Intent) {
@@ -702,10 +733,12 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             if (VpnBridge.status != VpnBridge.STARTING) return // stopped meanwhile: its teardown follows
             VpnBridge.update(VpnBridge.STARTED)
             everStarted = true
+            markUp(true)
             refreshNotification()
             startStatsClient()
         } catch (e: Throwable) {
             Log.e(TAG, "start failed", e)
+            markUp(false)
             teardown()
             // A connection that was up and could not be brought back (a reconnect that failed) must not
             // leave the traffic going out in the open: with the kill switch on, the block stays.
@@ -771,6 +804,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     private fun stopVpn() {
+        markUp(false) // ended on purpose (or by the system's revoke, or a limit): not to be brought back
         if (proxyMode) {
             stopProxy()
             return
@@ -958,6 +992,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     lifecycle.withLock {
                         // Only if this process is still the one in use (not replaced or stopped).
                         if (current() !== process || xrayStopping) return@withLock
+                        markUp(false)
                         shutDown()
                         if (proxyMode) {
                             proxyMode = false
@@ -1091,6 +1126,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             scope.launch {
                 lifecycle.withLock {
                     if (VpnBridge.status != VpnBridge.STARTED) return@withLock
+                    markUp(false)
                     shutDown()
                     if (engageBlock()) {
                         // Stay up so the block holds until the user acts.

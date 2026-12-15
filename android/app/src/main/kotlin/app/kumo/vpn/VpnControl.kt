@@ -27,6 +27,7 @@ object VpnControl {
         // An OpenVPN connection holds its login and certificates only while it runs: it cannot be repeated
         // from here (the app opens instead).
         if (last?.optString("engine") == "openvpn") return null
+        if (last?.optBoolean("needsApp", false) == true) return null
         val names = ArrayList<String>()
         last?.optJSONArray("names")?.let { for (i in 0 until it.length()) names.add(it.getString(i)) }
         val start = Intent(context, BoxVpnService::class.java)
