@@ -63,6 +63,24 @@ const certStores = ['system', 'mozilla', 'chrome'];
 /// Android: how the phone picks between Wi-Fi and mobile data for the connection.
 const networkStrategies = ['default', 'hybrid', 'fallback'];
 
+/// The network stack of the tunnel (sing-box stack): mixed carries TCP through the system and UDP through gVisor (fast), gvisor
+/// does it all in the program (slower, but it asks less of the system: for a computer where the tunnel does not work), system all
+/// through the system.
+const tunStacks = ['mixed', 'gvisor', 'system'];
+
+/// How names are turned into addresses (sing-box strategy): what the core prefers when a name has both kinds.
+const domainStrategies = ['default', 'prefer_ipv4', 'ipv4_only', 'prefer_ipv6'];
+
+/// The networks of [values] that are written as an IP address or network (e.g. 10.0.0.0/8), one each, as address/prefix.
+List<String> cleanTunExclude(Iterable<String> values) {
+  final out = <String>[];
+  for (final v in values) {
+    final r = parseRouteRule(v);
+    if (r != null && r.kind == RuleKind.ip && !out.contains(r.value)) out.add(r.value);
+  }
+  return out;
+}
+
 /// The core a server is run with when both can carry it.
 const cores = ['singbox', 'xray'];
 
@@ -158,6 +176,7 @@ class NetOptions {
         customDns = d.customDns;
         fakeIp = d.fakeIp;
         encryptedLookup = d.encryptedLookup;
+        domainStrategy = d.domainStrategy;
         strictDns = d.strictDns;
         blockStun = d.blockStun;
       case 'ads':
@@ -177,6 +196,11 @@ class NetOptions {
         connectTimeout = d.connectTimeout;
         networkStrategy = d.networkStrategy;
         mtu = d.mtu;
+        tunStack = d.tunStack;
+        tunIpv6 = d.tunIpv6;
+        tunExclude = [];
+        tunNat = d.tunNat;
+        udpTimeout = d.udpTimeout;
         fingerprint = d.fingerprint;
         chain = d.chain;
     }
@@ -206,6 +230,21 @@ class NetOptions {
   /// TUIC, WireGuard, QUIC) send through the tunnel; 9000, the old default, was dropped or split by
   /// many networks.
   int mtu = defaultMtu;
+  String tunStack = tunStacks.first;
+
+  /// Whether the tunnel has an IPv6 address (off: only IPv4 goes through it, and names are answered with no IPv6 address).
+  bool tunIpv6 = true;
+
+  /// Networks that stay outside the tunnel (e.g. 192.168.0.0/16): they are reached directly.
+  List<String> tunExclude = [];
+
+  /// Endpoint-independent NAT of the tunnel's UDP (some games and calls need it).
+  bool tunNat = false;
+
+  /// Seconds an idle UDP flow of the tunnel is kept (0: the core's own).
+  int udpTimeout = 0;
+
+  String domainStrategy = domainStrategies.first;
   String fingerprint = '';
 
   /// Log level of the core (sing-box, and Xray when it runs).
@@ -335,6 +374,12 @@ class NetOptions {
         'tlsFragment': tlsFragment,
         'mux': mux,
         'mtu': mtu,
+        'tunStack': tunStack,
+        'tunIpv6': tunIpv6,
+        'tunExclude': tunExclude,
+        'tunNat': tunNat,
+        'udpTimeout': udpTimeout,
+        'domainStrategy': domainStrategy,
         'fingerprint': fingerprint,
         'logLevel': logLevel,
         'core': core,
@@ -413,6 +458,13 @@ class NetOptions {
     muxProtocol = pick('muxProtocol', muxProtocols);
     certStore = pick('certStore', certStores);
     networkStrategy = pick('networkStrategy', networkStrategies);
+    tunStack = pick('tunStack', tunStacks);
+    domainStrategy = pick('domainStrategy', domainStrategies);
+    tunIpv6 = flag('tunIpv6', true);
+    tunNat = flag('tunNat', false);
+    tunExclude = j['tunExclude'] is List ? cleanTunExclude((j['tunExclude'] as List).whereType<String>()) : [];
+    final ut = j['udpTimeout'];
+    udpTimeout = ut is int && ut >= 10 && ut <= 3600 ? ut : 0;
     tlsRecordFragment = flag('tlsRecordFragment', false);
     tcpFastOpen = flag('tcpFastOpen', false);
     tcpMultiPath = flag('tcpMultiPath', false);

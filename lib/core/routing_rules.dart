@@ -25,7 +25,16 @@ enum RuleKind {
 
   /// All the names of a popular service: `service:telegram` (see rule_services.dart).
   service,
+
+  /// The protocol the core finds in what is sent (it looks into the first bytes): `proto:bittorrent`, `proto:quic`.
+  protocol,
+
+  /// TCP or UDP alone: `net:udp`.
+  network,
 }
+
+/// The protocols a rule can name (what sing-box's sniffing tells apart).
+const ruleProtocols = ['http', 'tls', 'quic', 'stun', 'dns', 'bittorrent', 'dtls', 'ssh', 'rdp', 'ntp'];
 
 /// A manual routing rule: a domain, an IP address / network or a port.
 class RouteRule {
@@ -50,6 +59,8 @@ class RouteRule {
         RuleKind.port => 'port:$value',
         RuleKind.app => 'app:$value',
         RuleKind.service => 'service:$value',
+        RuleKind.protocol => 'proto:$value',
+        RuleKind.network => 'net:$value',
       };
 }
 
@@ -184,6 +195,14 @@ RouteRule? parseRouteRule(String input) {
   if (lower.startsWith('service:')) {
     final id = lower.substring('service:'.length).trim();
     return ruleServices.containsKey(id) ? RouteRule(RuleKind.service, id) : null;
+  }
+  if (lower.startsWith('proto:') || lower.startsWith('protocol:')) {
+    final p = lower.substring(lower.indexOf(':') + 1).trim();
+    return ruleProtocols.contains(p) ? RouteRule(RuleKind.protocol, p) : null;
+  }
+  if (lower.startsWith('net:') || lower.startsWith('network:')) {
+    final n = lower.substring(lower.indexOf(':') + 1).trim();
+    return n == 'tcp' || n == 'udp' ? RouteRule(RuleKind.network, n) : null;
   }
   if (lower.startsWith('port:')) {
     final m = RegExp(r'^(\d{1,5})(?:-(\d{1,5}))?$').firstMatch(lower.substring('port:'.length).trim());
