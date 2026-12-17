@@ -55,9 +55,20 @@ void main() {
       expect(explainCoreFailure('fatal error: traceback did not unwind completely'), contains('crashed'));
     });
 
-    test('a server the core refuses is explained but still reported', () {
+    test('a Reality server with no key or a wrong one is told in words and is no crash report', () {
       for (final raw in [
         'initialize outbound[0]: invalid public_key',
+        'create service: initialize outbound[3]: invalid public_key',
+        'Failed to start: main: failed to load config files: [x] > infra/conf: Failed to build REALITY config. > infra/conf: empty "password"',
+      ]) {
+        expect(explainCoreFailure(raw), startsWith('The link of this server has no valid Reality key'), reason: raw);
+        expect(isUserSideCoreFailure(raw), isTrue, reason: raw);
+        expect(isExpectedCoreFailure(raw), isTrue, reason: raw);
+      }
+    });
+
+    test('a server the core refuses is explained but still reported', () {
+      for (final raw in [
         'initialize outbound[3]: invalid ECH configs pem',
         'initialize outbound[0]: tcp_fast_open is not supported with anytls outbound',
         'decode config: outbounds[0].schema: json: unknown field "schema"',
