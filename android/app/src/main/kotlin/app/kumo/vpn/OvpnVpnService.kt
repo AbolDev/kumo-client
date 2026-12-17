@@ -269,7 +269,7 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
         }, "ovpn-upstream-wait").start()
         val deadline = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < deadline) {
-            check(p.isAlive) { "ovpn:exited|the program of the servers before OpenVPN did not start\n${output.toString().trim()}" }
+            check(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) p.isAlive else try { p.exitValue(); false } catch (_: IllegalThreadStateException) { true }) { "ovpn:exited|the program of the servers before OpenVPN did not start\n${output.toString().trim()}" }
             try {
                 Socket().use { it.connect(InetSocketAddress("127.0.0.1", upstreamPort), 200) }
                 return

@@ -803,6 +803,10 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }
     }
 
+    /** Process.isAlive() exists from Android 8 (API 26); before it, a finished process is the one that gives an exit value. */
+    private fun isAlive(p: Process): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) p.isAlive else try { p.exitValue(); false } catch (_: IllegalThreadStateException) { true }
+
     private fun stopVpn() {
         markUp(false) // ended on purpose (or by the system's revoke, or a limit): not to be brought back
         if (proxyMode) {
@@ -1017,7 +1021,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         // Wait until the SOCKS port accepts connections.
         val deadline = System.currentTimeMillis() + 8000
         while (System.currentTimeMillis() < deadline) {
-            if (!process.isAlive) {
+            if (!isAlive(process)) {
                 throw IllegalStateException("xray failed to start: ${output.toString().trim()}")
             }
             try {

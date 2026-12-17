@@ -30,9 +30,11 @@ class SubUpdateJob : JobService() {
 
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(JobScheduler::class.java)
-            val info = JobInfo.Builder(JOB_ID, ComponentName(context, SubUpdateJob::class.java))
+            val builder = JobInfo.Builder(JOB_ID, ComponentName(context, SubUpdateJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setRequiresBatteryNotLow(true)
+            // setRequiresBatteryNotLow exists from Android 8 (API 26): on 6 and 7 the method is missing and the app crashed.
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) builder.setRequiresBatteryNotLow(true)
+            val info = builder
                 .setPeriodic(PERIOD_MS)
                 .setPersisted(true)
                 .build()

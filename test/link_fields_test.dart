@@ -48,4 +48,13 @@ void main() {
     expect(c.port, 9000);
     expect(c.outbound['password'], 'secret');
   });
+
+  test('a vmess link with a cipher the core does not know falls back to auto', () {
+    String link(String scy) => 'vmess://${base64.encode(utf8.encode(jsonEncode({
+          'ps': 'n', 'add': 'h.com', 'port': '443', 'id': 'u', 'net': 'ws', 'tls': 'tls', 'scy': scy,
+        })))}';
+    expect(parseLink(link('tls'))!.outbound['security'], 'auto');
+    expect(parseLink(link(''))!.outbound['security'], 'auto');
+    expect(parseLink(link('Chacha20-Poly1305'))!.outbound['security'], 'chacha20-poly1305');
+  });
 }
