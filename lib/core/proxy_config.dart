@@ -823,7 +823,10 @@ ProxyConfig? _vmess(String link) {
   final tlsOn = '${j['tls'] ?? ''}' == 'tls';
   final ps = '${j['ps'] ?? ''}'.trim();
   final name = ps.isNotEmpty ? ps : (fragment.trim().isNotEmpty ? fragment.trim() : 'vmess $host:$port');
-  final scy = ('${j['scy'] ?? ''}').isEmpty ? 'auto' : '${j['scy']}';
+  // Only the ciphers of VMess: a link that wrote something else there ("tls", a copy of the transport) made the core refuse to start with
+  // "unsupported security type"; the usual choice stands in for it.
+  final scyRaw = '${j['scy'] ?? ''}'.trim().toLowerCase();
+  final scy = const ['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none', 'zero'].contains(scyRaw) ? scyRaw : 'auto';
 
   // The same fields as the query of a vless link, for the Xray side.
   final q = <String, String?>{
