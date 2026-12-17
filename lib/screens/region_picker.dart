@@ -23,6 +23,15 @@ Future<Uint8List?> pickRegion(BuildContext context, Uint8List png) async {
   ));
 }
 
+/// The part of [png] at ([x], [y]) of the size [w] x [h], cut in another isolate. It is a function of its own (and not a closure
+/// inside the State's async method) so that the closure holds only these values: one made in the State's method held the widget
+/// tree and the future of that method with it, and Isolate.run refused to send them ("object is unsendable").
+Future<Uint8List?> cropInIsolate(Uint8List png, int x, int y, int w, int h) => Isolate.run(() {
+      final image = img.decodeImage(png);
+      if (image == null) return null;
+      return Uint8List.fromList(img.encodePng(img.copyCrop(image, x: x, y: y, width: w, height: h)));
+    });
+
 class _RegionPage extends StatefulWidget {
   const _RegionPage({required this.png, required this.size});
 
@@ -66,12 +75,7 @@ class _RegionPageState extends State<_RegionPage> {
     final h = (area.height * k).round();
     setState(() => _busy = true);
     final bytes = widget.png;
-    final cropped = await Isolate.run(() {
-      final image = img.decodeImage(bytes);
-      if (image == null) return null;
-      return Uint8List.fromList(
-          img.encodePng(img.copyCrop(image, x: x, y: y, width: w, height: h)));
-    });
+    final cropped = await cropInIsolate(bytes, x, y, w, h);
     if (mounted) Navigator.of(context).pop(cropped);
   }
 

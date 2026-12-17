@@ -29,6 +29,9 @@ void main() {
       expect(isPickerBusy(PlatformException(code: 'already_active', message: 'Image picker is already active')), isTrue);
       expect(isPickerBusy(PlatformException(code: 'photo_access_denied')), isFalse);
       expect(isPickerBusy(const FormatException('already_active')), isFalse);
+      // The system of the phone going down (clipboard read): nothing to report.
+      expect(isSystemDying(PlatformException(code: 'error', message: 'android.os.DeadSystemException')), isTrue);
+      expect(isSystemDying(PlatformException(code: 'error', message: 'No Activity found')), isFalse);
       expect(isNetworkError(StateError('x')), isFalse);
     });
 
