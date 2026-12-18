@@ -771,7 +771,7 @@ class MozillaController extends ChangeNotifier {
     // The sign-in page sets the engine's proxy for itself (it is the whole app's): the hidden page is closed first.
     await _closeWeb();
     try {
-      final flow = MozillaBrowserFlow.start(mode: other ? MozillaBrowserMode.redirect : MozillaBrowserMode.webChannel);
+      final flow = MozillaBrowserFlow.start(mode: other ? MozillaBrowserMode.webChannel : MozillaBrowserMode.redirect);
       // The page reaches Mozilla the way the calls do: through the app's own proxy while it is the connection, by itself when a
       // tunnel of the whole device carries it, and otherwise through a local proxy that cuts the hello (not where the calls are faked).
       var port = 0;

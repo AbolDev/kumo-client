@@ -804,7 +804,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     /** Process.isAlive() exists from Android 8 (API 26); before it, a finished process is the one that gives an exit value. */
-    private fun isAlive(p: Process): Boolean =
+    private fun isAlive(p: java.lang.Process): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) p.isAlive else try { p.exitValue(); false } catch (_: IllegalThreadStateException) { true }
 
     private fun stopVpn() {
