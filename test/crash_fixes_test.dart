@@ -29,6 +29,9 @@ void main() {
       expect(isPickerBusy(PlatformException(code: 'already_active', message: 'Image picker is already active')), isTrue);
       expect(isPickerBusy(PlatformException(code: 'photo_access_denied')), isFalse);
       expect(isPickerBusy(const FormatException('already_active')), isFalse);
+      // The system of the phone going down (clipboard read): nothing to report.
+      expect(isSystemDying(PlatformException(code: 'error', message: 'android.os.DeadSystemException')), isTrue);
+      expect(isSystemDying(PlatformException(code: 'error', message: 'No Activity found')), isFalse);
       expect(isNetworkError(StateError('x')), isFalse);
     });
 
@@ -108,7 +111,8 @@ void main() {
       // A program that stopped for no known reason is one.
       expect(isExpectedCoreFailure('ovpn:exited|exit code 1'), isFalse);
       expect(isExpectedCoreFailure('ovpn:nobinary'), isFalse);
-      expect(isExpectedCoreFailure('create service: initialize outbound[3]: invalid public_key'), isFalse);
+      expect(isExpectedCoreFailure('create service: initialize outbound[3]: invalid ECH configs pem'), isFalse);
+      expect(isExpectedCoreFailure('create service: initialize outbound[3]: invalid public_key'), isTrue);
     });
 
     test('a Shadowsocks cipher is given to sing-box by the name it knows', () {
@@ -174,6 +178,21 @@ void main() {
       final xhttp = (out['streamSettings'] as Map)['xhttpSettings'] as Map;
       expect((xhttp['extra'] as Map)['xmux']['maxConcurrency'], '16-32');
       expect((xhttp['extra'] as Map)['noGRPCHeader'], false);
+    });
+
+    test('an XHTTP link with a mode Xray does not know gets auto (reports of 8 to 17 December)', () {
+      String modeOf(String q) {
+        final server = parseLinks([
+          'vless://11111111-1111-1111-1111-111111111111@x.example.com:443?security=tls&sni=x.example.com&type=xhttp&path=%2Fx$q#x',
+        ]).single;
+        final out = ((jsonDecode(buildXrayConfig(server, 31000)) as Map)['outbounds'] as List)
+            .cast<Map>()
+            .firstWhere((o) => o['streamSettings'] != null);
+        return ((out['streamSettings'] as Map)['xhttpSettings'] as Map)['mode'] as String;
+      }
+      expect(modeOf('&mode=none'), 'auto');
+      expect(modeOf(''), 'auto');
+      expect(modeOf('&mode=stream-up'), 'stream-up');
     });
 
     test('only a number without a fraction is made an integer', () {

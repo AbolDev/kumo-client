@@ -101,11 +101,19 @@ final _rules = <_Rule>[
     message: 'Android did not let the helper program of this server open its local port. Try again, restart the phone, or choose another kind of server.',
     userSide: false,
   ),
+  // A Reality server whose link has no key, or a wrong one: the link is incomplete (the key is the "pbk" of the link), not a fault
+  // of the app. Told to the user; the server stays out of the automatic group (see ProxyConfig.badRealityKey).
+  (
+    match: (String t) =>
+        t.contains('invalid public_key') || (t.contains('failed to build reality config') && t.contains('empty "password"')),
+    message: 'The link of this server has no valid Reality key (the "pbk" part is missing or wrong), so the core cannot use it. Ask the provider for a new link, or pick another server.',
+    userSide: true,
+  ),
   // A server the core refuses (not the user's system: the app may be handing it a setting it should not, so these are
   // reported, but only now and then).
   (
     match: (String t) =>
-        _any(t, ['invalid public_key', 'invalid ech configs', 'is not supported with anytls', 'missing unit in duration', 'unknown field']),
+        _any(t, ['invalid ech configs', 'is not supported with anytls', 'missing unit in duration', 'unknown field']),
     message: 'The core did not accept the settings of this server. Edit the server or pick another one.',
     userSide: false,
   ),

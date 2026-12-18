@@ -93,7 +93,8 @@ Map<String, dynamic>? _xrayStream(
     case 'splithttp':
       final xhttp = <String, dynamic>{
         'path': path ?? '/',
-        'mode': s('mode') ?? 'auto',
+        // Xray knows these four; a link that wrote another ("none" from some exports) made it refuse to start ("unsupported mode").
+        'mode': const ['auto', 'packet-up', 'stream-up', 'stream-one'].contains(s('mode')) ? s('mode') : 'auto',
       };
       if (hostHeader != null) xhttp['host'] = hostHeader;
       final extra = s('extra');
