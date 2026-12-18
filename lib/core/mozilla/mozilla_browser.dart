@@ -15,21 +15,20 @@ import 'mozilla_crypto.dart' show sha256Of;
 /// The page that starts an authorization.
 const mozillaAuthorizeUrl = 'https://accounts.firefox.com/authorization';
 
-/// A redirect address of the kind other clients of the account server use: a page of the account server itself. It is NOT registered
-/// for this client (the server answers Incorrect redirect_uri, seen on a phone), so it is only the second way, kept for when the first
-/// is refused; the engine of the app stops at it and reads the code.
+/// A redirect address of the kind other clients of the account server use: a page of the account server itself. The engine of the app
+/// stops at it and reads the code. This is the default way (Mozilla removed web channel support from their accounts page in 2026).
 const mozillaSuccessRedirect = 'https://accounts.firefox.com/oauth/success/$mozillaClientId';
 
-/// The address that the client of Firefox is registered with (the first of its list in the server's own configuration): the page hands
-/// the code over by a message of the web channel, as it does to the browser, which the engine of the app listens for.
+/// The address that the client of Firefox was registered with for the web channel flow. Mozilla's new accounts page no longer fires
+/// the web channel events, so this is kept as a fallback only.
 const mozillaWebChannelRedirect = 'urn:ietf:wg:oauth:2.0:oob:oauth-redirect-webchannel';
 
 /// How the page returns the code.
 enum MozillaBrowserMode {
-  /// A redirect to [mozillaSuccessRedirect] (not registered for this client as far as seen: the second way).
+  /// A redirect to [mozillaSuccessRedirect]: the default way (Mozilla removed web channel from the accounts page).
   redirect,
 
-  /// A message of the web channel (redirect address [mozillaWebChannelRedirect]): the first way.
+  /// A message of the web channel (redirect address [mozillaWebChannelRedirect]): kept as a fallback.
   webChannel,
 }
 
@@ -53,7 +52,7 @@ class MozillaBrowserFlow {
   MozillaBrowserFlow._(this.mode, this.verifier, this.state);
 
   /// A new flow with fresh random values (from the system's secure source unless [random] is given).
-  factory MozillaBrowserFlow.start({MozillaBrowserMode mode = MozillaBrowserMode.webChannel, Random? random}) {
+  factory MozillaBrowserFlow.start({MozillaBrowserMode mode = MozillaBrowserMode.redirect, Random? random}) {
     final r = random ?? Random.secure();
     Uint8List bytes(int n) => Uint8List.fromList([for (var i = 0; i < n; i++) r.nextInt(256)]);
     return MozillaBrowserFlow._(mode, _b64url(bytes(32)), _b64url(bytes(16)));

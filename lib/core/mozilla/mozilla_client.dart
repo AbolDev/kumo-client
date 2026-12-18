@@ -404,8 +404,9 @@ class MozillaClient {
     for (var solved = 0;; solved++) {
       final r = await req();
       // The account server's own 400 always says why (an errno); one with an empty body is the edge turning the call away (as it
-      // does to a call that reaches it from a relay's address), which only the browser's transport gets past.
-      if (r.status == 400 && r.body.trim().isEmpty && !_inBrowser && await _moveToBrowser()) {
+      // does to a call that reaches it from a relay's address), which only the browser's transport gets past. Fastly may also
+      // return 403 without an errno when it blocks the request outright (seen in filtered networks alongside 400).
+      if ((r.status == 400 || r.status == 403) && _json(r.body)['errno'] == null && !_inBrowser && await _moveToBrowser()) {
         solved = -1;
         continue;
       }

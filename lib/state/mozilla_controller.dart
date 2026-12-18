@@ -314,7 +314,8 @@ class MozillaController extends ChangeNotifier {
         case 108:
           return ('mozSignInAgain', '');
       }
-      if (e.status == 401 || e.status == 403) return ('mozSignInAgain', e.message);
+      if (e.errno != 0 && (e.status == 401 || e.status == 403)) return ('mozSignInAgain', e.message);
+      if (e.status == 401 || e.status == 403) return ('mozBlocked', e.message);
       return ('mozFailed', e.message);
     }
     if (e is SocketException || e is TimeoutException || e is HttpException || e is TlsException || e is HandshakeException) {
