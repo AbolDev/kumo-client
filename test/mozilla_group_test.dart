@@ -221,10 +221,11 @@ void main() {
         expect(page0.queryParameters['code_challenge_method'], 'S256');
         expect(page0.queryParameters['access_type'], 'offline');
         expect(page0.queryParameters['client_id'], mozillaClientId);
-        expect(seen.single['mode'], 'webChannel');
-        expect(seen.single['redirect'], '');
+        expect(seen.single['mode'], 'redirect');
+        expect(seen.single['redirect'], mozillaSuccessRedirect);
+        expect(page0.queryParameters['redirect_uri'], mozillaSuccessRedirect);
         expect(page0.queryParameters['service'], 'vpn');
-        expect(page0.queryParameters['context'], 'oauth_webchannel_v1');
+        expect(page0.queryParameters.containsKey('context'), isFalse);
         expect(seen.single['proxyPort'], 0);
         final call = moz.codes.single;
         expect(call['code'], goodCode);
@@ -298,17 +299,17 @@ void main() {
         expect(moz.codes, isEmpty);
       });
 
-      test('the other way is the redirect to the success page', () async {
+      test('the other way is the web channel, which names no redirect', () async {
         final seen = <Map<String, dynamic>>[];
         final b = with_(page((url, redirect, st) => {'status': 'ok', 'url': back(redirect, st), 'exchangeStatus': -1}, seen: seen));
         addTearDown(b.dispose);
         expect(await b.signInWithBrowser(title: 't', close: 'c', other: true), isTrue);
-        expect(seen.single['mode'], 'redirect');
-        expect(seen.single['redirect'], mozillaSuccessRedirect);
+        expect(seen.single['mode'], 'webChannel');
+        expect(seen.single['redirect'], '');
         final page0 = Uri.parse(seen.single['url'] as String);
-        expect(page0.queryParameters['redirect_uri'], mozillaSuccessRedirect);
-        expect(page0.queryParameters.containsKey('context'), isFalse);
-        expect(moz.codes.single['redirect_uri'], mozillaSuccessRedirect);
+        expect(page0.queryParameters.containsKey('redirect_uri'), isFalse);
+        expect(page0.queryParameters['context'], 'oauth_webchannel_v1');
+        expect(moz.codes.single['redirect_uri'], isNull);
       });
       test('a program\'s call that the edge refuses names both ways out', () async {
         moz.blockCode = true;

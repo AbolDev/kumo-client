@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../core/ad_lists.dart' show cleanAllowList;
 import '../core/chain.dart' show ChainRule;
+import '../core/desktop_vpn.dart' show DesktopVpn;
 import '../core/net_options.dart';
 import '../core/rule_sets.dart' show AdsStatus, adsStatus;
 import '../core/platform.dart';
@@ -715,7 +716,8 @@ Future<void> _editPort(BuildContext context, AppState state) async {
       // The port of the shared connection (LAN) is another one; and a port that something else
       // holds would stop the proxy from starting with an unclear error.
       if (state.net.shareLan && n == state.net.lanPort) return sameAsLan;
-      if (n != state.net.proxyPort && !await _portFree(n)) return busy;
+      final own = isDesktop && DesktopVpn.instance.holdsPort(n);
+      if (n != state.net.proxyPort && !own && !await _portFree(n)) return busy;
       return null;
     },
   );

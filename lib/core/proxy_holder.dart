@@ -61,6 +61,13 @@ class ProxyHolder {
     await front.server.close().catchError((_) => front.server);
   }
 
+  /// Stops listening on the ports that are not in [wanted] (the proxy port was changed). The connections that are carried now go on.
+  Future<void> keepOnly(Set<int> wanted) async {
+    for (final port in _fronts.keys.where((p) => !wanted.contains(p)).toList()) {
+      await close(port);
+    }
+  }
+
   /// Stops listening on every port. The connections that are carried now go on.
   Future<void> release() async {
     final fronts = _fronts.values.toList();
