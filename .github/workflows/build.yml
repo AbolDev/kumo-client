@@ -587,10 +587,13 @@ jobs:
           name: slipstream-windows-x86_64
           path: slipstream-dl
       - name: Put Slipstream next to kumo-dns
-        shell: bash
+        # (The bash of the Windows runners has no unzip.)
+        shell: pwsh
         run: |
-          cd slipstream-dl && unzip -o -q slipstream-windows-x86_64.zip -d x
-          cp x/slipstream-client.exe ../windows/core/kumo-slipstream.exe
+          Expand-Archive slipstream-dl/slipstream-windows-x86_64.zip -DestinationPath slipstream-dl/x -Force
+          $exe = Get-ChildItem slipstream-dl/x -Recurse -Filter slipstream-client.exe | Select-Object -First 1
+          if (-not $exe) { throw 'no slipstream-client.exe in the archive' }
+          Copy-Item $exe.FullName windows/core/kumo-slipstream.exe
       # The WebView2 plugin (webview_windows) is written with the /await coroutines, which a newer Visual Studio refuses unless
       # this is defined (cl.exe reads the CL variable).
       - env:
@@ -702,10 +705,13 @@ jobs:
           name: slipstream-windows-arm64
           path: slipstream-dl
       - name: Put Slipstream next to kumo-dns
-        shell: bash
+        # (The bash of the Windows runners has no unzip.)
+        shell: pwsh
         run: |
-          cd slipstream-dl && unzip -o -q slipstream-windows-arm64.zip -d x
-          cp x/slipstream-client.exe ../windows/core/kumo-slipstream.exe
+          Expand-Archive slipstream-dl/slipstream-windows-arm64.zip -DestinationPath slipstream-dl/x -Force
+          $exe = Get-ChildItem slipstream-dl/x -Recurse -Filter slipstream-client.exe | Select-Object -First 1
+          if (-not $exe) { throw 'no slipstream-client.exe in the archive' }
+          Copy-Item $exe.FullName windows/core/kumo-slipstream.exe
       # Flutter builds Windows for the machine it runs on (the --target-platform flag is refused for
       # Windows), so this is a plain build on the ARM64 runner.
       - name: Build
