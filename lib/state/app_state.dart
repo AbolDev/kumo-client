@@ -3894,6 +3894,7 @@ class AppState extends ChangeNotifier {
   /// the new port is saved and the user is told, so that a connection never fails on a port again and again. (On the phone a busy
   /// port may be the proxy kept running by Kumo itself, so only a forbidden one is moved there.)
   Future<void> _ensureProxyPort() async {
+    if (isDesktop && DesktopVpn.instance.holdsPort(net.proxyPort)) return;
     var problem = await _portProblem(net.proxyPort);
     // The port the user chose is kept when its holder can be closed (see [_freeProxyPort]); only then is another one taken.
     if (problem == 'busy' && isDesktop && await _freeProxyPort()) problem = await _portProblem(net.proxyPort);

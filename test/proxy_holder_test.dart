@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +36,23 @@ void main() {
     expect(await holder.bind(port, '127.0.0.1'), isTrue);
     holder.route(port, a.port);
     expect(await _ask(port, 'hi'), 'a:hi');
+    await holder.release();
+    await a.close();
+  });
+
+  test('a changed proxy port: the old one is given back, the one still wanted goes on', () async {
+    final holder = ProxyHolder();
+    final old = await _free();
+    final a = await _echo('a');
+    await holder.bind(old, '127.0.0.1');
+    final port = await _free();
+    await holder.bind(port, '127.0.0.1');
+    holder.route(port, a.port);
+    await holder.keepOnly({port});
+    expect(holder.ports, [port]);
+    expect(await _ask(port, 'hi'), 'a:hi');
+    final again = await ServerSocket.bind(InternetAddress.loopbackIPv4, old);
+    await again.close();
     await holder.release();
     await a.close();
   });

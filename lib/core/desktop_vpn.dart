@@ -777,6 +777,10 @@ rm -rf "$T"
   /// Holds the proxy ports while the proxy is kept running (see [ProxyHolder]).
   final _holder = ProxyHolder();
 
+  /// Whether this app itself listens on [port] for the proxy that is kept running: it is not taken by another program, and
+  /// [start] keeps it or gives it to the core.
+  bool holdsPort(int port) => _holder.ports.contains(port);
+
   /// (proxy port, port of the core) for the core of the connection and for the standby core.
   var _heldRoutes = <(int, int)>[];
   var _sbRoutes = <(int, int)>[];
@@ -816,6 +820,7 @@ rm -rf "$T"
       }
       if (!had) fresh.add(port);
     }
+    await _holder.keepOnly({for (final i in inbounds) i['listen_port'] as int});
     final routes = <(int, int)>[];
     for (final i in inbounds) {
       final own = await _freePort();
