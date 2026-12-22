@@ -42,7 +42,8 @@ jobs:
       # The same sing-box the app ships, so that the tests can ask it to check the configurations the app
       # builds (test/config_check_test.dart): a setting that would stop the core from starting fails here.
       - run: bash tools/fetch_unix_core.sh linux x64
-      - run: flutter test --total-shards 2 --shard-index ${{ matrix.shard == 1 && 0 || 1 }}
+      # (Worked out by the shell: in an expression of the workflow "&& 0 || 1" is always 1, and half of the tests never ran.)
+      - run: flutter test --total-shards 2 --shard-index $(( ${{ matrix.shard }} - 1 ))
         env:
           KUMO_CORE: ${{ github.workspace }}/linux/core/kumo-core
 

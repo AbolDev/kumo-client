@@ -50,10 +50,9 @@ void main() {
       expect(q['code_challenge'], f.challenge);
       expect(q['code_challenge_method'], 'S256');
       expect(q['state'], f.state);
-      // The page refuses a redirect that is not the address of a web page, and the browser names none: so the request names none.
-      expect(q.containsKey('redirect_uri'), isFalse);
-      expect(f.redirectUri, isNull);
-      expect(q['context'], 'oauth_webchannel_v1');
+      expect(q['redirect_uri'], mozillaSuccessRedirect);
+      expect(f.redirectUri, mozillaSuccessRedirect);
+      expect(q.containsKey('context'), isFalse);
       expect(q['service'], 'vpn');
       // The secret never goes out; only its hash does.
       expect(u.toString().contains(f.verifier), isFalse);
