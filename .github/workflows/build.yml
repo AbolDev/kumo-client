@@ -530,6 +530,8 @@ jobs:
   windows:
     # Visual Studio 2022 is the newest version these Flutter releases know.
     runs-on: windows-2022
+    # A Slipstream of another system that was not built (no macOS runner came) does not hold this job back; its own one is needed.
+    if: ${{ !cancelled() }}
     needs: [slipstream]
     timeout-minutes: 40
     strategy:
@@ -580,13 +582,11 @@ jobs:
         run: bash tools/build_dnstunnels.sh windows amd64 windows/core/kumo-dns.exe
       # The client of Slipstream, built by the job slipstream; kumo-dns runs it from next to itself.
       - name: Get Slipstream
-        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: slipstream-windows-x86_64
           path: slipstream-dl
       - name: Put Slipstream next to kumo-dns
-        continue-on-error: true
         shell: bash
         run: |
           cd slipstream-dl && unzip -o -q slipstream-windows-x86_64.zip -d x
@@ -638,6 +638,8 @@ jobs:
   # released. The program is checked to really be an ARM64 one before it is packaged.
   windows-arm64:
     runs-on: windows-11-arm
+    # A Slipstream of another system that was not built (no macOS runner came) does not hold this job back; its own one is needed.
+    if: ${{ !cancelled() }}
     needs: [slipstream]
     timeout-minutes: 60
     steps:
@@ -695,13 +697,11 @@ jobs:
         shell: bash
         run: bash tools/build_dnstunnels.sh windows arm64 windows/core/kumo-dns.exe
       - name: Get Slipstream
-        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: slipstream-windows-arm64
           path: slipstream-dl
       - name: Put Slipstream next to kumo-dns
-        continue-on-error: true
         shell: bash
         run: |
           cd slipstream-dl && unzip -o -q slipstream-windows-arm64.zip -d x
@@ -781,6 +781,8 @@ jobs:
           - arch: arm64
             runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
+    # A Slipstream of another system that was not built (no macOS runner came) does not hold this job back; its own one is needed.
+    if: ${{ !cancelled() }}
     needs: [slipstream]
     timeout-minutes: 45
     steps:
@@ -835,13 +837,11 @@ jobs:
         shell: bash
         run: bash tools/build_dnstunnels.sh linux ${{ matrix.arch == 'x64' && 'amd64' || 'arm64' }} linux/core/kumo-dns
       - name: Get Slipstream
-        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: slipstream-linux-${{ matrix.arch == 'x64' && 'x86_64' || 'arm64' }}
           path: slipstream-dl
       - name: Put Slipstream next to kumo-dns
-        continue-on-error: true
         shell: bash
         run: |
           cd slipstream-dl && tar -xzf *.tar.gz
