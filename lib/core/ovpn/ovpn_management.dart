@@ -116,7 +116,8 @@ class OvpnManagement {
     _buffer += chunk;
     if (!_authenticated && _buffer.contains('ENTER PASSWORD:')) {
       _buffer = _buffer.replaceFirst('ENTER PASSWORD:', '');
-      _login?.complete();
+      // (Asked again after a refused password: the wait for the first question is over already.)
+      if (_login?.isCompleted == false) _login!.complete();
     }
     while (true) {
       final i = _buffer.indexOf('\n');
@@ -131,7 +132,7 @@ class OvpnManagement {
   final _events = StreamController<OvpnEvent>.broadcast();
   final _answers = <Completer<String>>[];
   var _authenticated = false;
-  Completer<void>? _login;
+  Completer<void>? _login = Completer<void>();
 
   Stream<OvpnEvent> get events => _events.stream;
   bool get closed => _closed;
@@ -147,7 +148,6 @@ class OvpnManagement {
         final socket = await Socket.connect(InternetAddress.loopbackIPv4, port,
             timeout: const Duration(seconds: 2));
         final m = OvpnManagement._(socket);
-        m._login = Completer<void>();
         await m._login!.future.timeout(const Duration(seconds: 5));
         if (!await m._authenticate(password)) {
           await m.close();
@@ -167,11 +167,11 @@ class OvpnManagement {
     if (!_authenticated) {
       if (line.startsWith('SUCCESS: password is correct')) {
         _authenticated = true;
-        _passwordAnswer?.complete(true);
+        if (_passwordAnswer?.isCompleted == false) _passwordAnswer!.complete(true);
         return;
       }
       if (line.startsWith('FAILURE')) {
-        _passwordAnswer?.complete(false);
+        if (_passwordAnswer?.isCompleted == false) _passwordAnswer!.complete(false);
         return;
       }
     }

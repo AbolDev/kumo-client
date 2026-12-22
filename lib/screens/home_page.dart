@@ -24,6 +24,7 @@ import '../core/config_decryptor.dart';
 import '../core/error_hint.dart';
 import '../core/proxy_config.dart';
 import '../core/sub_formats.dart';
+import '../core/usage/crash_hub.dart' show isPickedFileUnreadable;
 import '../core/vpn_channel.dart';
 import '../l10n/extra.dart';
 import '../l10n/strings.dart';
@@ -403,7 +404,15 @@ class HomePage extends StatelessWidget {
   /// code, and adds it.
   /// Password-protected exports (.slip, .npvs, .zsx ...) ask for the user's password first.
   Future<void> _addFromFile(BuildContext context) async {
-    final picked = await FilePicker.platform.pickFiles(withData: true);
+    final FilePickerResult? picked;
+    try {
+      picked = await FilePicker.platform.pickFiles(withData: true);
+    } on PlatformException catch (e) {
+      // A file of a cloud app that is not on the phone has no path to read.
+      if (!isPickedFileUnreadable(e)) rethrow;
+      if (context.mounted) toast(context, S.of(context).unsupportedFile);
+      return;
+    }
     final file = picked?.files.single;
     final bytes = file?.bytes;
     if (file == null || bytes == null || !context.mounted) return;

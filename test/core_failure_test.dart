@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kumo/core/core_failure.dart';
-import 'package:kumo/core/desktop_vpn.dart' show dropTunIpv6, helperStartMessage, runsFromAppImage, tunIpv6Failure;
+import 'package:kumo/core/desktop_vpn.dart' show dropTunIpv6, helperStartMessage, isTunAdapterFailure, keepLastWords, runsFromAppImage, tunIpv6Failure;
 import 'package:kumo/core/proxy_config.dart';
 import 'package:kumo/core/singbox_config.dart' show sanitizeOutbound;
 import 'package:kumo/core/usage/crash_hub.dart' show isExpectedCoreFailure;
@@ -65,6 +65,34 @@ void main() {
         expect(isUserSideCoreFailure(raw), isTrue, reason: raw);
         expect(isExpectedCoreFailure(raw), isTrue, reason: raw);
       }
+    });
+
+    test('a Reality key that is no base64, and what stands in the way of a tunnel', () {
+      const key = 'FATAL create service: initialize outbound[0]: decode public_key: illegal base64 data at input byte 0';
+      expect(explainCoreFailure(key), startsWith('The link of this server has no valid Reality key'));
+      const stack = 'FATAL start service: post-start inbound/tun[tun-in]: starting tun stack: listen tcp4 172.19.0.1:0: listen: '
+          'An attempt was made to access a socket in a way forbidden by its access permissions.';
+      expect(explainCoreFailure(stack), contains('gVisor'));
+      const routes = 'WARN inbound: close inbound/tun[tun-in] take too much time to finish!\n'
+          'FATAL start service: post-start inbound/tun[tun-in]: starting TUN interface: set routes: add route 0: file exists';
+      expect(explainCoreFailure(routes), startsWith('The routes of another tunnel'));
+      const address = 'FATAL start service: start inbound/tun[tun-in]: configure tun interface: set ipv4 address: The object already exists.';
+      expect(explainCoreFailure(address), startsWith('The tunnel could not take its address'));
+      expect(isTunAdapterFailure(address), isTrue);
+      for (final raw in [key, stack, routes, address]) {
+        expect(isUserSideCoreFailure(raw), isTrue, reason: raw);
+      }
+    });
+
+    test('of a long output the last words are kept', () {
+      final out = StringBuffer();
+      for (var i = 0; i < 400; i++) {
+        keepLastWords(out, 'INFO line $i of the core, written while it starts\n');
+      }
+      keepLastWords(out, 'FATAL the reason');
+      expect(out.toString(), endsWith('FATAL the reason'));
+      expect(out.length, lessThan(9000));
+      expect(out.toString(), isNot(contains('INFO line 0 of')));
     });
 
     test('a server the core refuses is explained but still reported', () {

@@ -52,6 +52,24 @@ final _rules = <_Rule>[
     message: 'The system does not let the VPN core run from its temporary folder (/tmp is mounted noexec, or the AppImage cannot be read by the administrator). Use the .deb or .rpm package, or the proxy-only mode.',
     userSide: true,
   ),
+  // The network stack of the tunnel that Windows does not let open a port on the tunnel's own address ("starting tun stack:
+  // listen tcp4 ...: ... forbidden by its access permissions"): not the proxy port, and another stack does not need it.
+  (
+    match: (String t) => t.contains('starting tun stack') && t.contains('forbidden by its access permissions'),
+    message: 'Windows did not let the tunnel open a port of its own. Choose gVisor as the network stack of the tunnel in Settings > Network and connect again, or use the proxy-only mode.',
+    userSide: true,
+  ),
+  // The routes of another tunnel are in the way (another VPN, or the last tunnel, which has not gone yet).
+  (
+    match: (String t) => t.contains('set routes') && t.contains('file exists'),
+    message: 'The routes of another tunnel are still in place. Turn off other VPN programs, wait a few seconds and connect again.',
+    userSide: true,
+  ),
+  (
+    match: (String t) => t.contains('configure tun interface') && t.contains('set ipv4 address'),
+    message: 'The tunnel could not take its address: another VPN program, or the last tunnel, still has it. Turn off other VPN programs, wait a few seconds and connect again.',
+    userSide: true,
+  ),
   // A port another program (or the last connection's core) holds, or one the system keeps for itself.
   (
     match: (String t) =>
@@ -105,7 +123,7 @@ final _rules = <_Rule>[
   // of the app. Told to the user; the server stays out of the automatic group (see ProxyConfig.badRealityKey).
   (
     match: (String t) =>
-        t.contains('invalid public_key') || (t.contains('failed to build reality config') && t.contains('empty "password"')),
+        _any(t, ['invalid public_key', 'decode public_key']) || (t.contains('failed to build reality config') && t.contains('empty "password"')),
     message: 'The link of this server has no valid Reality key (the "pbk" part is missing or wrong), so the core cannot use it. Ask the provider for a new link, or pick another server.',
     userSide: true,
   ),

@@ -29,6 +29,9 @@ void main() {
       expect(isPickerBusy(PlatformException(code: 'already_active', message: 'Image picker is already active')), isTrue);
       expect(isPickerBusy(PlatformException(code: 'photo_access_denied')), isFalse);
       expect(isPickerBusy(const FormatException('already_active')), isFalse);
+      // A picked file with no path (a cloud app's): told where it was asked for.
+      expect(isPickedFileUnreadable(PlatformException(code: 'unknown_path', message: 'Failed to retrieve path.')), isTrue);
+      expect(isPickedFileUnreadable(PlatformException(code: 'unknown_activity')), isFalse);
       // The system of the phone going down (clipboard read): nothing to report.
       expect(isSystemDying(PlatformException(code: 'error', message: 'android.os.DeadSystemException')), isTrue);
       expect(isSystemDying(PlatformException(code: 'error', message: 'No Activity found')), isFalse);

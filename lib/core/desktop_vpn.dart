@@ -21,8 +21,10 @@ import 'win_tools.dart';
 /// Whether a core's start failed because the tunnel adapter could not be made (Windows, wintun): "open interface
 /// take too much time to finish" or "configure tun interface: (create adapter: ... | open existing adapter: ...)".
 /// The words of the system's own error come in the language of Windows, so only the core's words are read.
+/// "set ipv4 address: The object already exists" is the same: the adapter of the last tunnel still has the address.
 bool isTunAdapterFailure(String text) =>
     text.contains('open interface take too much time') ||
+    text.contains('set ipv4 address') ||
     (text.contains('configure tun interface') && text.contains('adapter'));
 
 /// Whether the programs of Kumo run from an AppImage (a read-only FUSE mount in /tmp that root cannot enter).
@@ -48,6 +50,20 @@ void dropTunIpv6(Map<String, dynamic> cfg) {
     if (excluded is List) i['route_exclude_address'] = excluded.where((a) => !'$a'.contains(':')).toList();
   }
 }
+
+/// Adds [text] to what a program wrote, keeping its last words: the line that says why it ended is the last one.
+void keepLastWords(StringBuffer output, String text, {int max = 4000}) {
+  output.write(text);
+  if (output.length <= max * 2) return;
+  final all = output.toString();
+  output
+    ..clear()
+    ..write(all.substring(all.length - max));
+}
+
+/// How long a helper (Xray, kumo-dns ...) may take to open its port. The first start after the computer was turned on can take
+/// long: the security program of Windows reads the whole program first.
+const helperStartLimit = Duration(seconds: 20);
 
 /// The text without the colour codes a core writes for a terminal (the "FATAL" of sing-box is red).
 String stripAnsi(String text) => text.replaceAll(RegExp(r'\x1B\[[0-9;]*[A-Za-z]'), '');
@@ -343,7 +359,7 @@ class DesktopVpn {
     _track(p);
     void collect(List<int> data) {
       final text = utf8.decode(data, allowMalformed: true);
-      if (output.length < 4000) output.write(text);
+      keepLastWords(output, text);
       if (!keep) return;
       for (final line in text.split('\n')) {
         final entry = coreLogLine(line);
@@ -525,6 +541,8 @@ rm -rf "$T"
     final gen = ++_gen;
     bool stale() => gen != _gen;
     _emit(VpnStatus.starting);
+    // What the helpers wrote, and what the core wrote: a core that said nothing is not told with the words of Xray.
+    final helperOutput = StringBuffer();
     final output = StringBuffer();
     try {
       await _ready;
@@ -554,7 +572,7 @@ rm -rf "$T"
       for (final (helperConfig, helperPort, name) in helpers) {
         final file = '$dataDir$_sep$name';
         await _writeConfig(file, helperConfig);
-        final xray = await _spawn(helperFor(helperConfig), ['run', '-c', file], output);
+        final xray = await _spawn(helperFor(helperConfig), ['run', '-c', file], helperOutput);
         if (name == 'xray_config.json') {
           _xray = xray;
         } else {
@@ -568,7 +586,7 @@ rm -rf "$T"
         });
         if (stale()) return;
         var listening = false;
-        final end = DateTime.now().add(const Duration(seconds: 8));
+        final end = DateTime.now().add(helperStartLimit);
         while (!listening && !exited && !stale() && DateTime.now().isBefore(end)) {
           try {
             (await Socket.connect('127.0.0.1', helperPort,
@@ -581,8 +599,8 @@ rm -rf "$T"
         }
         if (stale()) return;
         if (!listening) {
-          throw StateError(helperStartMessage(output.toString(),
-              exitCode: xrayExit, exited: exited, port: helperPort, waited: const Duration(seconds: 8)));
+          throw StateError(helperStartMessage(helperOutput.toString(),
+              exitCode: xrayExit, exited: exited, port: helperPort, waited: helperStartLimit));
         }
       }
 
@@ -695,6 +713,8 @@ rm -rf "$T"
         return start(configJson,
             xrayConfig: xrayConfig,
             xrayPort: xrayPort,
+            leadConfigs: leadConfigs,
+            leadPorts: leadPorts,
             apiPort: apiPort,
             apiSecret: apiSecret,
             systemProxyPort: systemProxyPort,
@@ -713,6 +733,8 @@ rm -rf "$T"
         return start(configJson,
             xrayConfig: xrayConfig,
             xrayPort: xrayPort,
+            leadConfigs: leadConfigs,
+            leadPorts: leadPorts,
             apiPort: apiPort,
             apiSecret: apiSecret,
             systemProxyPort: systemProxyPort,
@@ -859,6 +881,7 @@ rm -rf "$T"
     await stopStandby();
     final gen = ++_sbGen;
     bool stale() => gen != _sbGen;
+    final helperOutput = StringBuffer();
     final output = StringBuffer();
     try {
       await _ready;
@@ -868,14 +891,14 @@ rm -rf "$T"
       if (xrayConfig != null && xrayPort != null) {
         final file = '$dataDir${_sep}standby_xray.json';
         await _writeConfig(file, xrayConfig);
-        final xray = _sbXray = await _spawn(helperFor(xrayConfig), ['run', '-c', file], output);
+        final xray = _sbXray = await _spawn(helperFor(xrayConfig), ['run', '-c', file], helperOutput);
         var exited = false;
         int? xrayExit;
         xray.exitCode.then((c) {
           exited = true;
           xrayExit = c;
         });
-        final end = DateTime.now().add(const Duration(seconds: 8));
+        final end = DateTime.now().add(helperStartLimit);
         var listening = false;
         while (!listening && !exited && !stale() && DateTime.now().isBefore(end)) {
           listening = await _portOpen(xrayPort);
@@ -883,8 +906,8 @@ rm -rf "$T"
         }
         if (stale()) return false;
         if (!listening) {
-          throw StateError(helperStartMessage(output.toString(),
-              exitCode: xrayExit, exited: exited, port: xrayPort, waited: const Duration(seconds: 8)));
+          throw StateError(helperStartMessage(helperOutput.toString(),
+              exitCode: xrayExit, exited: exited, port: xrayPort, waited: helperStartLimit));
         }
       }
       final file = '$dataDir${_sep}standby_config.json';

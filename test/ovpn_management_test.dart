@@ -120,6 +120,25 @@ void main() {
       await port.stop();
     });
 
+    test('the question for the password asked twice does no harm', () async {
+      final port = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      port.listen((c) async {
+        c.listen((_) {}, onError: (_) {});
+        c.write('ENTER PASSWORD:');
+        await c.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        c.write('ENTER PASSWORD:');
+        await c.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        c.write('SUCCESS: password is correct\r\n');
+        await c.flush();
+      });
+      final m = await OvpnManagement.connect(port.port, 'x', timeout: const Duration(seconds: 3));
+      expect(m.closed, isFalse);
+      await m.close();
+      await port.close();
+    });
+
     test('a port nobody listens on is an error, not a hang', () async {
       final tmp = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
       final free = tmp.port;
