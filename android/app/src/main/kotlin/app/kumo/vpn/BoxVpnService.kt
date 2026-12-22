@@ -1022,7 +1022,9 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val deadline = System.currentTimeMillis() + 8000
         while (System.currentTimeMillis() < deadline) {
             if (!isAlive(process)) {
-                throw IllegalStateException("xray failed to start: ${output.toString().trim()}")
+                // (A program that wrote nothing is told by its exit code.)
+                val said = output.toString().trim().ifEmpty { "it stopped at once with no output (exit code ${process.exitValue()})" }
+                throw IllegalStateException("xray failed to start: $said")
             }
             try {
                 Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 200) }

@@ -21,6 +21,10 @@ bool isNetworkError(Object error) =>
 /// back. Nothing to fix in the app and nothing the user needs to be told, so it is not a crash report.
 bool isPickerBusy(Object error) => error is PlatformException && error.code == 'already_active';
 
+/// True for the file picker saying that the chosen file has no path it can read ("unknown_path": a file of a cloud app that is not
+/// on the phone, or one that is gone). The user is told where the file was asked for; it is not a crash report.
+bool isPickedFileUnreadable(Object error) => error is PlatformException && error.code == 'unknown_path';
+
 /// True when Android says its own system is going down (DeadSystemException, thrown by a call to a system service such as the
 /// clipboard while the phone restarts or the system process dies). The app can do nothing about it, so it is not a crash report.
 bool isSystemDying(Object error) => error is PlatformException && '${error.message}${error.details}'.contains('DeadSystemException');
@@ -109,7 +113,7 @@ class CrashHub {
   /// Reports [error] (never throws, never waits).
   static void report(Object error, StackTrace? stack, {String? kind, bool fatal = false, String? message}) {
     final s = sink;
-    if (s == null || isNetworkError(error) || isPickerBusy(error) || isSystemDying(error)) return;
+    if (s == null || isNetworkError(error) || isPickerBusy(error) || isPickedFileUnreadable(error) || isSystemDying(error)) return;
     String text;
     try {
       text = message ?? error.toString();

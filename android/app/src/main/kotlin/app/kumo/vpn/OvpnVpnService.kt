@@ -338,7 +338,8 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
         val reason = failure ?: when {
             lines.contains("TLS key negotiation failed") || lines.contains("TLS handshake failed") -> "ovpn:handshake"
             lines.contains("AUTH_FAILED") -> "ovpn:auth"
-            else -> "ovpn:exited|$lines".ifEmpty { "ovpn:exited|exit code $code" }
+            // Only the last words: the message on the screen and a report are cut at the end, and these say why it ended.
+            else -> "ovpn:exited|" + (lines.lines().filter { it.isNotBlank() }.takeLast(4) + "(exit code $code)").joinToString("\n")
         }
         fail(reason)
     }
