@@ -1,5 +1,9 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../core/platform.dart';
 import '../core/proxy_config.dart';
 import '../l10n/extra.dart';
 import '../l10n/strings.dart';
@@ -62,6 +66,10 @@ class _PortConflictHostState extends State<PortConflictHost> {
   void _asked() {
     final ask = widget.state.portConflict.value;
     if (ask == null || ask.answer.isCompleted) return;
+    // A connection started from the tray, or by itself, while the window is hidden: the question would be seen by nobody, and the
+    // connection would wait for its answer.
+    if (isDesktop) unawaited(_bringWindow());
+    WidgetsBinding.instance.ensureVisualUpdate();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) {
         if (!ask.answer.isCompleted) ask.answer.complete(false);
@@ -78,6 +86,16 @@ class _PortConflictHostState extends State<PortConflictHost> {
       );
       if (!ask.answer.isCompleted) ask.answer.complete(ok);
     });
+  }
+
+  static Future<void> _bringWindow() async {
+    try {
+      if (await windowManager.isMinimized()) await windowManager.restore();
+      await windowManager.show();
+      await windowManager.focus();
+    } catch (_) {
+      // The window cannot be brought up: the question still ends by itself.
+    }
   }
 
   @override
