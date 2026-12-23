@@ -98,8 +98,7 @@ void main() {
         '&encryption=mlkem768x25519plus.native.0rtt.KEY#a')!;
     expect(enc.needsXray, isTrue);
     expect(enc.label, 'vless + encryption');
-    final user = ((enc.xrayOutbound!['settings'] as Map)['vnext'] as List).single['users'].single;
-    expect(user['encryption'], startsWith('mlkem768x25519plus'));
+    expect((enc.xrayOutbound!['settings'] as Map)['encryption'], startsWith('mlkem768x25519plus'));
 
     final header = parseLink('vless://id@h.example.com:80?type=tcp&headerType=http&host=a.com&path=%2Fx')!;
     expect(header.needsXray, isTrue);
@@ -207,7 +206,8 @@ void main() {
       ..extraXray = '{"sockopt":{"tcpNoDelay":true}}';
     final cfg = jsonDecode(buildXrayConfig(c, 31000, options: o)) as Map<String, dynamic>;
     final out = (cfg['outbounds'] as List).first as Map;
-    expect(out['mux']['enabled'], true);
+    expect(out['settings']['multiplex'], {'maxInnerConns': 8, 'xudpMaxInnerConns': 16, 'xudpProxyUDP443': 'reject'});
+    expect(out.containsKey('mux'), false);
     final stream = out['streamSettings'] as Map;
     expect(stream['tlsSettings']['fingerprint'], 'firefox');
     expect(stream['sockopt'], {'tcpFastOpen': true, 'tcpNoDelay': true});

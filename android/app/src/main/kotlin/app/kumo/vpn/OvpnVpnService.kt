@@ -286,12 +286,7 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
         val outbounds = config.optJSONArray("outbounds") ?: return
         for (i in 0 until outbounds.length()) {
             val settings = outbounds.getJSONObject(i).optJSONObject("settings") ?: continue
-            val targets = settings.optJSONArray("vnext") ?: settings.optJSONArray("servers")
-            for (k in 0 until (targets?.length() ?: 0)) {
-                val t = targets!!.getJSONObject(k)
-                if (t.has("address")) t.put("address", resolve(t.getString("address")))
-            }
-            if (targets == null && settings.has("address") && settings.has("port")) {
+            if (settings.has("address") && settings.has("port")) {
                 settings.put("address", resolve(settings.getString("address")))
             }
             val peers = settings.optJSONArray("peers")

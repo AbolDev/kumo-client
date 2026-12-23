@@ -59,13 +59,10 @@ ProxyConfig? _socks(String link) {
       ? {
           'protocol': 'socks',
           'settings': {
-            'servers': [
-              {
-                'address': u.host,
-                'port': port,
-                if (user.isNotEmpty) 'users': [{'user': user, 'pass': pass}],
-              },
-            ],
+            'address': u.host,
+            'port': port,
+            if (user.isNotEmpty) 'user': user,
+            if (user.isNotEmpty) 'pass': pass,
           },
           'streamSettings': {'network': 'raw'},
         }
@@ -98,13 +95,10 @@ ProxyConfig? _httpProxy(String link) {
       : {
           'protocol': 'http',
           'settings': {
-            'servers': [
-              {
-                'address': u.host,
-                'port': port,
-                if (user.isNotEmpty) 'users': [{'user': user, 'pass': pass}],
-              },
-            ],
+            'address': u.host,
+            'port': port,
+            if (user.isNotEmpty) 'user': user,
+            if (user.isNotEmpty) 'pass': pass,
           },
           'streamSettings': {
             'network': 'raw',

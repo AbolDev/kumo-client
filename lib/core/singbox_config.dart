@@ -96,7 +96,6 @@ String buildXrayConfig(ProxyConfig server, int port,
   final settings = facing['settings'] is Map<String, dynamic>
       ? facing['settings'] as Map<String, dynamic>
       : <String, dynamic>{};
-  final vnext = settings['vnext'] as List?;
   final stream = facing['streamSettings'] is Map<String, dynamic>
       ? facing['streamSettings'] as Map<String, dynamic>
       : null;
@@ -153,34 +152,23 @@ String buildXrayConfig(ProxyConfig server, int port,
     }
   }
   final protocol = facing['protocol'];
-  final hasFlow = vnext != null &&
-      vnext.isNotEmpty &&
-      ((vnext.first as Map)['users'] as List).any((u) => (u as Map)['flow'] != null);
-  if (o.mux &&
-      !hasFlow &&
-      (protocol == 'vless' || protocol == 'vmess' || protocol == 'trojan' || protocol == 'shadowsocks')) {
-    facing['mux'] = {
-      'enabled': true,
-      'concurrency': 8,
-      'xudpConcurrency': 16,
+  // Xray 26.12 has multiplexing for VLESS and VMess only (it ignores the "mux" that every outbound used to take).
+  if (o.mux && settings['flow'] == null && (protocol == 'vless' || protocol == 'vmess')) {
+    settings['multiplex'] = {
+      'maxInnerConns': 8,
+      'xudpMaxInnerConns': 16,
       'xudpProxyUDP443': 'reject',
     };
   }
 
   // Xray refuses VLESS without TLS (or encryption) towards a public address. Such servers are
   // reached through a loopback relay inside the same process, which Xray treats as private.
-  final encrypted = vnext != null &&
-      vnext.isNotEmpty &&
-      ((vnext.first as Map)['users'] as List).any((u) {
-        final e = '${(u as Map)['encryption'] ?? 'none'}';
-        return e.isNotEmpty && e != 'none';
-      });
+  final encryption = '${settings['encryption'] ?? 'none'}';
+  final encrypted = encryption.isNotEmpty && encryption != 'none';
   if (protocol == 'vless' &&
-      vnext != null &&
-      vnext.isNotEmpty &&
+      settings['address'] != null &&
       !encrypted &&
       (security == 'none' || security.isEmpty)) {
-    final node = vnext.first as Map<String, dynamic>;
     final relayPort = port == 65535 ? port - 1 : port + 1;
     inbounds.add({
       'tag': 'relay-in',
@@ -188,8 +176,8 @@ String buildXrayConfig(ProxyConfig server, int port,
       'port': relayPort,
       'protocol': 'dokodemo-door',
       'settings': {
-        'address': node['address'],
-        'port': node['port'],
+        'address': settings['address'],
+        'port': settings['port'],
         'network': 'tcp',
       },
     });
@@ -199,8 +187,8 @@ String buildXrayConfig(ProxyConfig server, int port,
       'inboundTag': ['relay-in'],
       'outboundTag': 'relay-out',
     });
-    node['address'] = '127.0.0.1';
-    node['port'] = relayPort;
+    settings['address'] = '127.0.0.1';
+    settings['port'] = relayPort;
   }
   // A WireGuard server with noise (WARP): the tunnel's packets go to a loopback port of Xray, which
   // sends the noise and then the packets on to the real address.
@@ -288,15 +276,10 @@ String buildXrayConfig(ProxyConfig server, int port,
       'protocol': 'socks',
       'tag': 'up',
       'settings': {
-        'servers': [
-          {
-            'address': '127.0.0.1',
-            'port': upstream.port,
-            'users': [
-              {'user': upstream.auth.user, 'pass': upstream.auth.pass},
-            ],
-          },
-        ],
+        'address': '127.0.0.1',
+        'port': upstream.port,
+        'user': upstream.auth.user,
+        'pass': upstream.auth.pass,
       },
     });
   }

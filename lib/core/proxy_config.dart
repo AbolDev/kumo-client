@@ -747,19 +747,11 @@ ProxyConfig? _vless(String link) {
   final xray = _xrayOutbound(
     'vless',
     {
-      'vnext': [
-        {
-          'address': u.host,
-          'port': u.port,
-          'users': [
-            {
-              'id': id,
-              'encryption': encryption.isEmpty ? 'none' : encryption,
-              if ((q['flow'] ?? '').isNotEmpty) 'flow': q['flow'],
-            },
-          ],
-        },
-      ],
+      'address': u.host,
+      'port': u.port,
+      'id': id,
+      'encryption': encryption.isEmpty ? 'none' : encryption,
+      if ((q['flow'] ?? '').isNotEmpty) 'flow': q['flow'],
     },
     q,
     u.host,
@@ -849,19 +841,10 @@ ProxyConfig? _vmess(String link) {
   final xray = _xrayOutbound(
     'vmess',
     {
-      'vnext': [
-        {
-          'address': host,
-          'port': port,
-          'users': [
-            {
-              'id': '${j['id'] ?? ''}',
-              'alterId': int.tryParse('${j['aid'] ?? 0}') ?? 0,
-              'security': scy,
-            },
-          ],
-        },
-      ],
+      'address': host,
+      'port': port,
+      'id': '${j['id'] ?? ''}',
+      'security': scy,
     },
     q,
     host,
@@ -910,11 +893,7 @@ ProxyConfig? _trojan(String link) {
   final name = _name(u, 'trojan ${u.host}:${u.port}');
   final xray = _xrayOutbound(
     'trojan',
-    {
-      'servers': [
-        {'address': u.host, 'port': u.port, 'password': password},
-      ],
-    },
+    {'address': u.host, 'port': u.port, 'password': password},
     q,
     u.host,
     type: type,

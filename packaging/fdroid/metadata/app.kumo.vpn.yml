@@ -29,7 +29,7 @@ Builds:
       - flutter@3.27.4
       - go@go1.27.3
       - sing-box@v1.13.21
-      - xray-core@v26.10.21
+      - xray-core@v26.12.22
     rm:
       - android/app/libs/libbox.aar
       - android/app/src/main/jniLibs
