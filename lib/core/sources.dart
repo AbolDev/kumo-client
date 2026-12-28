@@ -105,6 +105,10 @@ class ProviderMeta {
   }
 }
 
+/// The end of a subscription in seconds, as a provider gave it: some send milliseconds, and some a number past the end of the
+/// calendar (for "never"), which no date can be made of.
+int expirySeconds(int v) => (v > 100000000000 ? v ~/ 1000 : v).clamp(0, 253402300799);
+
 /// Data volume and expiry that a provider reports in the `subscription-userinfo` header.
 /// A missing or zero [total] / [expire] means unlimited.
 class SubInfo {
@@ -130,13 +134,13 @@ class SubInfo {
       final kv = part.split('=');
       if (kv.length != 2) continue;
       final n = num.tryParse(kv[1].trim());
-      if (n != null) values[kv[0].trim().toLowerCase()] = n.toInt();
+      if (n != null && n.isFinite) values[kv[0].trim().toLowerCase()] = n.toInt();
     }
     if (values.isEmpty) return null;
     return SubInfo(
       used: (values['upload'] ?? 0) + (values['download'] ?? 0),
       total: values['total'] ?? 0,
-      expire: values['expire'] ?? 0,
+      expire: expirySeconds(values['expire'] ?? 0),
       upload: values['upload'] ?? 0,
       download: values['download'] ?? 0,
     );
@@ -154,7 +158,7 @@ class SubInfo {
       ? SubInfo(
           used: (j['used'] as num?)?.toInt() ?? 0,
           total: (j['total'] as num?)?.toInt() ?? 0,
-          expire: (j['expire'] as num?)?.toInt() ?? 0,
+          expire: expirySeconds((j['expire'] as num?)?.toInt() ?? 0),
           upload: (j['upload'] as num?)?.toInt() ?? 0,
           download: (j['download'] as num?)?.toInt() ?? 0)
       : null;

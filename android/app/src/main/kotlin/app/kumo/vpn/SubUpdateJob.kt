@@ -111,7 +111,8 @@ class SubUpdateJob : JobService() {
                         this, id, sub.optString("name").ifBlank { Uri.parse(url).host ?: "Subscription" },
                         (values["upload"] ?: 0L) + (values["download"] ?: 0L),
                         values["total"] ?: 0L,
-                        values["expire"] ?: 0L,
+                        // (Some providers send milliseconds; the same is done in expirySeconds of sources.dart.)
+                        (values["expire"] ?: 0L).let { if (it > 100_000_000_000L) it / 1000 else it },
                     )
                 }
             } catch (e: javax.net.ssl.SSLException) {

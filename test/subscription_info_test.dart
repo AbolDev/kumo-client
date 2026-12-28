@@ -2,6 +2,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kumo/core/sources.dart';
 
 void main() {
+  test('an expiry in milliseconds or past the calendar is still a date', () {
+    expect(SubInfo.parse('total=1; expire=1893456000000')!.expire, 1893456000);
+    final never = SubInfo.parse('total=1; expire=9223372036854775807')!;
+    expect(DateTime.fromMillisecondsSinceEpoch(never.expire * 1000).year, greaterThan(9000));
+    expect(SubInfo.parse('total=1; expire=-5')!.unlimitedTime, isTrue);
+    expect(SubInfo.parse('total=1; expire=1e999')!.unlimitedTime, isTrue);
+  });
+
   test('subscription-userinfo is read, and missing values mean unlimited', () {
     final a =
         SubInfo.parse('upload=10; download=20; total=1000; expire=1893456000')!;
