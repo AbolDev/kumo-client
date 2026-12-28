@@ -13,7 +13,7 @@ set -euo pipefail
 os="${1:?usage: fetch_unix_core.sh linux [x64|arm64] | macos}"
 arch="${2:-x64}"
 SING_BOX="${SING_BOX:-1.13.21}"
-XRAY="${XRAY:-v26.10.21}"
+XRAY="${XRAY:-v26.12.22}"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/$os/core"

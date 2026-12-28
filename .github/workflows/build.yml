@@ -9,7 +9,7 @@ on:
 
 env:
   SING_BOX: '1.13.21'
-  XRAY: 'v26.10.21'
+  XRAY: 'v26.12.22'
   # The client of Slipstream (QUIC over DNS, Rust: github.com/Mygod/slipstream-rust, Apache-2.0), at a commit.
   SLIPSTREAM_COMMIT: '7de506b222c83ae97a19a618e33fe26899af1bd5'
 

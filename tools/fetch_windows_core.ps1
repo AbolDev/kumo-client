@@ -10,7 +10,7 @@
 param(
     [string]$SingBox = "1.13.21",
     [string]$OpenVpn = "2.7.8-I002",
-    [string]$Xray = "v26.10.21",
+    [string]$Xray = "v26.12.22",
     [string]$Wintun = "0.14.1",
     [ValidateSet("x64", "arm64")][string]$Arch = "x64"
 )

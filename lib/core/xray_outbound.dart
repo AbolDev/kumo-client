@@ -15,8 +15,9 @@ String _xrayFingerprint(String? v) {
   return _xrayFingerprints.contains(name) ? name : 'chrome';
 }
 
-/// An Xray outbound for a vless / vmess / trojan server. [settings] is the protocol part (`vnext`
-/// or `servers`). Null when Xray cannot carry the transport (QUIC, h2).
+/// An Xray outbound for a vless / vmess / trojan server. [settings] is the protocol part, flat: the address, the port and the
+/// login stand in it directly (Xray 26.12 removed the lists `vnext` and `servers` and refuses to start with one). Null when Xray
+/// cannot carry the transport (QUIC, h2).
 Map<String, dynamic>? _xrayOutbound(
   String protocol,
   Map<String, dynamic> settings,
@@ -241,11 +242,7 @@ Map<String, dynamic>? _xrayShadowsocks(
   if (!known.contains(method) && !method.startsWith('2022-blake3-')) return null;
   return {
     'protocol': 'shadowsocks',
-    'settings': {
-      'servers': [
-        {'address': host, 'port': port, 'method': method, 'password': password},
-      ],
-    },
+    'settings': {'address': host, 'port': port, 'method': method, 'password': password},
     'streamSettings': {'network': 'raw'},
   };
 }

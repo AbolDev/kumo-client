@@ -58,7 +58,7 @@ void main() {
       expect(c.name, 'Office');
       expect(c.outbound, {'type': 'http', 'server': '1.2.3.4', 'server_port': 8080, 'username': 'user', 'password': 'p@ss'});
       expect(c.xrayOutbound!['protocol'], 'http');
-      expect(c.xrayOutbound!['settings']['servers'][0]['users'][0], {'user': 'user', 'pass': 'p@ss'});
+      expect(c.xrayOutbound!['settings'], {'address': '1.2.3.4', 'port': 8080, 'user': 'user', 'pass': 'p@ss'});
     });
 
     test('over TLS: the server name, and a proxy that skips the certificate check is on sing-box only', () {

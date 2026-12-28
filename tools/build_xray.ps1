@@ -6,7 +6,7 @@
 # (it is an executable; the "lib*.so" name makes Android extract it into the app's native library
 #  directory, the one place an app is still allowed to execute files from).
 param(
-    [string]$Version = "v26.10.21"
+    [string]$Version = "v26.12.22"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent

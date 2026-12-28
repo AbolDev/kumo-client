@@ -84,11 +84,7 @@ Future<String> _resolved(String json) async {
     if (outbounds is List && outbounds.isNotEmpty && outbounds.first is Map) {
       final settings = (outbounds.first as Map)['settings'];
       if (settings is Map) {
-        final list = settings['vnext'] ?? settings['servers'];
-        if (list is List && list.isNotEmpty && list.first is Map) {
-          final target = list.first as Map;
-          if (target['address'] is String) target['address'] = await ip(target['address'] as String);
-        } else if (settings['address'] is String && settings.containsKey('port')) {
+        if (settings['address'] is String && settings.containsKey('port')) {
           settings['address'] = await ip(settings['address'] as String);
         }
         final peers = settings['peers'];

@@ -41,7 +41,7 @@ jobs:
           mkdir -p ../srclibs
           git clone --depth 1 --branch go1.27.3 https://github.com/golang/go.git ../srclibs/go
           git clone --depth 1 --branch v1.13.21 https://github.com/SagerNet/sing-box.git ../srclibs/sing-box
-          git clone --depth 1 --branch v26.10.21 https://github.com/XTLS/Xray-core.git ../srclibs/xray-core
+          git clone --depth 1 --branch v26.12.22 https://github.com/XTLS/Xray-core.git ../srclibs/xray-core
 
       - name: Recipe - rm and prebuild
         run: |

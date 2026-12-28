@@ -924,12 +924,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private fun resolveXrayConfig(config: JSONObject) {
         val settings = config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings")
         fun resolve(host: String): String = InetAddress.getByName(host).hostAddress ?: host
-        val target = (settings.optJSONArray("vnext") ?: settings.optJSONArray("servers"))?.getJSONObject(0)
-        if (target != null) {
-            // vless / vmess / trojan / shadowsocks / socks
-            target.put("address", resolve(target.getString("address")))
-        } else if (settings.has("address") && settings.has("port")) {
-            // hysteria
+        if (settings.has("address") && settings.has("port")) {
             settings.put("address", resolve(settings.getString("address")))
         }
         // WireGuard: the peers hold "host:port"

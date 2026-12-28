@@ -331,7 +331,7 @@ void main() {
         final x = jsonDecode(buildXrayConfig(masque, 33000, auth: (user: 'l', pass: 'k'), upstream: (port: 34000, auth: (user: 'm', pass: 'n'))))
             as Map<String, dynamic>;
         expect(out(x, 'proxy')['streamSettings']['sockopt']['dialerProxy'], 'up');
-        expect(out(x, 'up')['settings']['servers'][0]['port'], 34000);
+        expect(out(x, 'up')['settings'], {'address': '127.0.0.1', 'port': 34000, 'user': 'm', 'pass': 'n'});
       });
       test('one server of kumo-dns before it, alone, and only over TCP', () {
         final p = phone(tcp, [moz.link]);
@@ -559,7 +559,7 @@ void main() {
       expect(dialer(byTag(json, 'hop0')), isNull);
       expect(dialer(byTag(json, 'hop1')), 'hop0');
       expect(dialer(byTag(json, 'proxy')), 'hop1');
-      final proxyHost = (((byTag(json, 'proxy')['settings'] as Map)['vnext'] as List).first as Map)['address'];
+      final proxyHost = (byTag(json, 'proxy')['settings'] as Map)['address'];
       expect(proxyHost, 'b.example.com');
     });
 
