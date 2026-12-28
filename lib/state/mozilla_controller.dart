@@ -510,11 +510,14 @@ class MozillaController extends ChangeNotifier {
 
   /// Puts the servers in the list, in place of the ones made before. [choose] makes the one of the place in use the chosen one.
   Future<void> _apply({bool choose = false}) async {
+    // Turned off (or signed out) while a pass was being asked for: the servers do not come back by themselves.
+    if (!enabled) return _save();
     final list = _build();
     if (list.isEmpty) throw StateError('no server can be made yet');
     final inUse = list.where((c) => _codes[c] == country).firstOrNull ?? list.first;
     _active = inUse;
     await _writePassFile();
+    if (!enabled) return;
     _state.setMozillaServers(list, active: inUse, choose: choose);
     await _save();
   }
@@ -1121,7 +1124,7 @@ class MozillaController extends ChangeNotifier {
     final c = _client();
     try {
       Object? failed;
-      for (final a in accounts) {
+      for (final a in accounts.toList()) {
         try {
           await _newPass(c, a);
         } catch (e) {

@@ -95,7 +95,7 @@ Future<String?> _tagCommit(HttpClient client, String tag) async {
       ..set('Accept', 'application/vnd.github+json')
       ..set('User-Agent', 'Kumo');
     final res = await req.close().timeout(const Duration(seconds: 12));
-    final body = await res.transform(utf8.decoder).join();
+    final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 20));
     if (res.statusCode != 200) return null;
     final j = jsonDecode(body);
     return j is Map<String, dynamic> ? j : null;
@@ -146,7 +146,7 @@ Future<UpdateInfo> checkForUpdate(String current) async {
       ..set('Accept', 'application/vnd.github+json')
       ..set('User-Agent', 'Kumo');
     final res = await req.close().timeout(const Duration(seconds: 12));
-    final body = await res.transform(utf8.decoder).join();
+    final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 30));
     if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
     final prerelease = includePrerelease;
     final info = releaseInfo(body, current, prerelease: prerelease);
@@ -294,15 +294,16 @@ Future<String> downloadUpdate(String url, String name,
   cancel?._client = client;
   try {
     if (cancel?.cancelled ?? false) throw const HttpException('cancelled');
-    final req = await client.getUrl(Uri.parse(url));
+    final req = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 30));
     req.headers.set('User-Agent', 'Kumo');
-    final res = await req.close();
+    final res = await req.close().timeout(const Duration(seconds: 30));
     if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
     final total = res.contentLength;
     var got = 0;
     final sink = file.openWrite();
     try {
-      await for (final chunk in res) {
+      // (A download that stands still is given up, instead of staying on the screen for ever.)
+      await for (final chunk in res.timeout(const Duration(seconds: 60))) {
         sink.add(chunk);
         got += chunk.length;
         progress(got, total);

@@ -20,6 +20,7 @@ import '../core/connect_race.dart';
 import '../core/config_inspector.dart';
 import '../core/device_sync.dart';
 import '../core/latency_tester.dart';
+import '../core/live_switch.dart';
 import '../core/collector_sources.dart';
 import '../core/desktop_vpn.dart';
 import '../core/chain.dart';
@@ -190,12 +191,19 @@ class AppState extends ChangeNotifier {
     ];
   }
 
+  /// Every group, also the ones that are not shown now (the public list or VPN Gate turned off, a FreeSocks account that is not
+  /// the one in use): what is kept of their servers must not be lost while they are hidden.
+  List<ServerGroup> get _everyGroup =>
+      [collector, warpGroup, mozillaGroup, manual, cleanGroup, vpnGateGroup, ...subscriptions];
+
+  Iterable<ProxyConfig> get _everyConfig => _everyGroup.expand((g) => g.configs);
+
   /// The names and addresses of the user's servers and subscriptions, removed from crash reports.
   Iterable<String> _secretHosts() sync* {
-    for (final c in all) {
+    for (final c in _everyConfig) {
       yield c.host;
     }
-    for (final g in groups) {
+    for (final g in _everyGroup) {
       final h = Uri.tryParse(g.url ?? '')?.host;
       if (h != null && h.isNotEmpty) yield h;
     }
@@ -280,12 +288,15 @@ class AppState extends ChangeNotifier {
   void log(String text, {LogLevel? level, LogTag? tag, DateTime? time}) {
     logs.add(LogEntry(time ?? DateTime.now(), text, level: level, tag: tag));
     if (logs.length > _maxLogs) logs.removeRange(0, logs.length - _maxLogs);
-    _logTimer ??= Timer(const Duration(seconds: 2), () {
-      _logTimer = null;
-      final data = logs.map((e) => e.encode()).join('\n');
-      VpnChannel.writeFile(_logFile, data).catchError((_) {});
-    });
+    // The file is written whole each time: a long log is written less often, while the core has a lot to say.
+    _logTimer ??= Timer(Duration(seconds: logs.length > 400 ? 8 : 2), _writeLogs);
     logRevision.value++;
+  }
+
+  Future<void> _writeLogs() {
+    _logTimer?.cancel();
+    _logTimer = null;
+    return VpnChannel.writeFile(_logFile, logs.map((e) => e.encode()).join('\n')).catchError((_) {});
   }
 
   void clearLogs() {
@@ -362,7 +373,8 @@ class AppState extends ChangeNotifier {
           samples: 2,
           // A server that reaches domestic sites only is asked for the page it can get.
           url: selectedNow?.domesticOnly == true ? domesticDelayUrl : null);
-      if (!connected) return;
+      // (Another server was picked meanwhile: this number is not its own.)
+      if (!connected || !identical(selectedNow, selected)) return;
       if (ms >= 0 || attempt == 1) {
         liveDelay = ms;
         if (selectedNow != null && identical(selectedNow, selected)) {
@@ -437,6 +449,9 @@ class AppState extends ChangeNotifier {
   DateTime? sleepEndsAt;
   Timer? _sleepTimer;
   bool _capHit = false;
+
+  /// The day the daily cap was last counted for (see [_onTraffic]).
+  String? _capDay;
 
   static const sleepChoices = [0, 15, 30, 60, 120, 240];
   static const capChoices = [0, 100, 250, 500, 1024, 2048, 5120];
@@ -979,6 +994,20 @@ class AppState extends ChangeNotifier {
     _sub = VpnChannel.states.listen((s) {
       final changed = s.status != vpn.status;
       final before = vpn.status;
+      // One of the servers taken along (see [_spareServers]) was refused by the core, which then does not start at all: the
+      // connection is made again with the chosen server alone, and so are the next ones.
+      if (s.status == VpnStatus.error && before == VpnStatus.starting && _live != null && refusedServer(s.error ?? '')) {
+        log('The core refused one of the servers taken along (${s.error}); connecting without them', tag: LogTag.connection);
+        _live = null;
+        _sparesRefused = true;
+        _preparing = false;
+        _show(VpnStatus.stopped);
+        final id = _startId;
+        Timer(const Duration(milliseconds: 400), () {
+          if (id == _startId && _idle) unawaited(toggle());
+        });
+        return;
+      }
       vpn = s;
       if (changed &&
           (s.status == VpnStatus.stopped || s.status == VpnStatus.error) &&
@@ -1244,17 +1273,25 @@ class AppState extends ChangeNotifier {
     g.announce = meta.announce;
     checkUsage(g);
     // Configs that were already there keep their ping.
-    final known = {for (final c in g.configs) c.key: c.latencyMs};
+    final known = {for (final c in g.configs) c.key: c};
     for (final c in parsed) {
-      c.latencyMs = known[c.key];
+      _keepDelay(c, known[c.key]);
     }
     g.configs
       ..clear()
       ..addAll(parsed);
-    if (known.values.any((v) => v != null)) _sort(g);
+    if (known.values.any((c) => c.latencyMs != null)) _sort(g);
     g.updatedAt = time;
     _keepSelected();
     return parsed.length;
+  }
+
+  /// The delay measured of [from] is that of [to] too (the same server, made again), with what it was measured to: domestic sites only.
+  static void _keepDelay(ProxyConfig to, ProxyConfig? from) {
+    if (from == null || from.latencyMs == null || to.latencyMs != null) return;
+    to
+      ..latencyMs = from.latencyMs
+      ..domesticOnly = from.domesticOnly;
   }
 
   @override
@@ -1285,9 +1322,133 @@ class AppState extends ChangeNotifier {
     if (pick != null && mozillaGroup.configs.any((c) => identical(c, pick))) mozilla.follow(pick);
     _save();
     notifyListeners();
-    if (connected) await _reconnect();
+    if (connected) {
+      final id = _startId;
+      final live = pick != null && await _switchLive(pick);
+      // (Another choice, or a disconnect, that came meanwhile has done its own.)
+      if (!live && connected && id == _startId && identical(selected, pick)) await _reconnect();
+    }
     _syncStandby();
     _warmLookup();
+  }
+
+  // ---------------------------------------------------------------- changing the server while connected (see live_switch.dart)
+
+  /// The servers the core of the connection can be moved between; null when it can only be changed by making it again.
+  _LivePool? _live;
+
+  /// The same of the core that keeps the proxy up on a computer. It is [_live] itself when that core is the connection.
+  _LivePool? _standbyLive;
+  bool _sparesRefused = false;
+  Future<void> _liveTurn = Future.value();
+
+  /// The other servers a connection with [main] takes along, the likeliest to be picked first: those of its own list, then the
+  /// rest, the fastest first. None when something of the connection depends on its server.
+  List<ProxyConfig> _spareServers(ProxyConfig main, ProviderRouting? routing) {
+    if (!restartOnChange || _sparesRefused || !switchesLive(main, net.core)) return const [];
+    // (The hops of a chain are made once for every server: one that starts with the core, such as WARP over WireGuard, would run
+    // many times with the same key.)
+    bool quiet(ChainPlan p) => !p.blocked && p.helperAt < 0 && [...p.entry, ...p.exit].every((h) => switchesLive(h, net.core));
+    if (!quiet(chainPlans([main]).first)) return const [];
+    final own = groups.where((g) => g.configs.any((c) => identical(c, main))).firstOrNull;
+    List<ProxyConfig> usable(Iterable<ProxyConfig> list) =>
+        list.where((c) => !identical(c, main) && c.latencyMs != -1 && switchesLive(c, net.core) && !isDangerous(c)).toList()
+          ..sort((a, b) => _rank(a).compareTo(_rank(b)));
+    final out = <ProxyConfig>[];
+    for (final c in usable(own?.configs ?? const <ProxyConfig>[])
+        .followedBy(usable(groups.where((g) => !identical(g, own)).expand((g) => g.configs)))) {
+      if (out.length >= spareLimit) break;
+      if (!identical(routingFor([c]), routing)) continue;
+      if (quiet(chainPlans([c]).first)) out.add(c);
+    }
+    return out;
+  }
+
+  /// The servers a core started for [main] can be moved between, or null when it is to have that one alone.
+  _LivePool? _poolFor(ProxyConfig main, ProviderRouting? routing) {
+    final spares = _spareServers(main, routing);
+    return spares.isEmpty
+        ? null
+        : _LivePool([main, ...spares], [for (final c in [main, ...spares]) chainPlans([c]).first], routing);
+  }
+
+  /// The tag of [pick] in [pool], or null when it is not there as it is now (its link, its chain, the rules it brings).
+  String? _tagIn(_LivePool? pool, ProxyConfig pick) {
+    if (pool == null || !switchesLive(pick, net.core) || !identical(routingFor([pick]), pool.routing)) return null;
+    final i = pool.servers.indexWhere((c) => identical(c, pick) || c.link == pick.link);
+    if (i < 0 || chainPlans([pick]).first.signature != pool.plans[i].signature) return null;
+    return pool.tagOf(i);
+  }
+
+  /// Moves the running connection to [pick] without ending it. False when the core does not have that server (as it is now).
+  Future<bool> _switchLive(ProxyConfig pick) {
+    final run = _liveTurn.then((_) => _switchLiveNow(pick)); // one at a time: the last one picked is the one that stays
+    _liveTurn = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  Future<bool> _switchLiveNow(ProxyConfig pick) async {
+    if (!identical(selected, pick)) return true;
+    final id = _startId;
+    final pool = _live;
+    final core = api;
+    final tag = _tagIn(pool, pick);
+    if (pool == null || core == null || tag == null) return false;
+    // On a computer the proxy can be kept by a core of its own beside the tunnel: it is moved too, or neither is.
+    final kept = _standbyLive;
+    final adopted = identical(pool, kept);
+    if (isDesktop && standbyUp && !adopted) {
+      final keptTag = _tagIn(kept, pick);
+      if (kept == null || keptTag == null) return false;
+      if (!await _move(kept, CoreApi(_standbyApi, _standbySecret ?? ''), keptTag, id)) return false;
+      _standbyMoved(pick);
+    }
+    final same = pool.tag == tag;
+    if (!await _move(pool, core, tag, id)) return false;
+    if (adopted) _standbyMoved(pick);
+    if (same || id != _startId || !connected) return true;
+    log('Switched to ${pick.name} (${pick.label}) without disconnecting', level: LogLevel.info, tag: LogTag.connection);
+    liveDelay = null;
+    notifyListeners();
+    if (!isDesktop) {
+      final standby = pool.standbyConfig;
+      unawaited(VpnChannel.serverSwitched(pick.name, switchedConfig(pool.config, tag),
+          standbyConfig: standby == null ? null : switchedConfig(standby, tag)));
+    }
+    if (measurePing) unawaited(_measureLive());
+    return true;
+  }
+
+  /// The core that keeps the proxy is on [pick] now: it is left alone (or becomes the connection) as if it had begun there.
+  void _standbyMoved(ProxyConfig pick) {
+    _standbyChosen = [pick];
+    _standbyAuto = false;
+    _standbyKey = _standbyKeyOf([pick], routingFor([pick]));
+  }
+
+  /// Tells [core] to use the server [tag] of [pool].
+  Future<bool> _move(_LivePool pool, CoreApi core, String tag, int id) async {
+    final old = pool.tag;
+    if (old == tag) return true;
+    if (!await core.put('/proxies/proxy', {'name': tag})) return false;
+    pool.tag = tag;
+    unawaited(_dropQuiet(core, pool, old, id));
+    return true;
+  }
+
+  /// Ends the connections that stay on the server [tag], which was left, and carry nothing for some seconds: an app that waits on
+  /// one of a server that died begins again at once, while a download goes on to its end.
+  Future<void> _dropQuiet(CoreApi core, _LivePool pool, String tag, int id) async {
+    final before = carriedBy(await core.get('/connections'), tag);
+    if (before.isEmpty) return;
+    await Future<void>.delayed(const Duration(seconds: 5));
+    bool over() => id != _startId || !connected || pool.tag == tag;
+    if (over()) return;
+    final after = carriedBy(await core.get('/connections'), tag);
+    for (final e in after.entries) {
+      if (over()) return;
+      if (before[e.key] == e.value) await core.delete('/connections/${e.key}');
+    }
   }
 
   Timer? _warmTimer;
@@ -1606,7 +1767,7 @@ class AppState extends ChangeNotifier {
   void setDailyCapMb(int mb) {
     dailyCapMb = mb < 0 ? 0 : mb;
     _saveSettings();
-    if (connected) _armLimits();
+    if (connected) _armCap(); // (the sleep timer goes on)
     notifyListeners();
   }
 
@@ -1626,6 +1787,12 @@ class AppState extends ChangeNotifier {
       sleepEndsAt = DateTime.now().add(Duration(minutes: sleepMinutes));
       _sleepTimer = Timer(Duration(minutes: sleepMinutes), () => _limitReached('reasonTimer'));
     }
+    _armCap();
+  }
+
+  /// The daily cap alone: counts what is left of today and tells the service.
+  void _armCap() {
+    _capDay = _dayKey(DateTime.now());
     final cap = dailyCapMb * 1024 * 1024;
     _capHit = cap > 0 && usedToday >= cap;
     VpnChannel.setLimits(
@@ -1758,7 +1925,10 @@ class AppState extends ChangeNotifier {
   Future<void> eraseEverything() async {
     // From here nothing is written: a save that was waiting must not bring the data back.
     _erased = true;
+    VpnChannel.erased = true;
     _saveTimer?.cancel();
+    _logTimer?.cancel();
+    _usageTimer?.cancel();
     try {
       await VpnChannel.stop();
     } catch (_) {}
@@ -1867,14 +2037,14 @@ class AppState extends ChangeNotifier {
     }
     try {
       final pings = (j['pings'] as Map?) ?? const {};
-      for (final c in all) {
+      for (final c in _everyConfig) {
         // The key of this version, or the whole link that older versions used.
         final ms = pings[pingKey(c.link)] ?? pings[c.link];
         if (ms is num) c.latencyMs = ms.toInt();
       }
       final domestic = {...((j['domestic'] as List?) ?? const [])};
       if (domestic.isNotEmpty) {
-        for (final c in all) {
+        for (final c in _everyConfig) {
           if (c.isAlive && domestic.contains(pingKey(c.link))) c.domesticOnly = true;
         }
       }
@@ -1890,7 +2060,7 @@ class AppState extends ChangeNotifier {
       final inGroup = j['selectedGroup'] as String?;
       // The same link can be in two groups: the one that was picked is the one that comes back.
       selected = [
-        for (final g in [collector, warpGroup, mozillaGroup, manual, cleanGroup, vpnGateGroup, ...subscriptions])
+        for (final g in _everyGroup)
           if (g.id == inGroup) ...g.configs,
       ].where((c) => c.link == link).firstOrNull ??
           all.where((c) => c.link == link).firstOrNull;
@@ -2030,7 +2200,10 @@ class AppState extends ChangeNotifier {
     // (The proxy that is kept up with no connection counts its bytes, not time connected.)
     final gap = !connected ? 0 : (_lastTick == null ? 1 : now.difference(_lastTick!).inSeconds.clamp(0, 3));
     _lastTick = now;
-    final day = dayUsage.putIfAbsent(_dayKey(now), () => [0, 0, 0]);
+    final today = _dayKey(now);
+    // Midnight went by: the cap is a new day's.
+    if (_capDay != null && _capDay != today && connected && dailyCapMb > 0) _armCap();
+    final day = dayUsage.putIfAbsent(today, () => [0, 0, 0]);
     day[0] += dd;
     day[1] += du;
     day[2] += gap;
@@ -2249,6 +2422,7 @@ class AppState extends ChangeNotifier {
 
   /// Writes at once what [_save] was about to write (the app is being left or closed).
   Future<void> flushStore() async {
+    if (_logTimer != null) await _writeLogs();
     if (_saveTimer?.isActive ?? false) {
       _saveTimer!.cancel();
       await _writeServers();
@@ -2271,7 +2445,7 @@ class AppState extends ChangeNotifier {
         };
     final data = jsonEncode({
       'domestic': [
-        for (final c in all)
+        for (final c in _everyConfig)
           if (c.domesticOnly && c.isAlive) pingKey(c.link),
       ],
       'collector': links(collector),
@@ -2317,7 +2491,7 @@ class AppState extends ChangeNotifier {
           },
       ],
       'selected': selected?.link,
-      'selectedGroup': [collector, warpGroup, mozillaGroup, manual, cleanGroup, vpnGateGroup, ...subscriptions]
+      'selectedGroup': _everyGroup
           .where((g) => g.configs.any((c) => identical(c, selected)))
           .firstOrNull
           ?.id,
@@ -2426,7 +2600,8 @@ class AppState extends ChangeNotifier {
       if (!_stale(key, gen) || identical(tests[g.id], test)) {
         test.done = test.total;
       }
-      working.remove(g.id);
+      // (A newer test of the same list goes on.)
+      if (tests[g.id] == null || identical(tests[g.id], test)) working.remove(g.id);
       notifyListeners();
     }
   }
@@ -2550,26 +2725,29 @@ class AppState extends ChangeNotifier {
         message = (t) => t.fetchFailed(e);
       }
     });
-    if (!_stale(key, gen)) {
+    // Also when it was given up (a disconnect ends the downloads); only a newer download of the list keeps the marks.
+    if (identical(_cancels[key], cancel)) {
+      _cancels.remove(key);
       working.remove(collector.id);
       refreshing.remove(collector.id);
     }
     tests.remove(collector.id);
     notifyListeners();
   }
+
   /// Whether servers of the public list may skip the check of their TLS certificate. Off by
   /// default; changing it parses the saved list again (the pings stay).
   Future<void> setCollectorInsecure(bool allow) async {
     if (collectorAllowInsecure == allow) return;
     collectorAllowInsecure = allow;
-    final pings = {for (final c in collector.configs) c.link: c.latencyMs};
+    final pings = {for (final c in collector.configs) c.link: c};
     final chosen = selected?.link;
     final wasSelected = collector.configs.any((c) => identical(c, selected));
     final again = await parseLinksInBackground(
         [for (final c in collector.configs) c.link],
         shuffle: false, secure: !allow);
     for (final c in again) {
-      c.latencyMs = pings[c.link];
+      _keepDelay(c, pings[c.link]);
     }
     collector.configs
       ..clear()
@@ -2617,7 +2795,8 @@ class AppState extends ChangeNotifier {
         if (e is HandshakeException && !allowInsecure) _notice('subCertError', {'name': g.name});
       }
     });
-    if (!_stale(key, gen)) {
+    if (identical(_cancels[key], cancel)) {
+      _cancels.remove(key);
       working.remove(g.id);
       refreshing.remove(g.id);
     }
@@ -2628,7 +2807,8 @@ class AppState extends ChangeNotifier {
   void cancelRefresh(ServerGroup g) {
     final key = g.kind == GroupKind.collector ? 'collector' : 'sub-${g.id}';
     _begin(key);
-    _cancels.remove(key)?.complete();
+    final cancel = _cancels.remove(key);
+    if (cancel != null && !cancel.isCompleted) cancel.complete();
     working.remove(g.id);
     refreshing.remove(g.id);
     message = null;
@@ -2652,7 +2832,17 @@ class AppState extends ChangeNotifier {
   static bool _sameHeaders(Map<String, String> a, Map<String, String> b) =>
       a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
 
+  /// What went with a removed subscription, for [restoreSubscription] (the Undo button).
+  final _removedWith = <ServerGroup, ({ChainRule? chain, Map<String, String>? freeSocks, ProxyConfig? selected})>{};
+
   void removeSubscription(ServerGroup g) {
+    _removedWith
+      ..clear() // only the last one can be put back
+      ..[g] = (
+        chain: chains.groups[g.id],
+        freeSocks: _freeSocksKeep[g.id],
+        selected: g.configs.any((c) => identical(c, selected)) ? selected : null,
+      );
     // A download that is still going must not bring the list back, and the copy the background job
     // left for it goes too.
     cancelRefresh(g);
@@ -2718,12 +2908,12 @@ class AppState extends ChangeNotifier {
   void setWarpServers(List<ProxyConfig> configs, {ProxyConfig? active, bool choose = false}) {
     final old = warpGroup.configs.toList();
     final wasChosen = old.any((c) => identical(selected, c));
-    final delays = {for (final c in old) c.name: c.latencyMs};
+    final delays = {for (final c in old) c.name: c};
     warpGroup.configs
       ..clear()
       ..addAll(configs);
     for (final c in configs) {
-      c.latencyMs ??= delays[c.name];
+      _keepDelay(c, delays[c.name]);
     }
     if (configs.isEmpty) {
       if (wasChosen) selected = null;
@@ -2759,12 +2949,12 @@ class AppState extends ChangeNotifier {
   void setMozillaServers(List<ProxyConfig> configs, {ProxyConfig? active, bool choose = false}) {
     final old = mozillaGroup.configs.toList();
     final wasChosen = old.any((c) => identical(selected, c));
-    final delays = {for (final c in old) c.name: c.latencyMs};
+    final delays = {for (final c in old) c.name: c};
     mozillaGroup.configs
       ..clear()
       ..addAll(configs);
     for (final c in configs) {
-      c.latencyMs ??= delays[c.name];
+      _keepDelay(c, delays[c.name]);
     }
     if (configs.isEmpty) {
       if (wasChosen) selected = null;
@@ -2879,6 +3069,18 @@ class AppState extends ChangeNotifier {
   void restoreSubscription(ServerGroup g, int index) {
     if (subscriptions.contains(g)) return;
     subscriptions.insert(index.clamp(0, subscriptions.length), g);
+    final had = _removedWith.remove(g);
+    if (had != null) {
+      if (had.chain != null) {
+        chains.groups[g.id] = had.chain!;
+        _saveSettings();
+      }
+      if (had.freeSocks != null) {
+        _freeSocksKeep[g.id] = had.freeSocks!;
+        _saveFreeSocksKeep();
+      }
+      if (had.selected != null && selected == null && canSelect && !connected) selected = had.selected;
+    }
     _save();
     notifyListeners();
   }
@@ -2959,8 +3161,9 @@ class AppState extends ChangeNotifier {
           }
           return;
         }
+        final before = manual.configs.length;
         _merge(manual, parsed);
-        final n = parsed.length;
+        final n = manual.configs.length - before; // (the ones that were there already are not added again)
         message = (t) => t.addedConfigs(n);
       } catch (e) {
         message = (t) => t.importFailed(e);
@@ -3048,7 +3251,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Android: starts the OpenVPN service for [c]. It reports its state like the sing-box service does.
-  Future<void> _startOpenVpnAndroid(ProxyConfig c) async {
+  Future<void> _startOpenVpnAndroid(ProxyConfig c, bool Function() handOver) async {
     final s = c.ovpn!;
     if (s.needsLogin || s.needsKeyPassword) {
       _notice(s.needsLogin ? 'ovpnNeedsLogin' : 'ovpnNeedsKey');
@@ -3069,6 +3272,7 @@ class AppState extends ChangeNotifier {
       upConfig = ovpnUpstreamConfig(plan.entry, upPort, auth: upAuth, options: net);
       log('OpenVPN goes through ${plan.entry.map((h) => h.name).join(' › ')}', tag: LogTag.connection);
     }
+    if (!handOver()) return;
     try {
       await VpnChannel.startOpenVpn(
         upstreamConfig: upConfig,
@@ -3161,8 +3365,10 @@ class AppState extends ChangeNotifier {
         username: server.username, password: server.password, keyPassword: server.keyPassword, name: wanted);
     if (!await editConfig(group, c, link) || at >= group.configs.length) return;
     final renamed = group.configs[at];
-    if (renamed.link != link || c.latencyMs == null) return;
-    renamed.latencyMs = c.latencyMs;
+    if (renamed.link != link) return;
+    _keepDelay(renamed, c);
+    final note = safetyOf(c);
+    if (note != null) safety[pingKey(link)] = note;
     notifyListeners();
   }
 
@@ -3192,7 +3398,8 @@ class AppState extends ChangeNotifier {
 
   /// After [after], a screen still on "Disconnecting..." takes the state the VPN really has: on the
   /// desktop the stop has done all it waits for by then; on Android the service is asked.
-  void _settleStop(Duration after) {
+  /// With [last] a service that says it is still up is shown so: the disconnect can then be asked for again.
+  void _settleStop(Duration after, {bool last = false}) {
     final asked = _stopAsked;
     Timer(after, () async {
       if (vpn.status != VpnStatus.stopping || _stopAsked != asked) return;
@@ -3202,7 +3409,12 @@ class AppState extends ChangeNotifier {
       }
       final real = await VpnChannel.currentStatus();
       if (vpn.status != VpnStatus.stopping || _stopAsked != asked) return;
-      if (real == VpnStatus.stopped || real == VpnStatus.error) _showEnded(VpnState(real!));
+      if (real == VpnStatus.stopped || real == VpnStatus.error) {
+        _showEnded(VpnState(real!));
+      } else if (last && real == VpnStatus.started) {
+        log('The VPN service did not disconnect', level: LogLevel.warn, tag: LogTag.connection);
+        _show(VpnStatus.started);
+      }
     });
   }
 
@@ -3251,6 +3463,9 @@ class AppState extends ChangeNotifier {
   // programs that use it), and a connection can even be made of it.
   String? _standbyKey;
   List<ProxyConfig>? _standbyChosen;
+
+  /// Whether those are the servers of the automatic mode (and not one that was picked by hand).
+  bool _standbyAuto = false;
   int? _standbyXrayPort;
   int _standbyApi = 0;
   XrayAuth? _standbyXrayAuth;
@@ -3289,7 +3504,8 @@ class AppState extends ChangeNotifier {
     try {
       // In automatic mode the servers the core already runs are kept, so the order of the latest
       // pings does not restart it.
-      final chosen = selected == null ? (_standbyServers ?? _chosenServers()) : _chosenServers();
+      final auto = selected == null;
+      final chosen = (auto && _standbyAuto ? _standbyServers : null) ?? _chosenServers();
       if (chosen.any((c) => c.isOpenVpn)) {
         await VpnChannel.stopStandby();
         return;
@@ -3320,22 +3536,36 @@ class AppState extends ChangeNotifier {
               refresh: false)
           : <String, String>{};
       final viaXray = chosen.length == 1 && chosen.first.useXray(net.core);
+      await _checkLan();
       // (Or AmneziaWG servers in a group: kumo-awg takes the port and the ones after it.)
       final awgGroup = _awgGroupOf(chosen);
       final xrayPort = viaXray || awgGroup.isNotEmpty ? await _helperPort(awgGroup.length) : null;
-      final parts = _standbyParts(chosen, routing, sets, xrayPort,
-          resolved: await _resolveAhead(chosen), api: await _helperPort(0));
+      final resolved = await _resolveAhead(chosen);
+      // On a computer this core goes on beside a tunnel, or becomes the connection: it takes the other servers along too.
+      var pool = isDesktop && selected != null && chosen.length == 1 && xrayPort == null ? _poolFor(chosen.first, routing) : null;
+      var parts = _standbyParts(chosen, routing, sets, xrayPort, resolved: resolved, api: await _helperPort(0), pool: pool);
       // Something changed while this was being prepared.
       if (!net.keepProxy || !_idle || _preparing) return;
-      final ok = await VpnChannel.startStandby(parts.config,
+      Future<bool> start() => VpnChannel.startStandby(parts.config,
           xrayConfig: parts.xrayConfig,
           xrayPort: xrayPort,
           apiPort: parts.api,
           apiSecret: parts.secret,
           proxyPort: net.proxyPort);
+      var ok = await start();
+      if (!ok && pool != null) {
+        // One of the other servers may be what the core refused: once more with the chosen one alone.
+        pool = null;
+        parts = _standbyParts(chosen, routing, sets, xrayPort, resolved: resolved, api: await _helperPort(0));
+        if (!net.keepProxy || !_idle || _preparing) return;
+        ok = await start();
+        if (ok) _sparesRefused = true;
+      }
+      _standbyLive = ok ? pool : null;
       if (ok) {
         _standbyKey = key;
         _standbyChosen = chosen;
+        _standbyAuto = auto;
         // (The ports of a group of AmneziaWG servers are not a SOCKS port to send the app's own requests through.)
         _standbyXrayPort = viaXray ? xrayPort : null;
         _standbyXrayAuth = viaXray ? parts.xrayAuth : null;
@@ -3486,11 +3716,12 @@ class AppState extends ChangeNotifier {
   /// the tunnel, the kill switch and the system proxy, with the login when one is set.
   ({String config, String? xrayConfig, int api, String secret, XrayAuth? xrayAuth}) _standbyParts(List<ProxyConfig> chosen,
       ProviderRouting? routing, Map<String, String> sets, int? xrayPort,
-      {List<ProxyConfig>? resolved, int? api}) {
+      {List<ProxyConfig>? resolved, int? api, _LivePool? pool}) {
     final o = NetOptions()
       ..load(net.toJson())
       ..tun = false
       ..killSwitch = false;
+    if (_lanOff) o.shareLan = false;
     final plans = chainPlans(chosen);
     // A port for a helper: Xray (or kumo-awg) for the one server, or kumo-awg for the AmneziaWG servers of a group.
     final awgGroup = _awgGroupOf(chosen);
@@ -3502,6 +3733,9 @@ class AppState extends ChangeNotifier {
     final secret = _randomSecret();
     final xrayAuth = viaHelper ? _newXrayAuth() : null;
     final config = buildSingBoxConfig(resolved ?? chosen,
+        spares: pool?.spares ?? const [],
+        sparePlans: pool?.sparePlans ?? const [],
+        spareMark: pool?.mark ?? '',
         xrayPort: xrayPort,
         xrayAuth: xrayAuth,
         options: o,
@@ -3536,6 +3770,12 @@ class AppState extends ChangeNotifier {
       for (final k in _generations.keys.toList()) {
         _generations[k] = _generations[k]! + 1;
       }
+      for (final c in _cancels.values) {
+        if (!c.isCompleted) c.complete();
+      }
+      // The question about the port is not waited for any more.
+      final ask = portConflict.value;
+      if (ask != null && !ask.answer.isCompleted) ask.answer.complete(false);
       // While OpenVPN is starting there is no core to answer a stop: the state is put back at once.
       if (_preparing || _ovpnStarting) {
         _preparing = false;
@@ -3556,7 +3796,7 @@ class AppState extends ChangeNotifier {
         _settleStop(const Duration(seconds: 8));
       } else {
         _settleStop(const Duration(seconds: 2));
-        _settleStop(const Duration(seconds: 6));
+        _settleStop(const Duration(seconds: 6), last: true);
       }
       return;
     }
@@ -3564,6 +3804,14 @@ class AppState extends ChangeNotifier {
     _preparing = true;
     _show(VpnStatus.starting);
     bool cancelled() => id != _startId;
+    // Right before a program is started: until here a tap only drops the preparation (nothing runs yet), from here it ends what
+    // runs. False when the connection was given up meanwhile.
+    bool handOver() {
+      if (cancelled()) return false;
+      _preparing = false;
+      return true;
+    }
+
     // A Firefox VPN server carries a pass that runs out: a fresh one is taken before the link is read.
     final pick = selected;
     if (pick != null && mozillaGroup.configs.any((c) => identical(c, pick))) {
@@ -3581,13 +3829,14 @@ class AppState extends ChangeNotifier {
     }
     // With the proxy kept running, the connection goes on the servers that core already runs.
     final standbyServers = isDesktop && net.keepProxy ? _standbyServers : null;
-    var chosen = standbyServers != null && selected == null ? standbyServers : _chosenServers();
+    final keptGroup = selected == null && _standbyAuto ? standbyServers : null;
+    var chosen = keptGroup ?? _chosenServers();
     // Automatic mode: the group is ordered by pings that may be old, and the core dials the first server of
     // it until its own test answers. The servers are tried with a TCP connect first (at the same time as the
     // permission of the system is asked for), and the ones that answer are put first.
     final prepared = VpnChannel.prepare();
     List<ProxyConfig>? racedResolved;
-    if (selected == null && standbyServers == null && chosen.length > 1) {
+    if (selected == null && keptGroup == null && chosen.length > 1) {
       final raced = await raceGroup(chosen, await _resolveAhead(chosen));
       if (cancelled()) return;
       chosen = raced.group;
@@ -3621,13 +3870,16 @@ class AppState extends ChangeNotifier {
         tag: LogTag.connection);
     // The names let the notification show which server is in use.
     final names = chosen.map((c) => c.name).toList();
-    _preparing = false;
     _xrayPort = null;
     _xrayAuth = null;
     _activeName = null;
+    _live = null;
     _groupNames = chosen.length > 1 ? [for (final c in chosen) if (c.canSingBox || c.viaAwgHelper) c.name] : const [];
     try {
       final routing = routingFor(chosen);
+      // The core that keeps the proxy stays beside the tunnel only while it is on the same server with the same settings. Else the
+      // tunnel's core takes the proxy over: what uses it would go on over the server that was left.
+      final keepStandby = standbyServers != null && net.tun && _standbyKeyOf(chosen, routing) == _standbyKey;
       // In the proxy mode the core that already runs the proxy becomes the connection: nothing is
       // restarted, so what goes through it is not cut. (A login cannot be used here: the system
       // proxy has none.)
@@ -3635,6 +3887,7 @@ class AppState extends ChangeNotifier {
           !net.tun &&
           (net.proxyUser.isEmpty || net.proxyPassword.isEmpty) &&
           _standbyKeyOf(chosen, routing) == _standbyKey) {
+        if (!handOver()) return;
         final adopted = await VpnChannel.adoptStandby(systemProxyPort: net.proxyPort);
         if (cancelled()) return;
         if (adopted) {
@@ -3642,6 +3895,7 @@ class AppState extends ChangeNotifier {
           _xrayAuth = _standbyXrayAuth;
           apiPort = _standbyApi;
           apiSecret = _standbySecret ?? '';
+          _live = _standbyLive;
           return;
         }
       }
@@ -3652,7 +3906,7 @@ class AppState extends ChangeNotifier {
       if (Platform.isAndroid && net.tun && chosen.length == 1 && chosen.first.isOpenVpn) {
         final p = chainPlanOf(chosen.first, xray: false);
         if (p.exit.isEmpty && ovpnServiceCarries(p.entry)) {
-          await _startOpenVpnAndroid(chosen.first);
+          await _startOpenVpnAndroid(chosen.first, handOver);
           return;
         }
       }
@@ -3760,7 +4014,10 @@ class AppState extends ChangeNotifier {
       if (cancelled()) return;
       apiPort = await _freePort();
       apiSecret = _randomSecret();
-      await _ensureProxyPort();
+      await _ensureProxyPort(cancelled);
+      if (cancelled()) return;
+      await _checkLan();
+      if (cancelled()) return;
       // One chosen server runs on Xray when only Xray can carry it, or when Xray is the default
       // core and can. A group of servers (automatic mode) is always sing-box. (Not when a hop of its chain is carried by a program of
       // its own: that program is the one helper of the connection, and the server is on sing-box.)
@@ -3776,10 +4033,16 @@ class AppState extends ChangeNotifier {
       // The names of the chosen servers are looked up first (encrypted DNS, then the system's).
       final resolved = racedResolved ?? await _resolveAhead(chosen);
       if (cancelled()) return;
+      final pool = selected != null && chosen.length == 1 && !runsHelper && ovpnNode == null && plans.first.helperAt < 0
+          ? _poolFor(chosen.first, routing)
+          : null;
       String config(int? xray, {int? awg}) => buildSingBoxConfig(resolved,
+          spares: pool?.spares ?? const [],
+          sparePlans: pool?.sparePlans ?? const [],
+          spareMark: pool?.mark ?? '',
           xrayPort: xray,
           xrayAuth: xrayAuth,
-          options: net,
+          options: _netNow,
           ruleSets: sets,
           apiPort: apiPort,
           apiSecret: apiSecret,
@@ -3804,8 +4067,10 @@ class AppState extends ChangeNotifier {
       // The phone keeps the proxy alone after the tunnel stops; the desktop does it from here. (Not for a chain that only a
       // connection makes.)
       final standby = !isDesktop && net.keepProxy && !_helperChain(chosen)
-          ? _standbyParts(chosen, routing, sets, viaXray ? xrayPortNew : null, resolved: resolved, api: await _helperPort(0))
+          ? _standbyParts(chosen, routing, sets, viaXray ? xrayPortNew : null,
+              resolved: resolved, api: await _helperPort(0), pool: pool)
           : null;
+      if (!handOver()) return;
       if (awgPortNew != null) {
         // kumo-awg has a login on its ports, which the SOCKS outbounds of the group know. (_xrayPort stays empty: the app's own
         // requests go through the proxy like everyone's.)
@@ -3821,7 +4086,7 @@ class AppState extends ChangeNotifier {
           apiSecret: apiSecret,
           systemProxyPort: proxyPort,
           killSwitch: net.killSwitch,
-          keepStandby: standbyServers != null && net.tun,
+          keepStandby: keepStandby,
           holdProxy: isDesktop && net.keepProxy && !net.tun,
           standbyConfig: standby?.config,
           proxyPort: net.proxyPort,
@@ -3851,14 +4116,18 @@ class AppState extends ChangeNotifier {
           apiSecret: apiSecret,
           systemProxyPort: proxyPort,
           killSwitch: net.killSwitch,
-          keepStandby: standbyServers != null && net.tun,
+          keepStandby: keepStandby,
           holdProxy: isDesktop && net.keepProxy && !net.tun,
           standbyConfig: standby?.config,
           standbyXrayConfig: standby?.xrayConfig,
           proxyPort: net.proxyPort,
         );
       } else {
-        await VpnChannel.start(config(null),
+        final text = config(null);
+        _live = pool
+          ?..config = text
+          ..standbyConfig = standby?.config;
+        await VpnChannel.start(text,
             leadConfigs: leadConfigs,
             leadPorts: leadPorts,
             directPrograms: ovpnInterface == null ? const [] : const ['openvpn'],
@@ -3870,7 +4139,7 @@ class AppState extends ChangeNotifier {
             apiSecret: apiSecret,
             systemProxyPort: proxyPort,
             killSwitch: net.killSwitch,
-            keepStandby: standbyServers != null && net.tun,
+            keepStandby: keepStandby,
             holdProxy: isDesktop && net.keepProxy && !net.tun,
             standbyConfig: standby?.config,
             proxyPort: net.proxyPort);
@@ -3887,17 +4156,21 @@ class AppState extends ChangeNotifier {
         }
       }
     } catch (e) {
+      if (cancelled()) return; // the state is that of the disconnect, or of a newer connection
       log('Could not start the connection: $e', level: LogLevel.error, tag: LogTag.connection);
       _show(VpnStatus.stopped);
+    } finally {
+      if (!cancelled()) _preparing = false;
     }
   }
 
   /// Why [port] cannot be listened on at 127.0.0.1, or null when it can: `forbidden` is a port the system keeps for itself (Windows
   /// keeps ranges for Hyper-V, WSL and Docker: "forbidden by its access permissions", 10013; Android and Linux answer EACCES or
   /// EPERM), `busy` is one that another program, or a core left over from the last connection, holds.
-  Future<String?> _portProblem(int port) async {
+  /// ([everywhere]: at every address of the device, as the port for the other devices of the network is.)
+  Future<String?> _portProblem(int port, {bool everywhere = false}) async {
     try {
-      final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
+      final s = await ServerSocket.bind(everywhere ? InternetAddress.anyIPv4 : InternetAddress.loopbackIPv4, port);
       await s.close();
       return null;
     } on SocketException catch (e) {
@@ -3911,12 +4184,12 @@ class AppState extends ChangeNotifier {
   /// The proxy port of the core is moved to a free one when the system forbids it, or (on a computer) another program holds it, once:
   /// the new port is saved and the user is told, so that a connection never fails on a port again and again. (On the phone a busy
   /// port may be the proxy kept running by Kumo itself, so only a forbidden one is moved there.)
-  Future<void> _ensureProxyPort() async {
+  Future<void> _ensureProxyPort(bool Function() cancelled) async {
     if (isDesktop && DesktopVpn.instance.holdsPort(net.proxyPort)) return;
     var problem = await _portProblem(net.proxyPort);
     // The port the user chose is kept when its holder can be closed (see [_freeProxyPort]); only then is another one taken.
     if (problem == 'busy' && isDesktop && await _freeProxyPort()) problem = await _portProblem(net.proxyPort);
-    if (problem == null || (problem == 'busy' && !isDesktop)) return;
+    if (cancelled() || problem == null || (problem == 'busy' && !isDesktop)) return;
     final old = net.proxyPort;
     final random = Random();
     for (var i = 0; i < 60; i++) {
@@ -3928,6 +4201,39 @@ class AppState extends ChangeNotifier {
       return;
     }
   }
+
+  /// True while the port for the other devices of the network cannot be listened on: the connection is then made without it,
+  /// instead of failing.
+  bool _lanOff = false;
+  int? _lanTold;
+
+  /// The settings as this connection can have them (see [_lanOff]).
+  NetOptions get _netNow => _lanOff
+      ? (NetOptions()
+        ..load(net.toJson())
+        ..shareLan = false)
+      : net;
+
+  /// Looks whether the port for the other devices of the network is free, and tells the user (once for a port) when it is not.
+  Future<void> _checkLan() async {
+    _lanOff = false;
+    if (!net.shareLan || net.lanPassword.isEmpty || net.lanPort == net.proxyPort) return;
+    // (Held by Kumo itself, for the proxy that is kept running.)
+    if (standbyUp || (isDesktop && DesktopVpn.instance.holdsPort(net.lanPort))) return;
+    // The core of the last connection may hold it for a moment yet.
+    final until = DateTime.now().add(Duration(milliseconds: isDesktop ? 800 : 3000));
+    while (await _portProblem(net.lanPort, everywhere: true) != null) {
+      if (DateTime.now().isAfter(until)) {
+        _lanOff = true;
+        if (_lanTold != net.lanPort) _notice('lanPortBusy', {'port': net.lanPort});
+        _lanTold = net.lanPort;
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    _lanTold = null;
+  }
+
   /// Set when another program holds the proxy port and the user is asked whether to close it: the home screen shows the question
   /// and answers [PortConflict.answer].
   final portConflict = ValueNotifier<PortConflict?>(null);
@@ -4027,11 +4333,12 @@ class AppState extends ChangeNotifier {
   var _misses = 0;
   var _healthDown = 0;
   var _failingOver = false;
+  var _probing = false;
 
   /// In automatic mode only: checks that traffic still flows. After two failures in a row it
   /// moves to the best other server. A server the user picked is never switched.
   Future<void> _healthTick() async {
-    if (!connected || !net.failover || _failingOver || _preparing) return;
+    if (!connected || !net.failover || _failingOver || _preparing || _probing) return;
     if (selected != null) return;
     // Data that came in since the last check already proves the server works; a probe on top of
     // it would only keep the radio busy.
@@ -4042,13 +4349,19 @@ class AppState extends ChangeNotifier {
       _misses = 0;
       return;
     }
-    final ms = await tunnelDelay(
-        socksPort: _xrayPort,
-        socksAuth: _xrayAuth,
-        proxyPort: net.tun ? null : net.proxyPort,
-        // Longer on a slow network, and never shorter than a few times what this connection measured:
-        // a server that only needs longer must not be given up.
-        timeout: healthTimeout(liveDelay));
+    _probing = true;
+    final int ms;
+    try {
+      ms = await tunnelDelay(
+          socksPort: _xrayPort,
+          socksAuth: _xrayAuth,
+          proxyPort: net.tun ? null : net.proxyPort,
+          // Longer on a slow network, and never shorter than a few times what this connection measured:
+          // a server that only needs longer must not be given up.
+          timeout: healthTimeout(liveDelay));
+    } finally {
+      _probing = false;
+    }
     if (!connected) return;
     if (ms >= 0) {
       _misses = 0;
@@ -4056,7 +4369,9 @@ class AppState extends ChangeNotifier {
     }
     if (++_misses < 2) return;
     _misses = 0;
-    final current = autoPick;
+    // The server the core really uses, when it is known: the best by the pings may be another one.
+    final active = _activeName;
+    final current = (active == null ? null : all.where((c) => c.name == active).firstOrNull) ?? autoPick;
     if (current == null) return;
     current.latencyMs = -1;
     final next = autoPick;
@@ -4122,8 +4437,11 @@ class AppState extends ChangeNotifier {
 
   /// Forgets all ping results.
   void clearTestResults() {
-    for (final c in all) {
+    // (A test that runs would write its results after this.)
+    cancelAllPings();
+    for (final c in _everyConfig) {
       c.latencyMs = null;
+      c.domesticOnly = false;
     }
     tests.clear();
     _save();
@@ -4154,7 +4472,7 @@ class AppState extends ChangeNotifier {
           .getUrl(Uri.parse('https://www.cloudflare.com/cdn-cgi/trace'))
           .timeout(const Duration(seconds: 10));
       final res = await req.close().timeout(const Duration(seconds: 10));
-      final body = await res.transform(utf8.decoder).join();
+      final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 10));
       final map = {
         for (final l in body.split('\n'))
           if (l.contains('=')) l.split('=').first: l.substring(l.indexOf('=') + 1),
@@ -4174,6 +4492,9 @@ class AppState extends ChangeNotifier {
 
   /// The text of a backup file holding the servers, subscriptions and settings.
   Future<String> exportBackup(String password) async {
+    // What was just changed may still be waiting to be written.
+    await flushStore();
+    await flushUsage();
     final payload = jsonEncode({
       'servers': await VpnChannel.readFile(_storeFile) ?? '{}',
       'settings': await VpnChannel.readFile(_settingsFile) ?? '{}',
@@ -4195,6 +4516,8 @@ class AppState extends ChangeNotifier {
       // place stay as they are.
       if (jsonDecode(servers) is! Map || jsonDecode(settings) is! Map) return false;
       if (usage is String && jsonDecode(usage) is! Map) return false;
+      // A save that is waiting would write the old lists over the restored ones.
+      _saveTimer?.cancel();
       await _store(_storeFile, servers, locked: _storeLocked);
       await _store(_settingsFile, settings, locked: _settingsLocked);
       _storeLocked = _settingsLocked = false;
@@ -4203,6 +4526,8 @@ class AppState extends ChangeNotifier {
       }
       collector.configs.clear();
       manual.configs.clear();
+      cleanGroup.configs.clear();
+      vpnGateGroup.configs.clear();
       subscriptions.clear();
       selected = null;
       // The restored numbers replace the current ones, they are not added to them.
@@ -4314,4 +4639,30 @@ Future<List<ProxyConfig>> parseLinksOff(List<String> links, {bool secure = false
   } catch (_) {
     return parseLinks(links, secure: secure);
   }
+}
+
+/// The servers one core can be moved between while it runs (see core/live_switch.dart): the one it was started on first.
+class _LivePool {
+  _LivePool(this.servers, this.plans, this.routing);
+
+  final List<ProxyConfig> servers;
+
+  /// The chain each of them was given.
+  final List<ChainPlan> plans;
+  final ProviderRouting? routing;
+
+  /// Told apart from the servers of every other connection (see `spareMark` of buildSingBoxConfig).
+  final String mark = '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-';
+
+  List<ProxyConfig> get spares => servers.sublist(1);
+  List<ChainPlan> get sparePlans => plans.sublist(1);
+
+  String tagOf(int i) => 'server-$mark$i';
+
+  /// The server in use.
+  late String tag = tagOf(0);
+
+  /// What the core was started with, and what the phone starts the kept proxy with after the tunnel.
+  String config = '';
+  String? standbyConfig;
 }

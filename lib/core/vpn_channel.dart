@@ -282,6 +282,15 @@ class VpnChannel {
     } catch (_) {}
   }
 
+  /// Android: the connection that runs was moved to the server [name] (see live_switch.dart). The notification shows it, and
+  /// [config] is what the tile and the Reconnect button start from now on, [standbyConfig] the proxy kept up after the tunnel.
+  static Future<void> serverSwitched(String name, String config, {String? standbyConfig}) async {
+    if (_win) return;
+    try {
+      await _control.invokeMethod('serverSwitched', {'name': name, 'config': config, 'standbyConfig': standbyConfig});
+    } catch (_) {}
+  }
+
   /// Android: lets the phone warn about a subscription that is nearly out of data or time.
   static Future<void> checkUsage(
       String id, String name, int used, int total, int expire) async {
@@ -367,9 +376,16 @@ class VpnChannel {
     } catch (_) {}
   }
 
-  static Future<void> writeFile(String name, String content) => _win
-      ? DesktopVpn.instance.writeFile(name, content)
-      : _control.invokeMethod('writeFile', {'name': name, 'content': content});
+  static Future<void> writeFile(String name, String content) async {
+    if (erased) return;
+    await (_win
+        ? DesktopVpn.instance.writeFile(name, content)
+        : _control.invokeMethod<void>('writeFile', {'name': name, 'content': content}));
+  }
+
+  /// Everything was erased (see AppState.eraseEverything): nothing is written any more, whoever asks, so that a save that was
+  /// waiting does not bring data back.
+  static bool erased = false;
 
   /// Renames a damaged or unreadable file to `<name>.broken`, so a fresh one can be written
   /// without losing it.

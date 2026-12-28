@@ -139,12 +139,44 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         // The totals the data left is counted from: -1 until the next sample of the core sets them.
         @Volatile private var limitLastTotal = -1L
 
+        /** The app moved the connection that runs to the server [name]: the notification and the usage go by it. */
+        fun serverSwitched(name: String) {
+            val service = live ?: return
+            service.serverNames = listOf(name)
+            service.currentName = name
+            VpnBridge.serverName = name
+            service.refreshNotification()
+        }
+
         /** Sets (or, with stopAt 0 and capLeft < 0, clears) the sleep timer and the daily data cap. */
         fun setLimits(stopAt: Long, capLeft: Long) {
             limitStopAt = stopAt
             limitCapOn = capLeft >= 0
             limitCapLeft = if (capLeft >= 0) capLeft else 0L
             limitLastTotal = -1L
+        }
+
+        /** Called with the totals of the connection that runs (this service's, or OpenVPN's): why it has to end now ("timer" or
+         *  "cap"), or null. Said once: the stop that follows takes a moment, and samples keep coming until then. */
+        fun limitReached(total: Long): String? {
+            val stopAt = limitStopAt
+            var reason: String? = null
+            if (stopAt > 0 && System.currentTimeMillis() >= stopAt) {
+                reason = "timer"
+            } else if (limitCapOn) {
+                val last = limitLastTotal
+                limitLastTotal = total
+                if (last >= 0) {
+                    // A total that went down means the core was started again: what it counts is new.
+                    limitCapLeft -= if (total >= last) total - last else total
+                    if (limitCapLeft <= 0) reason = "cap"
+                }
+            }
+            if (reason != null) {
+                limitStopAt = 0L
+                limitCapOn = false
+            }
+            return reason
         }
 
         // How long a disconnect waits for the core to close before it is shown as done.
@@ -246,6 +278,12 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val intent = if (resume || startIntent?.action == ACTION_CONNECT || startIntent?.action == VpnService.SERVICE_INTERFACE) {
             showForegroundSafely()
             VpnControl.lastStartIntent(this) ?: run {
+                if (proxyMode) {
+                    // Nothing to repeat from here: the proxy that is kept running goes on (ending the service would leave its core
+                    // running with nobody to stop it).
+                    runCatching { showProxyForeground() }
+                    return START_NOT_STICKY
+                }
                 stopForegroundAndSelf()
                 IdleNotification.show(this)
                 return START_NOT_STICKY
@@ -288,6 +326,8 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         showForegroundSafely()
         scope.launch {
             lifecycle.withLock {
+                // Ended while it waited for its turn: the proxy that the stop brought back stays.
+                if (VpnBridge.status != VpnBridge.STARTING) return@withLock
                 // The proxy that was kept running holds the same port: it gives way to the tunnel.
                 if (proxyMode) {
                     shutDown()
@@ -660,24 +700,7 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     /** Called with the totals of the core every second: ends the connection when the sleep timer is out or the
      *  data of today is used up. The app is told why ("timer" or "cap") through the stop reason. */
     private fun checkLimits(total: Long) {
-        val stopAt = limitStopAt
-        if (stopAt > 0 && System.currentTimeMillis() >= stopAt) {
-            limitsReached("timer")
-            return
-        }
-        if (!limitCapOn) return
-        val last = limitLastTotal
-        limitLastTotal = total
-        if (last < 0) return
-        // A total that went down means the core was started again: what it counts is new.
-        limitCapLeft -= if (total >= last) total - last else total
-        if (limitCapLeft <= 0) limitsReached("cap")
-    }
-
-    private fun limitsReached(reason: String) {
-        // Once: the stop below clears them, but samples keep coming until the core is down.
-        limitStopAt = 0L
-        limitCapOn = false
+        val reason = limitReached(total) ?: return
         Log.i(TAG, "a limit is reached: $reason")
         stopReason = reason
         stopVpn()
@@ -809,7 +832,8 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private fun stopVpn() {
         markUp(false) // ended on purpose (or by the system's revoke, or a limit): not to be brought back
-        if (proxyMode) {
+        // (Only the proxy runs. While a connection is being made over it, it is that connection that is ended.)
+        if (proxyMode && VpnBridge.status != VpnBridge.STARTING && VpnBridge.status != VpnBridge.STOPPING) {
             stopProxy()
             return
         }
@@ -824,7 +848,13 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         everStarted = false // the user (or the app) ended it: nothing to guard
         VpnBridge.update(VpnBridge.STOPPING)
         scope.launch {
-            lifecycle.withLock { shutDown(quick = true) }
+            lifecycle.withLock {
+                shutDown(quick = true)
+                if (proxyMode) {
+                    proxyMode = false
+                    VpnBridge.setStandby(false)
+                }
+            }
             // With the proxy kept running the service stays: only the tunnel ends.
             if (standbyPath != null) {
                 runCatching { showProxyForeground() }
@@ -922,19 +952,27 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     /** Go's resolver cannot read Android's DNS settings, so the server name of an Xray configuration is resolved here. */
     private fun resolveXrayConfig(config: JSONObject) {
-        val settings = config.getJSONArray("outbounds").getJSONObject(0).getJSONObject("settings")
-        fun resolve(host: String): String = InetAddress.getByName(host).hostAddress ?: host
-        if (settings.has("address") && settings.has("port")) {
-            settings.put("address", resolve(settings.getString("address")))
-        }
-        // WireGuard: the peers hold "host:port"
-        val peers = settings.optJSONArray("peers")
-        for (i in 0 until (peers?.length() ?: 0)) {
-            val peer = peers!!.getJSONObject(i)
-            val endpoint = peer.optString("endpoint")
-            val colon = endpoint.lastIndexOf(':')
-            if (colon > 0 && !endpoint.startsWith("[")) {
-                peer.put("endpoint", resolve(endpoint.substring(0, colon)) + endpoint.substring(colon))
+        val outbounds = config.getJSONArray("outbounds")
+        // One server: a name that is not found ends the start, with a message that says so. In a chain (the servers of it are
+        // outbounds after the first) the name is left as it is: the server before it may look it up.
+        fun resolve(host: String): String =
+            if (outbounds.length() == 1) InetAddress.getByName(host).hostAddress ?: host
+            else runCatching { InetAddress.getByName(host).hostAddress }.getOrNull() ?: host
+        for (n in 0 until outbounds.length()) {
+            val settings = outbounds.getJSONObject(n).optJSONObject("settings") ?: continue
+            if (settings.has("address") && settings.has("port")) {
+                settings.put("address", resolve(settings.getString("address")))
+            }
+            // WireGuard: the peers hold "host:port"
+            val peers = settings.optJSONArray("peers")
+            for (i in 0 until (peers?.length() ?: 0)) {
+                val peer = peers!!.getJSONObject(i)
+                val endpoint = peer.optString("endpoint")
+                val colon = endpoint.lastIndexOf(':')
+                if (colon > 0 && !endpoint.startsWith("[")) {
+                    val address = resolve(endpoint.substring(0, colon))
+                    peer.put("endpoint", (if (address.contains(':')) "[$address]" else address) + endpoint.substring(colon))
+                }
             }
         }
         // A loopback relay (plain VLESS) carries the real server address on its inbound.
@@ -1122,14 +1160,15 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         runCatching { tunFd?.close() }
         tunFd = null
         // The core stopped by itself while the connection was up (not a stop or a reconnect, which
-        // have another state): with the kill switch on, the traffic must not go out in the open.
-        if (killSwitch && !proxyMode && VpnBridge.status == VpnBridge.STARTED) {
+        // have another state): with the kill switch on, the traffic must not go out in the open, and without it
+        // the screen must not go on saying "connected".
+        if (!proxyMode && VpnBridge.status == VpnBridge.STARTED) {
             scope.launch {
                 lifecycle.withLock {
                     if (VpnBridge.status != VpnBridge.STARTED) return@withLock
                     markUp(false)
                     shutDown()
-                    if (engageBlock()) {
+                    if (killSwitch && engageBlock()) {
                         // Stay up so the block holds until the user acts.
                         VpnBridge.update(VpnBridge.ERROR, "sing-box stopped unexpectedly: internet blocked (kill switch)")
                     } else {

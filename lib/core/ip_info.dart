@@ -242,7 +242,7 @@ Future<DnsLeakResult> runDnsLeakTest(
     final client = _client(proxyPort);
     try {
       final req = await client.getUrl(Uri.parse('http://$name/')).timeout(const Duration(seconds: 6));
-      await (await req.close().timeout(const Duration(seconds: 6))).drain<void>();
+      await (await req.close().timeout(const Duration(seconds: 6))).drain<void>().timeout(const Duration(seconds: 6));
     } catch (_) {
       // only the lookup matters, not the answer
     } finally {

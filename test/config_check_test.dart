@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kumo/core/live_switch.dart';
 import 'package:kumo/core/net_options.dart';
 import 'package:kumo/core/proxy_config.dart';
 import 'package:kumo/core/routing_rules.dart';
@@ -75,6 +76,22 @@ void main() {
 
   test('the automatic group over all of them', () {
     accepted('group', buildSingBoxConfig(servers));
+  }, skip: skip);
+
+  test('one server with others taken along', () {
+    final plain = [for (final s in servers) if (switchesLive(s, 'singbox')) s];
+    expect(plain.length, greaterThan(3));
+    final config = buildSingBoxConfig([plain.first], spares: plain.sublist(1), apiPort: 19090, apiSecret: 'x');
+    accepted('spares', config);
+    accepted('spares-switched', switchedConfig(config, 'server-2'));
+    accepted(
+        'spares-fakeip',
+        buildSingBoxConfig([plain.first],
+            spares: plain.sublist(1), spareMark: 'k1-', options: NetOptions()..tun = true..fakeIp = true, apiPort: 19090, apiSecret: 'x'));
+    accepted(
+        'spares-standby',
+        buildSingBoxConfig([plain.first],
+            spares: plain.sublist(1), spareMark: 'k1-', options: NetOptions()..tun = false, apiPort: 19090, apiSecret: 'x', localLogin: true));
   }, skip: skip);
 
   test('the tunnel, with and without fake addresses and strict DNS', () {

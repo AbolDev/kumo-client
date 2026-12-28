@@ -536,8 +536,11 @@ class WarpController extends ChangeNotifier {
     if (all.isEmpty) throw StateError('no method of the profile fits this version');
     final (servers, active) = await _serversFor(all);
     if (servers.isEmpty || active == null) throw StateError('the profile gave a link that cannot be used');
-    _active = active;
-    _state.setWarpServers(servers, active: active, choose: choose);
+    // Turned off (also while this was being made): what was chosen is kept, the servers stay out of the list.
+    if (enabled) {
+      _active = active;
+      _state.setWarpServers(servers, active: active, choose: choose);
+    }
     await _save();
   }
 

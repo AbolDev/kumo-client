@@ -111,7 +111,8 @@ class SubUpdateJob : JobService() {
                         this, id, sub.optString("name").ifBlank { Uri.parse(url).host ?: "Subscription" },
                         (values["upload"] ?: 0L) + (values["download"] ?: 0L),
                         values["total"] ?: 0L,
-                        values["expire"] ?: 0L,
+                        // (Some providers send milliseconds; the same is done in expirySeconds of sources.dart.)
+                        (values["expire"] ?: 0L).let { if (it > 100_000_000_000L) it / 1000 else it },
                     )
                 }
             } catch (e: javax.net.ssl.SSLException) {
@@ -143,8 +144,9 @@ class SubUpdateJob : JobService() {
         var target = URL(url)
         var conn = target.openConnection() as HttpURLConnection
         try {
-            // With headers of the user's own (a key, a token) a redirect is followed here: the headers
-            // go only to the host the subscription is on, never on to another address.
+            // Redirects are followed here: the system does not follow one from http to https (such a subscription was never
+            // updated in the background), and headers of the user's own (a key, a token) go only to the host the
+            // subscription is on, never on to another address.
             val own = target.host
             var hops = 0
             while (true) {
@@ -152,13 +154,11 @@ class SubUpdateJob : JobService() {
                 conn.readTimeout = 20_000
                 conn.setRequestProperty("User-Agent", agent)
                 conn.setRequestProperty("Accept", "application/json, text/plain, */*")
-                if (extra.isNotEmpty()) {
-                    conn.instanceFollowRedirects = false
-                    if (target.host == own) extra.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-                }
+                conn.instanceFollowRedirects = false
+                if (target.host == own) extra.forEach { (k, v) -> conn.setRequestProperty(k, v) }
                 if (insecure) trustAnyCertificate(conn)
                 val code = conn.responseCode
-                if (extra.isEmpty() || code !in 300..399) break
+                if (code !in 300..399) break
                 val location = conn.getHeaderField("Location") ?: break
                 require(++hops <= 5) { "Too many redirects" }
                 val next = URL(target, location)

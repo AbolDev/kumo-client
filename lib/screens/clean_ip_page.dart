@@ -537,7 +537,7 @@ class _CleanIpPageState extends State<CleanIpPage> {
     try {
       final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['txt', 'csv', 'list'], withData: true);
       final bytes = r?.files.single.bytes;
-      if (bytes == null) return;
+      if (bytes == null || !mounted) return;
       final text = utf8.decode(bytes, allowMalformed: true);
       setState(() => _custom.text = _custom.text.isEmpty ? text : '${_custom.text}\n$text');
     } catch (_) {}

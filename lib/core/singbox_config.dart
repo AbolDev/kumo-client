@@ -435,11 +435,11 @@ Map<String, dynamic> _dnsServer(String address, {String resolver = 'dns-local'})
   final scheme = RegExp(r'^(https|h3|tls|quic|tcp|udp)://').firstMatch(address)?[1];
   if (scheme == null) {
     // "host" or "host:port" is a plain UDP server.
-    final withPort = RegExp(r'^([^:\[\]\s]+):(\d{1,5})$').firstMatch(address);
+    final withPort = RegExp(r'^(\[[0-9A-Fa-f:.]+\]|[^:\[\]\s]+):(\d{1,5})$').firstMatch(address);
     return {
       'type': 'udp',
       'tag': 'dns-remote',
-      'server': withPort?[1] ?? address.replaceAll(RegExp(r'^\[|\]$'), ''),
+      'server': (withPort?[1] ?? address).replaceAll(RegExp(r'^\[|\]$'), ''),
       if (withPort != null) 'server_port': int.parse(withPort[2]!),
       'domain_resolver': resolver,
       'detour': 'proxy',
@@ -574,6 +574,11 @@ class _RuleFields {
 /// With [viaXray] (or a single server that only Xray can carry) the server is reached through the
 /// local SOCKS inbound of Xray ([xrayPort]). [ruleSets] maps rule-set tags to downloaded files;
 /// [apiPort] opens the local control API.
+///
+/// With [spares] (and one server) `proxy` is a `selector` over that server (`server-0`) and them (`server-1` ...), so that the
+/// connection can be moved to another of them while it runs (see live_switch.dart). [sparePlans] are their chains. [spareMark]
+/// is put in those tags (`server-<mark>0`): with fake addresses the core keeps a file, in which it remembers the server a selector
+/// was moved to, by its tag, and it would begin the next connection there. A tag of another connection is not found, and passed over.
 String buildSingBoxConfig(
   List<ProxyConfig> servers, {
   int? xrayPort,
@@ -593,6 +598,9 @@ String buildSingBoxConfig(
   List<int> leadPorts = const [],
   List<XrayAuth?> leadAuths = const [],
   List<HelperUpstream?> leadUpstreams = const [],
+  List<ProxyConfig> spares = const [],
+  List<ChainPlan> sparePlans = const [],
+  String spareMark = '',
 }) {
   assert(servers.isNotEmpty);
   // The AmneziaWG servers of a group on a computer are carried by kumo-awg, one SOCKS port each from [awgPort] on, in the
@@ -769,8 +777,21 @@ String buildSingBoxConfig(
       'version': '5',
       if (xrayAuth != null) ...{'username': xrayAuth.user, 'password': xrayAuth.pass},
     }, 'proxy', carriedAlone(servers.first) ? planOf(0) : ChainPlan.none);
-  } else if (servers.length == 1) {
+  } else if (servers.length == 1 && spares.isEmpty) {
     addServer(servers.first, 'proxy', planOf(0));
+  } else if (servers.length == 1) {
+    outbounds.add({
+      'type': 'selector',
+      'tag': 'proxy',
+      'outbounds': [for (var i = 0; i <= spares.length; i++) 'server-$spareMark$i'],
+      'default': 'server-${spareMark}0',
+      // What is being transferred goes on over the server it began on.
+      'interrupt_exist_connections': false,
+    });
+    addServer(servers.first, 'server-${spareMark}0', planOf(0));
+    for (var i = 0; i < spares.length; i++) {
+      addServer(spares[i], 'server-$spareMark${i + 1}', i < sparePlans.length ? sparePlans[i] : ChainPlan.none);
+    }
   } else {
     final gp = groupPlan;
     if (gp != null) {

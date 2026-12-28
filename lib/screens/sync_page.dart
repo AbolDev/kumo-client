@@ -85,7 +85,8 @@ class _SyncPageState extends State<SyncPage> {
       },
     );
     final code = await server.start();
-    if (!mounted) {
+    // (Closed meanwhile, or tapped twice: one code is shown at a time.)
+    if (!mounted || _server != null) {
       await server.stop();
       return;
     }

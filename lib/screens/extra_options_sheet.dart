@@ -65,7 +65,7 @@ class _ExtraSheetState extends State<_ExtraSheet> {
 
   Future<void> _editJson() async {
     final text = await editJson(context, widget.title, widget.jsonDescription, encodeExtra(_json));
-    if (text == null) return;
+    if (text == null || !mounted) return;
     setState(() {
       _json = parseExtraJson(text) ?? <String, dynamic>{};
       _rev++;

@@ -134,7 +134,7 @@ class OvpnHelper(
         runCatching { management?.send("signal SIGTERM") }
         if (p != null) {
             val ended = runCatching { p.waitFor(1, TimeUnit.SECONDS) }.getOrDefault(false)
-            if (!ended) runCatching { p.destroyForcibly() }
+            if (!ended) runCatching { p.destroyForcibly() }.onFailure { runCatching { p.destroy() } }
         }
         runCatching { management?.close() }
         management = null
