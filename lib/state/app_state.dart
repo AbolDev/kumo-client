@@ -3148,6 +3148,24 @@ class AppState extends ChangeNotifier {
     final group = groups.where((g) => g.configs.contains(c)).firstOrNull;
     if (group != null) await editConfig(group, c, link);
   }
+
+  /// Gives an OpenVPN server another name; its login, its chain and its measured delay stay. An empty name changes nothing.
+  Future<void> renameOvpn(ProxyConfig c, String name) async {
+    final server = c.ovpn;
+    final wanted = name.trim();
+    if (server == null || wanted.isEmpty || wanted == c.name) return;
+    final group = groups.where((g) => g.configs.contains(c)).firstOrNull;
+    if (group == null) return;
+    final at = group.configs.indexOf(c);
+    final link = ovpnLink(server.profile,
+        username: server.username, password: server.password, keyPassword: server.keyPassword, name: wanted);
+    if (!await editConfig(group, c, link) || at >= group.configs.length) return;
+    final renamed = group.configs[at];
+    if (renamed.link != link || c.latencyMs == null) return;
+    renamed.latencyMs = c.latencyMs;
+    notifyListeners();
+  }
+
   // ---------------------------------------------------------------- vpn
 
   /// True from the tap until the start request reached the service.
