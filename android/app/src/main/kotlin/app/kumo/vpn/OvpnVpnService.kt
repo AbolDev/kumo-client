@@ -79,6 +79,12 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
 
     @Volatile private var stopping = false
     @Volatile private var failure: String? = null
+
+    /** This connection was up once (it may be reconnecting now): the kill switch guards it, and the limit on the first connect is over. */
+    @Volatile private var everStarted = false
+
+    /** Counts the connections, so that the start of one that was ended meanwhile does not go on into the next. */
+    @Volatile private var run = 0
     private val tail = ArrayDeque<String>()
 
     private var name = ""
@@ -154,21 +160,25 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
         upstreamPass = intent.getStringExtra(EXTRA_UPSTREAM_PASS)
         stopping = false
         failure = null
-        tail.clear()
+        everStarted = false
+        val current = ++run
+        synchronized(tail) { tail.clear() }
         speedText = null
         lastBytes = null
         plan = Plan()
         VpnBridge.engine = "openvpn"
         VpnBridge.serverName = name
         VpnBridge.update(VpnBridge.STARTING)
-        showForeground()
-        Thread({ startProgram() }, "ovpn-start").start()
+        runCatching { showForeground() }
+        Thread({ startProgram(current) }, "ovpn-start").start()
         return START_NOT_STICKY
     }
 
     // ---- the program -----------------------------------------------------------------
 
-    private fun startProgram() {
+    private fun startProgram(current: Int) {
+        // The user ended it while it was starting: nothing more is started, and what was is ended here.
+        fun ended() = stopping || current != run
         try {
             val exe = File(applicationInfo.nativeLibraryDir, "libopenvpn.so")
             require(exe.exists()) { "ovpn:nobinary" }
@@ -176,6 +186,10 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
             val up = upstreamPath
             if (up != null && upstreamPort > 0) {
                 startUpstream(up)
+                if (ended()) {
+                    if (current == run) stopUpstream()
+                    return
+                }
                 val auth = File(filesDir, "ovpn/socks.pw")
                 auth.writeText("${upstreamUser ?: ""}\n${upstreamPass ?: ""}\n")
                 runCatching { android.system.Os.chmod(auth.path, 384) }
@@ -199,6 +213,15 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
                 "--tmp-dir", cacheDir.path,
             ).directory(filesDir).redirectErrorStream(true).start()
             process = p
+            if (ended()) {
+                p.destroy()
+                if (process === p) process = null
+                if (current == run) {
+                    runCatching { mgmt.close() }
+                    stopUpstream()
+                }
+                return
+            }
             Thread({
                 try {
                     p.inputStream.bufferedReader().forEachLine { remember(it) }
@@ -216,7 +239,8 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
             watchNetwork()
             val me = p
             Handler(Looper.getMainLooper()).postDelayed({
-                if (process === me && !stopping && VpnBridge.status == VpnBridge.STARTING) {
+                // (Not while a connection that was up reconnects.)
+                if (process === me && !stopping && !everStarted && VpnBridge.status == VpnBridge.STARTING) {
                     val lines = lastLines()
                     // The server answered but the secure handshake never ended: the usual sign of a network that cuts OpenVPN.
                     val handshake = lines.contains("TLS: Initial packet") && !lines.contains("Peer Connection Initiated")
@@ -225,6 +249,7 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
             }, 60_000)
         } catch (e: Throwable) {
             Log.e(TAG, "start failed", e)
+            if (ended()) return
             fail(if (e.message?.startsWith("ovpn:") == true) e.message!! else "ovpn:exited|${e.message ?: e}")
         }
     }
@@ -343,7 +368,8 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
     private fun fail(reason: String) {
         if (stopping) return
         stopping = true
-        val wasUp = VpnBridge.status == VpnBridge.STARTED
+        // (Also while it reconnects: its state is "starting" then, and the traffic must not go out in the open.)
+        val wasUp = everStarted
         teardown()
         if (killSwitch && wasUp && engageBlock()) {
             // Stay up: the block holds until the user acts.
@@ -378,13 +404,16 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
     }
 
     private fun teardown() {
+        // The limits belong to the connection that ends.
+        BoxVpnService.setLimits(0L, -1L)
         runCatching { unwatchNetwork() }
         val p = process
         process = null
         runCatching { management?.send("signal SIGTERM") }
         if (p != null) {
             val ended = runCatching { p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
-            if (!ended) runCatching { p.destroyForcibly() }
+            // (destroyForcibly() came with Android 8; before it destroy() is what there is.)
+            if (!ended) runCatching { p.destroyForcibly() }.onFailure { runCatching { p.destroy() } }
         }
         runCatching { management?.close() }
         management = null
@@ -442,7 +471,8 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
     override fun state(name: String, detail: String) {
         when (name) {
             "CONNECTED" -> {
-                if (VpnBridge.status != VpnBridge.STARTED) {
+                if (!stopping && VpnBridge.status != VpnBridge.STARTED) {
+                    everStarted = true
                     VpnBridge.update(VpnBridge.STARTED)
                     refreshNotification()
                 }
@@ -468,6 +498,11 @@ class OvpnVpnService : VpnService(), OvpnManagement.Handler {
         val down = (received - before.first).coerceAtLeast(0) * 1000 / dt
         val up = (sent - before.second).coerceAtLeast(0) * 1000 / dt
         VpnBridge.traffic(up, down, sent, received, name.ifEmpty { "OpenVPN" })
+        // The sleep timer and the daily cap (this runs on the thread that talks to OpenVPN; the stop has one of its own).
+        BoxVpnService.limitReached(sent + received)?.let {
+            stopConnection(it)
+            return
+        }
         if (!showSpeed && !showVolume) return
         val parts = ArrayList<String>()
         if (showSpeed) parts.add("↓ ${speed(down)}   ↑ ${speed(up)}")

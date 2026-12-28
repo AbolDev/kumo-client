@@ -143,8 +143,9 @@ class SubUpdateJob : JobService() {
         var target = URL(url)
         var conn = target.openConnection() as HttpURLConnection
         try {
-            // With headers of the user's own (a key, a token) a redirect is followed here: the headers
-            // go only to the host the subscription is on, never on to another address.
+            // Redirects are followed here: the system does not follow one from http to https (such a subscription was never
+            // updated in the background), and headers of the user's own (a key, a token) go only to the host the
+            // subscription is on, never on to another address.
             val own = target.host
             var hops = 0
             while (true) {
@@ -152,13 +153,11 @@ class SubUpdateJob : JobService() {
                 conn.readTimeout = 20_000
                 conn.setRequestProperty("User-Agent", agent)
                 conn.setRequestProperty("Accept", "application/json, text/plain, */*")
-                if (extra.isNotEmpty()) {
-                    conn.instanceFollowRedirects = false
-                    if (target.host == own) extra.forEach { (k, v) -> conn.setRequestProperty(k, v) }
-                }
+                conn.instanceFollowRedirects = false
+                if (target.host == own) extra.forEach { (k, v) -> conn.setRequestProperty(k, v) }
                 if (insecure) trustAnyCertificate(conn)
                 val code = conn.responseCode
-                if (extra.isEmpty() || code !in 300..399) break
+                if (code !in 300..399) break
                 val location = conn.getHeaderField("Location") ?: break
                 require(++hops <= 5) { "Too many redirects" }
                 val next = URL(target, location)

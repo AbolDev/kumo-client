@@ -17,7 +17,7 @@ class CoreApi {
           .timeout(const Duration(seconds: 3));
       req.headers.set('Authorization', 'Bearer $secret');
       final res = await req.close().timeout(const Duration(seconds: 4));
-      final body = await res.transform(utf8.decoder).join();
+      final body = await res.transform(utf8.decoder).join().timeout(const Duration(seconds: 5));
       return res.statusCode == 200 ? jsonDecode(body) : null;
     } catch (_) {
       return null;
@@ -29,9 +29,10 @@ class CoreApi {
   Future<void> delete(String path) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
     try {
-      final req = await client.deleteUrl(Uri.parse('http://127.0.0.1:$port$path'));
+      final req = await client.deleteUrl(Uri.parse('http://127.0.0.1:$port$path')).timeout(const Duration(seconds: 3));
       req.headers.set('Authorization', 'Bearer $secret');
-      await (await req.close()).drain<void>();
+      final res = await req.close().timeout(const Duration(seconds: 4));
+      await res.drain<void>().timeout(const Duration(seconds: 4));
     } catch (_) {
       // the connection may already be gone
     } finally {

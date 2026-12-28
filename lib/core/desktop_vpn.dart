@@ -282,7 +282,11 @@ class DesktopVpn {
     await _lockDown(path);
   }
 
+  /// Counts the changes of the state: the app counts the totals of the traffic anew after each (see [_watchTraffic]).
+  int _epoch = 0;
+
   void _emit(VpnStatus s, [String? error]) {
+    _epoch++;
     _state = VpnState(s, error == null ? null : explainCoreFailure(stripAnsi(error)));
     _states.add(_state);
   }
@@ -293,12 +297,15 @@ class DesktopVpn {
   final _pids = <int>{};
   File get _pidFile => File('$dataDir${_sep}cores.pid');
 
-  Future<void> _writePids() async {
-    try {
-      await Directory(dataDir).create(recursive: true);
-      await _pidFile.writeAsString(_pids.join(','));
-    } catch (_) {}
-  }
+  Future<void> _pidWrite = Future<void>.value();
+
+  /// One write after the other: two at once could leave a mix of both in the file.
+  Future<void> _writePids() => _pidWrite = _pidWrite.then((_) async {
+        try {
+          await Directory(dataDir).create(recursive: true);
+          await _pidFile.writeAsString(_pids.join(','));
+        } catch (_) {}
+      });
 
   void _track(Process p) {
     _pids.add(p.pid);
@@ -325,7 +332,8 @@ class DesktopVpn {
           }
         } else {
           final r = await Process.run('ps', ['-p', '$id', '-o', 'comm=']);
-          final name = '${r.stdout}'.trim();
+          // (macOS gives the whole path of the program, Linux its name.)
+          final name = '${r.stdout}'.trim().split('/').last;
           if (name == 'kumo-core' || name == 'kumo-xray' || name == 'kumo-awg' || name == 'kumo-dns' || name == 'kumo-slipstream') Process.killPid(id);
         }
       }
@@ -357,35 +365,46 @@ class DesktopVpn {
     final p = await Process.start(_exePath(exe), args, workingDirectory: dataDir);
     if (Platform.isWindows) WinJob.add(p.pid);
     _track(p);
-    void collect(List<int> data) {
-      final text = utf8.decode(data, allowMalformed: true);
-      keepLastWords(output, text);
-      if (!keep) return;
-      for (final line in text.split('\n')) {
-        final entry = coreLogLine(line);
-        if (entry == null) continue;
-        if (_coreLines.length >= 400) _coreLines.removeAt(0);
-        _coreLines.add('${DateTime.now().millisecondsSinceEpoch}|$entry');
-      }
+    void addLine(String line) {
+      final entry = coreLogLine(line);
+      if (entry == null) return;
+      if (_coreLines.length >= 400) _coreLines.removeAt(0);
+      _coreLines.add('${DateTime.now().millisecondsSinceEpoch}|$entry');
     }
 
-    p.stdout.listen(collect, onError: (_) {});
-    p.stderr.listen(collect, onError: (_) {});
+    // What is read ends anywhere, also in the middle of a line or of a character: the rest waits for the next piece.
+    void collect(Stream<List<int>> stream) {
+      var rest = '';
+      stream.transform(const Utf8Decoder(allowMalformed: true)).listen((text) {
+        keepLastWords(output, text);
+        if (!keep) return;
+        final lines = (rest + text).split('\n');
+        rest = lines.removeLast();
+        lines.forEach(addLine);
+      }, onError: (_) {}, onDone: () {
+        if (rest.isNotEmpty) addLine(rest);
+      });
+    }
+
+    collect(p.stdout);
+    collect(p.stderr);
     return p;
   }
 
   Future<bool> _waitHttp(int port, bool Function() abort, Duration limit,
       [String? secret]) async {
+    // A core that takes the connection and never answers must not hold the wait past its limit.
+    const each = Duration(seconds: 2);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 1);
     final end = DateTime.now().add(limit);
     try {
       while (DateTime.now().isBefore(end) && !abort()) {
         try {
           final req = await client.getUrl(
-              Uri.parse('http://127.0.0.1:$port/version'));
+              Uri.parse('http://127.0.0.1:$port/version')).timeout(each);
           if (secret != null) req.headers.set('Authorization', 'Bearer $secret');
-          final res = await req.close();
-          await res.drain<void>();
+          final res = await req.close().timeout(each);
+          await res.drain<void>().timeout(each);
           return true;
         } catch (_) {
           await Future<void>.delayed(const Duration(milliseconds: 80));
@@ -467,8 +486,9 @@ rm -rf "$T"
 ''';
 
   /// Starts the core as root through that script, which stops it again on request. The user is
-  /// asked for the password once (pkexec on Linux, the macOS administrator prompt).
-  Future<Process?> _spawnElevated(String cfgFile, StringBuffer output) async {
+  /// asked for the password once (pkexec on Linux, the macOS administrator prompt). `started` is false when the password
+  /// was not given; on macOS there is no process to hold.
+  Future<({Process? process, bool started})> _spawnElevated(String cfgFile, StringBuffer output) async {
     await _deleteQuietly(_stopFile);
     await _deleteQuietly(_coreLog);
     // What root runs is given in the command itself (the script and the configuration), not read
@@ -493,10 +513,9 @@ rm -rf "$T"
       final r = await Process.run('osascript', ['-e', apple]);
       if (r.exitCode != 0) {
         output.write('${r.stderr}');
-        return null;
+        return (process: null, started: false);
       }
-      _elevated = true;
-      return null; // no handle: the beat below watches the core
+      return (process: null, started: true); // no handle: the beat below watches the core
     }
     final p = await Process.start('pkexec', ['sh', '-c', ...args], workingDirectory: dataDir);
     if (fed) {
@@ -507,8 +526,26 @@ rm -rf "$T"
     p.stderr.listen((d) {
       if (output.length < 4000) output.write(utf8.decode(d, allowMalformed: true));
     }, onError: (_) {});
-    _elevated = true;
-    return p;
+    return (process: p, started: true);
+  }
+
+  /// Ends a core that was started as root for a connection that had been given up meanwhile (the user disconnected while the
+  /// password was asked for): nobody else knows of it.
+  Future<void> _endElevated(Process? wrapper, int api) async {
+    try {
+      await File(_stopFile).writeAsString('stop');
+    } catch (_) {}
+    if (wrapper != null) {
+      await wrapper.exitCode.timeout(const Duration(seconds: 8), onTimeout: () {
+        wrapper.kill();
+        return -1;
+      });
+    } else {
+      // The script looks for the file every 0.2 s (every second on some systems), and then the core closes.
+      await Future<void>.delayed(const Duration(seconds: 2));
+      await _waitClosed(api, const Duration(seconds: 5));
+    }
+    await _deleteQuietly(_stopFile);
   }
 
   Future<void> _deleteQuietly(String path) async {
@@ -544,6 +581,10 @@ rm -rf "$T"
     // What the helpers wrote, and what the core wrote: a core that said nothing is not told with the words of Xray.
     final helperOutput = StringBuffer();
     final output = StringBuffer();
+    // What this call started: a disconnect that came while it was starting could not know of it, so it is ended below.
+    final mine = <Process>[];
+    ({Process? process, bool started})? root;
+    var proxySet = false;
     try {
       await _ready;
       await _settled();
@@ -572,7 +613,10 @@ rm -rf "$T"
       for (final (helperConfig, helperPort, name) in helpers) {
         final file = '$dataDir$_sep$name';
         await _writeConfig(file, helperConfig);
+        if (stale()) return;
         final xray = await _spawn(helperFor(helperConfig), ['run', '-c', file], helperOutput);
+        mine.add(xray);
+        if (stale()) return;
         if (name == 'xray_config.json') {
           _xray = xray;
         } else {
@@ -584,7 +628,6 @@ rm -rf "$T"
           exited = true;
           xrayExit = c;
         });
-        if (stale()) return;
         var listening = false;
         final end = DateTime.now().add(helperStartLimit);
         while (!listening && !exited && !stale() && DateTime.now().isBefore(end)) {
@@ -640,16 +683,24 @@ rm -rf "$T"
       final file = '$dataDir${_sep}active_config.json';
       await _writeConfig(file, jsonEncode(cfg));
 
+      final asRoot = !Platform.isWindows && await _configHasTun(file) && !await _canTunWithoutPrompt();
+      if (stale()) return;
       _elevated = false;
       Process? core;
-      if (!Platform.isWindows && await _configHasTun(file) && !await _canTunWithoutPrompt()) {
-        core = _core = await _spawnElevated(file, output);
-        if (core == null && !_elevated) {
+      if (asRoot) {
+        root = await _spawnElevated(file, output);
+        if (stale()) return;
+        if (!root.started) {
           throw StateError('the password was not given: ${output.toString().trim()}');
         }
+        _elevated = true;
+        core = _core = root.process;
       } else {
         try {
-          core = _core = await _spawn('kumo-core', ['run', '-c', file], output, keep: true);
+          core = await _spawn('kumo-core', ['run', '-c', file], output, keep: true);
+          mine.add(core);
+          if (stale()) return;
+          _core = core;
         } on ProcessException catch (e) {
           throw StateError(coreSpawnProblem(e, _exePath('kumo-core')));
         }
@@ -696,7 +747,13 @@ rm -rf "$T"
       }
       if (systemProxyPort != null) {
         _sysPort = systemProxyPort;
-        proxyIssue.value = !await _proxy.enable(systemProxyPort);
+        proxySet = true;
+        final made = await _proxy.enable(systemProxyPort);
+        if (stale()) return;
+        proxyIssue.value = !made;
+      } else if (_sysPort != null) {
+        // The kill switch had pointed the system proxy at a dead port; this connection does not use the setting.
+        await _releaseProxy();
       }
       if (stale()) return;
       _emit(VpnStatus.started);
@@ -704,7 +761,9 @@ rm -rf "$T"
       if (_elevated && core == null) _beatCore(api, gen);
     } catch (e) {
       if (stale()) return;
-      await _killAll();
+      final kill = _pendingStop = _killAll();
+      await kill;
+      if (stale()) return;
       // Windows: the adapter of the last tunnel may not be gone yet ("create adapter: ... already exists | open
       // existing adapter: not found"): once more, after a moment, with nothing of the first try left running.
       if (!tunRetry && Platform.isWindows && isTunAdapterFailure('$e')) {
@@ -746,6 +805,23 @@ rm -rf "$T"
             noTunIpv6: true);
       }
       _emit(VpnStatus.error, '$e'.replaceFirst('Bad state: ', ''));
+    } finally {
+      final asRoot = root != null && root.started;
+      if (stale() && (mine.isNotEmpty || asRoot || proxySet)) {
+        // The next connection waits for this too (see [_settled]).
+        final before = _pendingStop;
+        final elevated = root;
+        _pendingStop = () async {
+          await Future.wait([
+            for (final p in mine) _end(p),
+            if (asRoot) _endElevated(elevated!.process, apiPort),
+            if (before != null) before.catchError((Object _) {}),
+          ]);
+          // The setting may have been made after the disconnect had taken it away.
+          if (proxySet && _sysPort == null) await _proxy.restore(port: systemProxyPort);
+        }()
+            .catchError((Object _) {});
+      }
     }
   }
 
@@ -753,12 +829,16 @@ rm -rf "$T"
   void _beatCore(int port, int gen) {
     _beat?.cancel();
     var misses = 0;
+    var asking = false;
     _beat = Timer.periodic(const Duration(seconds: 5), (t) async {
       if (gen != _gen) {
         t.cancel();
         return;
       }
+      if (asking) return;
+      asking = true;
       final ok = await _waitHttp(port, () => false, const Duration(seconds: 2), _secret);
+      asking = false;
       misses = ok ? 0 : misses + 1;
       if (misses >= 3 && gen == _gen) {
         t.cancel();
@@ -772,8 +852,12 @@ rm -rf "$T"
 
   void _failed(int gen, String message) {
     if (gen != _gen) return;
-    _gen++;
-    _killAll(keepBlocked: _killSwitch).then((_) => _emit(VpnStatus.error, message));
+    final now = ++_gen;
+    final kill = _pendingStop = _killAll(keepBlocked: _killSwitch);
+    kill.then((_) {
+      // (Not over a connection that was started, or a disconnect that was asked for, in the meantime.)
+      if (now == _gen) _emit(VpnStatus.error, message);
+    });
   }
 
   // ------------------------------------------------------------------ standby proxy
@@ -891,7 +975,14 @@ rm -rf "$T"
       if (xrayConfig != null && xrayPort != null) {
         final file = '$dataDir${_sep}standby_xray.json';
         await _writeConfig(file, xrayConfig);
-        final xray = _sbXray = await _spawn(helperFor(xrayConfig), ['run', '-c', file], helperOutput);
+        if (stale()) return false;
+        final xray = await _spawn(helperFor(xrayConfig), ['run', '-c', file], helperOutput);
+        if (stale()) {
+          // Given up while it was being started: nobody else knows of it.
+          await _end(xray);
+          return false;
+        }
+        _sbXray = xray;
         var exited = false;
         int? xrayExit;
         xray.exitCode.then((c) {
@@ -915,7 +1006,13 @@ rm -rf "$T"
       final cfg = jsonDecode(configJson) as Map<String, dynamic>;
       final held = holdProxy ? await _front(cfg) : null;
       await _writeConfig(file, held == null ? configJson : jsonEncode(cfg));
-      final core = _sbCore = await _spawn('kumo-core', ['run', '-c', file], output, keep: true);
+      if (stale()) return false;
+      final core = await _spawn('kumo-core', ['run', '-c', file], output, keep: true);
+      if (stale()) {
+        await _end(core);
+        return false;
+      }
+      _sbCore = core;
       var exited = false;
       int? exitedWith;
       core.exitCode.then((code) {
@@ -933,7 +1030,11 @@ rm -rf "$T"
             _gen++;
             _stats?.close(force: true);
             _stats = null;
-            _releaseProxy().then((_) => _emit(VpnStatus.error, 'sing-box stopped'));
+            final now = _gen;
+            final release = _pendingStop = _releaseProxy();
+            release.then((_) {
+              if (now == _gen) _emit(VpnStatus.error, 'sing-box stopped');
+            });
           }
         }
       });
@@ -974,7 +1075,16 @@ rm -rf "$T"
     } catch (_) {
       proxyIssue.value = true;
     }
-    if (gen != _gen || _sbCore == null) return false;
+    if (gen != _gen) {
+      // Disconnected meanwhile: the setting may have been made after it had been taken away.
+      if (_sysPort == null) {
+        try {
+          await _proxy.restore(port: systemProxyPort);
+        } catch (_) {}
+      }
+      return false;
+    }
+    if (_sbCore == null) return false;
     _adopted = true;
     _secret = _sbSecret;
     _emit(VpnStatus.started);
@@ -1039,10 +1149,13 @@ rm -rf "$T"
   /// Waits (a while at most) for the teardown of the last connection, so a new connection does not
   /// meet a core that is still dying or a system proxy that is still being put back.
   Future<void> _settled() async {
-    final p = _pendingStop;
-    if (p == null) return;
-    await p.timeout(const Duration(seconds: 15), onTimeout: () {});
-    if (identical(_pendingStop, p)) _pendingStop = null;
+    final end = DateTime.now().add(const Duration(seconds: 15));
+    // (Another teardown may have been added while this one was waited for.)
+    while (_pendingStop != null && DateTime.now().isBefore(end)) {
+      final p = _pendingStop!;
+      await p.timeout(end.difference(DateTime.now()), onTimeout: () {});
+      if (identical(_pendingStop, p)) _pendingStop = null;
+    }
   }
 
   Future<void> _teardown() async {
@@ -1136,6 +1249,7 @@ rm -rf "$T"
   Future<void> _watchTraffic(int port, int gen, {bool standby = false}) async {
     var upTotal = 0, downTotal = 0;
     var failures = 0;
+    var epoch = _epoch;
     bool alive() => standby ? gen == _sbGen && _sbCore != null && !_adopted : gen == _gen;
     // The stream is asked for again when it drops while the connection is still up (a hiccup of the
     // core's API), so the speed and the usage do not stop silently.
@@ -1154,6 +1268,12 @@ rm -rf "$T"
           if (line.trim().isEmpty) continue;
           final j = jsonDecode(line) as Map<String, dynamic>;
           final up = (j['up'] as num).toInt(), down = (j['down'] as num).toInt();
+          if (standby && epoch != _epoch) {
+            // The app starts its count anew at every change of the state: totals that went on would be counted twice.
+            epoch = _epoch;
+            upTotal = 0;
+            downTotal = 0;
+          }
           upTotal += up;
           downTotal += down;
           got = true;
@@ -1229,9 +1349,6 @@ rm -rf "$T"
     return p;
   }
 
-  /// The real delay of the single outbound `proxy` of [configJson] to [url] in ms, -1 on failure:
-  /// a throw-away core with a SOCKS inbound, and two requests over one connection through it (see
-  /// [socksWarmDelay]).
   /// Writes the JSON rule-set [source] as a binary one at [output] with the core program
   /// (`rule-set compile`), written next to it first and moved into place when whole.
   Future<bool> compileRuleSet(String source, String output) async {
@@ -1296,6 +1413,9 @@ rm -rf "$T"
     }
   }
 
+  /// The real delay of the single outbound `proxy` of [configJson] to [url] in ms, -1 on failure:
+  /// a throw-away core with a SOCKS inbound, and two requests over one connection through it (see
+  /// [socksWarmDelay]).
   Future<int> delay(String configJson, String url, int timeoutMs) async =>
       await _withProbeCore(configJson, (port) => socksWarmDelay(port, Uri.parse(url), Duration(milliseconds: timeoutMs))) ?? -1;
 

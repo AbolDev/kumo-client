@@ -367,9 +367,16 @@ class VpnChannel {
     } catch (_) {}
   }
 
-  static Future<void> writeFile(String name, String content) => _win
-      ? DesktopVpn.instance.writeFile(name, content)
-      : _control.invokeMethod('writeFile', {'name': name, 'content': content});
+  static Future<void> writeFile(String name, String content) async {
+    if (erased) return;
+    await (_win
+        ? DesktopVpn.instance.writeFile(name, content)
+        : _control.invokeMethod<void>('writeFile', {'name': name, 'content': content}));
+  }
+
+  /// Everything was erased (see AppState.eraseEverything): nothing is written any more, whoever asks, so that a save that was
+  /// waiting does not bring data back.
+  static bool erased = false;
 
   /// Renames a damaged or unreadable file to `<name>.broken`, so a fresh one can be written
   /// without losing it.

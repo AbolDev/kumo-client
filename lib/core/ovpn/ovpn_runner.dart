@@ -277,7 +277,8 @@ class OvpnRunner {
       }
     });
     for (final stream in [process.stdout, process.stderr]) {
-      stream.transform(utf8.decoder).transform(const LineSplitter()).listen(_remember, onError: (_) {});
+      // (Windows may add words of its own in another encoding: they must not end the reading.)
+      stream.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen(_remember, onError: (_) {});
     }
 
     final done = Completer<String>();

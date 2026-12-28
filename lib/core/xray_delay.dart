@@ -81,8 +81,9 @@ Future<String> _resolved(String json) async {
   try {
     final cfg = jsonDecode(json) as Map<String, dynamic>;
     final outbounds = cfg['outbounds'];
-    if (outbounds is List && outbounds.isNotEmpty && outbounds.first is Map) {
-      final settings = (outbounds.first as Map)['settings'];
+    // Every outbound: in a chain the servers of it come after the first.
+    for (final outbound in outbounds is List ? outbounds.whereType<Map>() : const <Map>[]) {
+      final settings = outbound['settings'];
       if (settings is Map) {
         if (settings['address'] is String && settings.containsKey('port')) {
           settings['address'] = await ip(settings['address'] as String);
@@ -94,7 +95,8 @@ Future<String> _resolved(String json) async {
             final endpoint = peer['endpoint'] as String;
             final colon = endpoint.lastIndexOf(':');
             if (colon > 0 && !endpoint.startsWith('[')) {
-              peer['endpoint'] = (await ip(endpoint.substring(0, colon))) + endpoint.substring(colon);
+              final address = await ip(endpoint.substring(0, colon));
+              peer['endpoint'] = (address.contains(':') ? '[$address]' : address) + endpoint.substring(colon);
             }
           }
         }
