@@ -440,7 +440,7 @@ Future<Fetched> _fetchOnce(
       res = await req.close().timeout(timeout);
       if (!res.isRedirect) break;
       final location = res.headers.value(HttpHeaders.locationHeader);
-      await res.drain<void>();
+      await res.drain<void>().timeout(timeout);
       if (location == null || hop >= 5) throw HttpException('Too many redirects', uri: first);
       final next = uri.resolve(location);
       if (first.scheme == 'https' && next.scheme != 'https') {

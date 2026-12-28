@@ -78,7 +78,7 @@ class _UsagePageState extends State<UsagePage> {
             onPressed: () async {
               // Always asked, whatever the setting for single deletions says: this erases every day at once and
               // cannot be undone.
-              if (await _confirmErase(context)) {
+              if (await _confirmErase(context) && mounted) {
                 setState(() => _picked = null);
                 state.resetUsage();
               }

@@ -1350,6 +1350,10 @@ class AppState extends ChangeNotifier {
     // The proxy kept up without the tunnel is made for one server; with fake addresses the core remembers the server that was
     // picked last, and would begin the next connection with it.
     if (net.keepProxy || net.fakeIp) return const [];
+    // (The hops of a chain are made once for every server: one that starts with the core, such as WARP over WireGuard, would run
+    // many times with the same key.)
+    bool quiet(ChainPlan p) => !p.blocked && p.helperAt < 0 && [...p.entry, ...p.exit].every((h) => switchesLive(h, net.core));
+    if (!quiet(chainPlans([main]).first)) return const [];
     final own = groups.where((g) => g.configs.any((c) => identical(c, main))).firstOrNull;
     List<ProxyConfig> usable(Iterable<ProxyConfig> list) =>
         list.where((c) => !identical(c, main) && c.latencyMs != -1 && switchesLive(c, net.core) && !isDangerous(c)).toList()
@@ -1359,9 +1363,7 @@ class AppState extends ChangeNotifier {
         .followedBy(usable(groups.where((g) => !identical(g, own)).expand((g) => g.configs)))) {
       if (out.length >= spareLimit) break;
       if (!identical(routingFor([c]), routing)) continue;
-      final plan = chainPlans([c]).first;
-      if (plan.blocked || plan.helperAt >= 0) continue;
-      out.add(c);
+      if (quiet(chainPlans([c]).first)) out.add(c);
     }
     return out;
   }
