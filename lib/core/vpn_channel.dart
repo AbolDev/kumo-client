@@ -282,6 +282,15 @@ class VpnChannel {
     } catch (_) {}
   }
 
+  /// Android: the connection that runs was moved to the server [name] (see live_switch.dart). The notification shows it, and
+  /// [config] is what the tile and the Reconnect button start from now on.
+  static Future<void> serverSwitched(String name, String config) async {
+    if (_win) return;
+    try {
+      await _control.invokeMethod('serverSwitched', {'name': name, 'config': config});
+    } catch (_) {}
+  }
+
   /// Android: lets the phone warn about a subscription that is nearly out of data or time.
   static Future<void> checkUsage(
       String id, String name, int used, int total, int expire) async {

@@ -574,6 +574,9 @@ class _RuleFields {
 /// With [viaXray] (or a single server that only Xray can carry) the server is reached through the
 /// local SOCKS inbound of Xray ([xrayPort]). [ruleSets] maps rule-set tags to downloaded files;
 /// [apiPort] opens the local control API.
+///
+/// With [spares] (and one server) `proxy` is a `selector` over that server (`server-0`) and them (`server-1` ...), so that the
+/// connection can be moved to another of them while it runs (see live_switch.dart). [sparePlans] are their chains.
 String buildSingBoxConfig(
   List<ProxyConfig> servers, {
   int? xrayPort,
@@ -593,6 +596,8 @@ String buildSingBoxConfig(
   List<int> leadPorts = const [],
   List<XrayAuth?> leadAuths = const [],
   List<HelperUpstream?> leadUpstreams = const [],
+  List<ProxyConfig> spares = const [],
+  List<ChainPlan> sparePlans = const [],
 }) {
   assert(servers.isNotEmpty);
   // The AmneziaWG servers of a group on a computer are carried by kumo-awg, one SOCKS port each from [awgPort] on, in the
@@ -769,8 +774,21 @@ String buildSingBoxConfig(
       'version': '5',
       if (xrayAuth != null) ...{'username': xrayAuth.user, 'password': xrayAuth.pass},
     }, 'proxy', carriedAlone(servers.first) ? planOf(0) : ChainPlan.none);
-  } else if (servers.length == 1) {
+  } else if (servers.length == 1 && spares.isEmpty) {
     addServer(servers.first, 'proxy', planOf(0));
+  } else if (servers.length == 1) {
+    outbounds.add({
+      'type': 'selector',
+      'tag': 'proxy',
+      'outbounds': [for (var i = 0; i <= spares.length; i++) 'server-$i'],
+      'default': 'server-0',
+      // What is being transferred goes on over the server it began on.
+      'interrupt_exist_connections': false,
+    });
+    addServer(servers.first, 'server-0', planOf(0));
+    for (var i = 0; i < spares.length; i++) {
+      addServer(spares[i], 'server-${i + 1}', i < sparePlans.length ? sparePlans[i] : ChainPlan.none);
+    }
   } else {
     final gp = groupPlan;
     if (gp != null) {

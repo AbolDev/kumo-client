@@ -352,6 +352,18 @@ class KumoActivity : FlutterActivity() {
                 }
                 // The sleep timer and the daily data cap of the connection that runs (the service holds them, so
                 // they work with the screen closed): stopAt in epoch ms (0 = none), capLeft in bytes (< 0 = none).
+                // The connection that runs was moved to another server by the app (no new start): what repeats it follows.
+                "serverSwitched" -> {
+                    val name = call.argument<String>("name").orEmpty()
+                    val config = call.argument<String>("config")
+                    if (!config.isNullOrBlank()) File(filesDir, "active_config.json").writeText(config)
+                    VpnControl.readJson(this, "last_start.json")?.let {
+                        it.put("names", org.json.JSONArray(listOf(name)))
+                        File(filesDir, "last_start.json").writeText(it.toString())
+                    }
+                    BoxVpnService.serverSwitched(name)
+                    result.success(null)
+                }
                 "setLimits" -> {
                     BoxVpnService.setLimits(
                         (call.argument<Number>("stopAt") ?: 0).toLong(),

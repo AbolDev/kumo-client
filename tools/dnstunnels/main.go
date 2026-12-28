@@ -489,11 +489,22 @@ func dialSSHBase(ctx context.Context, s *sshConfig) (net.Conn, error) {
 		if host == "" {
 			host = target
 		}
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
 		fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, host)
-		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-		if err != nil || resp.StatusCode/100 != 2 {
+		br := bufio.NewReader(conn)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+		if err != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("the proxy refused the CONNECT (%v)", err)
+			return nil, fmt.Errorf("the proxy did not answer the CONNECT: %w", err)
+		}
+		if resp.StatusCode/100 != 2 {
+			_ = conn.Close()
+			return nil, fmt.Errorf("the proxy refused the CONNECT (%d)", resp.StatusCode)
+		}
+		_ = conn.SetDeadline(time.Time{})
+		if br.Buffered() > 0 {
+			// An SSH server speaks first: its greeting may have come with the answer of the proxy.
+			conn = &readAhead{Conn: conn, br: br}
 		}
 		return sendPayload(conn, s)
 	case "tls":
@@ -514,6 +525,14 @@ func dialSSHBase(ctx context.Context, s *sshConfig) (net.Conn, error) {
 	}
 	return dialWithPayload(ctx, s, dialNet, target)
 }
+
+// readAhead is a connection whose first bytes were already read into a buffer.
+type readAhead struct {
+	net.Conn
+	br *bufio.Reader
+}
+
+func (r *readAhead) Read(p []byte) (int, error) { return r.br.Read(p) }
 
 func dialWithPayload(ctx context.Context, s *sshConfig, dial func(context.Context, string, string) (net.Conn, error), target string) (net.Conn, error) {
 	conn, err := dial(ctx, "tcp", target)
@@ -640,7 +659,20 @@ func sshDialer(s *sshConfig, base func(context.Context) (net.Conn, error)) (dial
 				if !alive {
 					return
 				}
-				if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+				// A network that went away gives no error, only silence: without a limit the session would stay "alive", and
+				// everything sent through it would wait, until TCP gives up many minutes later.
+				answered := make(chan error, 1)
+				go func() {
+					_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+					answered <- err
+				}()
+				var err error
+				select {
+				case err = <-answered:
+				case <-time.After(45 * time.Second):
+					err = errors.New("no answer")
+				}
+				if err != nil {
 					_ = client.Close()
 					return
 				}

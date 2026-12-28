@@ -139,6 +139,15 @@ class BoxVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         // The totals the data left is counted from: -1 until the next sample of the core sets them.
         @Volatile private var limitLastTotal = -1L
 
+        /** The app moved the connection that runs to the server [name]: the notification and the usage go by it. */
+        fun serverSwitched(name: String) {
+            val service = live ?: return
+            service.serverNames = listOf(name)
+            service.currentName = name
+            VpnBridge.serverName = name
+            service.refreshNotification()
+        }
+
         /** Sets (or, with stopAt 0 and capLeft < 0, clears) the sleep timer and the daily data cap. */
         fun setLimits(stopAt: Long, capLeft: Long) {
             limitStopAt = stopAt

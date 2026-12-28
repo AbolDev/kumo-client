@@ -8,6 +8,7 @@ const extraPortEn = <String, String>{
   'portConflictClose': 'Close it',
   'portConflictOther': 'Use another port',
   'proxyPortFreed': '{name} was closed, and Kumo now uses port {port}.',
+  'lanPortBusy': 'Port {port} is used by another program, so other devices on your network cannot use Kumo now. Choose another port for sharing in the settings.',
 };
 
 const extraPortFa = <String, String>{
@@ -18,6 +19,7 @@ const extraPortFa = <String, String>{
   'portConflictClose': 'ببند',
   'portConflictOther': 'پورت دیگری بگیر',
   'proxyPortFreed': '{name} بسته شد و Kumo حالا از پورت {port} استفاده می‌کند.',
+  'lanPortBusy': 'برنامه‌ی دیگری از پورت {port} استفاده می‌کند، پس دستگاه‌های دیگر شبکه فعلاً نمی‌توانند از Kumo استفاده کنند. در تنظیمات پورت دیگری برای اشتراک‌گذاری انتخاب کنید.',
 };
 
 const extraPortRu = <String, String>{
@@ -28,6 +30,7 @@ const extraPortRu = <String, String>{
   'portConflictClose': 'Закрыть',
   'portConflictOther': 'Взять другой порт',
   'proxyPortFreed': '{name} закрыта, Kumo теперь использует порт {port}.',
+  'lanPortBusy': 'Порт {port} занят другой программой, поэтому другие устройства сети пока не могут пользоваться Kumo. Выберите в настройках другой порт для общего доступа.',
 };
 
 const extraPortVi = <String, String>{
@@ -38,6 +41,7 @@ const extraPortVi = <String, String>{
   'portConflictClose': 'Đóng',
   'portConflictOther': 'Dùng cổng khác',
   'proxyPortFreed': '{name} đã được đóng, Kumo hiện dùng cổng {port}.',
+  'lanPortBusy': 'Cổng {port} đang được chương trình khác dùng nên các thiết bị khác trong mạng chưa thể dùng Kumo. Hãy chọn cổng chia sẻ khác trong phần cài đặt.',
 };
 
 const extraPortZh = <String, String>{
@@ -48,6 +52,7 @@ const extraPortZh = <String, String>{
   'portConflictClose': '关闭',
   'portConflictOther': '使用其他端口',
   'proxyPortFreed': '{name} 已关闭，Kumo 现在使用端口 {port}。',
+  'lanPortBusy': '端口 {port} 正被其他程序占用，网络中的其他设备暂时无法使用 Kumo。请在设置中为共享选择其他端口。',
 };
 
 const extraPortAr = <String, String>{
@@ -58,4 +63,5 @@ const extraPortAr = <String, String>{
   'portConflictClose': 'أغلقه',
   'portConflictOther': 'استخدم منفذًا آخر',
   'proxyPortFreed': 'تم إغلاق {name} ويستخدم Kumo الآن المنفذ {port}.',
+  'lanPortBusy': 'يستخدم برنامج آخر المنفذ {port}، لذلك لا تستطيع أجهزة الشبكة الأخرى استخدام Kumo الآن. اختر منفذًا آخر للمشاركة في الإعدادات.',
 };

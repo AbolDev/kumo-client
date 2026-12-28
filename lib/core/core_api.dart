@@ -26,6 +26,24 @@ class CoreApi {
     }
   }
 
+  /// Sends [body]; true when the core took it.
+  Future<bool> put(String path, Map<String, Object?> body) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    try {
+      final req = await client.putUrl(Uri.parse('http://127.0.0.1:$port$path')).timeout(const Duration(seconds: 3));
+      req.headers.set('Authorization', 'Bearer $secret');
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(body));
+      final res = await req.close().timeout(const Duration(seconds: 4));
+      await res.drain<void>().timeout(const Duration(seconds: 4));
+      return res.statusCode >= 200 && res.statusCode < 300;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<void> delete(String path) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
     try {
