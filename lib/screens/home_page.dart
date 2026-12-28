@@ -2492,7 +2492,7 @@ class _FractionClipper extends CustomClipper<Rect> {
   bool shouldReclip(_FractionClipper old) => old.fraction != fraction;
 }
 
-enum _ConfigAction { edit, share, tcping, realDelay, safety, delete, ovpnLogin, chain }
+enum _ConfigAction { edit, share, tcping, realDelay, safety, delete, ovpnLogin, ovpnRename, chain }
 
 class _ConfigTile extends StatelessWidget {
   const _ConfigTile(
@@ -2523,6 +2523,8 @@ class _ConfigTile extends StatelessWidget {
     switch (a) {
       case _ConfigAction.ovpnLogin:
         await showOvpnLogin(context, state, config);
+      case _ConfigAction.ovpnRename:
+        await showOvpnRename(context, state, config);
       case _ConfigAction.edit:
         final result = await Navigator.push<String>(
           context,
@@ -2644,11 +2646,16 @@ class _ConfigTile extends StatelessWidget {
                 onSelected: (a) => _onAction(context, a),
                 itemBuilder: (menu) => [
                   // An OpenVPN server has a login to change instead of a link to edit, and no tests.
-                  if (config.isOpenVpn)
+                  if (config.isOpenVpn) ...[
+                    PopupMenuItem(
+                        key: const ValueKey('menu-ovpn-rename'),
+                        enabled: !(locked && selected),
+                        value: _ConfigAction.ovpnRename,
+                        child: _MenuRow(Icons.edit, tr(context, 'ovpnRename'))),
                     PopupMenuItem(
                         value: _ConfigAction.ovpnLogin,
-                        child: _MenuRow(Icons.key, tr(context, 'ovpnLogin')))
-                  else
+                        child: _MenuRow(Icons.key, tr(context, 'ovpnLogin'))),
+                  ] else
                     PopupMenuItem(
                         enabled: !(locked && selected),
                         value: _ConfigAction.edit,

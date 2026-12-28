@@ -8,7 +8,7 @@ import '../core/proxy_config.dart';
 import '../l10n/extra.dart';
 import '../l10n/strings.dart';
 import '../state/app_state.dart';
-import 'prompt_dialog.dart' show showConfirm, showForm, PromptField;
+import 'prompt_dialog.dart' show showConfirm, showForm, showPrompt, PromptField;
 
 /// Asks for the user name and password of an OpenVPN server (and the passphrase of its private key
 /// when it has one) and gives them to [state]. With [connect], the connection is tried again after.
@@ -39,6 +39,20 @@ Future<void> showOvpnLogin(BuildContext context, AppState state, ProxyConfig con
   await state.setOvpnLogin(config, username: u, password: p, keyPassword: k.isEmpty ? null : k);
   if (connect) await state.toggle();
 }
+
+/// Asks for a new name for an OpenVPN server (its link is no text to edit by hand, so it has no edit page).
+Future<void> showOvpnRename(BuildContext context, AppState state, ProxyConfig config) async {
+  final name = await showPrompt(
+    context,
+    title: tr(context, 'ovpnRename'),
+    label: S.of(context).subscriptionName,
+    icon: Icons.edit_outlined,
+    initial: config.name,
+    confirm: S.of(context).save,
+  );
+  if (name != null) await state.renameOvpn(config, name);
+}
+
 /// Asks whether the program that holds the proxy port may be closed ([AppState.portConflict]).
 class PortConflictHost extends StatefulWidget {
   const PortConflictHost({super.key, required this.state, required this.child});
