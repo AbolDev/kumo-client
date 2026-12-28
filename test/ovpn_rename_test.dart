@@ -27,9 +27,6 @@ MIIBfake
 
 ProxyConfig _server() => parseLink(ovpnLink(parseOvpn(_conf), username: 'al ice', password: 'p&ss=1', name: 'Old'))!;
 
-/// The menu of the server with this name.
-Finder _menu(String name) => find.descendant(
-    of: find.ancestor(of: find.textContaining(name), matching: find.byType(ListTile)).first, matching: find.byIcon(Icons.more_vert));
 
 void main() {
   late Directory dir;
@@ -98,7 +95,11 @@ void main() {
         home: HomePage(state: s),
       ));
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(_menu('Old').last);
+      // Opens the group the server is in and scrolls to it (the row is tinted for three seconds).
+      s.locate(c);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.tap(find.descendant(of: find.byKey(ValueKey(c.link)), matching: find.byIcon(Icons.more_vert)).last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       return s;
