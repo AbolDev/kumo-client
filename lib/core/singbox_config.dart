@@ -435,11 +435,11 @@ Map<String, dynamic> _dnsServer(String address, {String resolver = 'dns-local'})
   final scheme = RegExp(r'^(https|h3|tls|quic|tcp|udp)://').firstMatch(address)?[1];
   if (scheme == null) {
     // "host" or "host:port" is a plain UDP server.
-    final withPort = RegExp(r'^([^:\[\]\s]+):(\d{1,5})$').firstMatch(address);
+    final withPort = RegExp(r'^(\[[0-9A-Fa-f:.]+\]|[^:\[\]\s]+):(\d{1,5})$').firstMatch(address);
     return {
       'type': 'udp',
       'tag': 'dns-remote',
-      'server': withPort?[1] ?? address.replaceAll(RegExp(r'^\[|\]$'), ''),
+      'server': (withPort?[1] ?? address).replaceAll(RegExp(r'^\[|\]$'), ''),
       if (withPort != null) 'server_port': int.parse(withPort[2]!),
       'domain_resolver': resolver,
       'detour': 'proxy',
