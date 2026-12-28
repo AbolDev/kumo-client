@@ -996,9 +996,9 @@ class AppState extends ChangeNotifier {
       final before = vpn.status;
       // One of the servers taken along (see [_spareServers]) was refused by the core, which then does not start at all: the
       // connection is made again with the chosen server alone, and so are the next ones.
-      if (s.status == VpnStatus.error && before == VpnStatus.starting && _live.length > 1 && refusedServer(s.error ?? '')) {
+      if (s.status == VpnStatus.error && before == VpnStatus.starting && _live != null && refusedServer(s.error ?? '')) {
         log('The core refused one of the servers taken along (${s.error}); connecting without them', tag: LogTag.connection);
-        _live = const [];
+        _live = null;
         _sparesRefused = true;
         _preparing = false;
         _show(VpnStatus.stopped);
@@ -1334,12 +1334,11 @@ class AppState extends ChangeNotifier {
 
   // ---------------------------------------------------------------- changing the server while connected (see live_switch.dart)
 
-  /// The servers the running core has behind its selector, `server-0` first, each with the chain it was given; empty when the
-  /// connection can only be changed by making it again.
-  List<({ProxyConfig server, String plan})> _live = const [];
-  String _liveTag = '';
-  String _liveConfig = '';
-  ProviderRouting? _liveRouting;
+  /// The servers the core of the connection can be moved between; null when it can only be changed by making it again.
+  _LivePool? _live;
+
+  /// The same of the core that keeps the proxy up on a computer. It is [_live] itself when that core is the connection.
+  _LivePool? _standbyLive;
   bool _sparesRefused = false;
   Future<void> _liveTurn = Future.value();
 
@@ -1347,9 +1346,6 @@ class AppState extends ChangeNotifier {
   /// rest, the fastest first. None when something of the connection depends on its server.
   List<ProxyConfig> _spareServers(ProxyConfig main, ProviderRouting? routing) {
     if (!restartOnChange || _sparesRefused || !switchesLive(main, net.core)) return const [];
-    // The proxy kept up without the tunnel is made for one server; with fake addresses the core remembers the server that was
-    // picked last, and would begin the next connection with it.
-    if (net.keepProxy || net.fakeIp) return const [];
     // (The hops of a chain are made once for every server: one that starts with the core, such as WARP over WireGuard, would run
     // many times with the same key.)
     bool quiet(ChainPlan p) => !p.blocked && p.helperAt < 0 && [...p.entry, ...p.exit].every((h) => switchesLive(h, net.core));
@@ -1368,6 +1364,22 @@ class AppState extends ChangeNotifier {
     return out;
   }
 
+  /// The servers a core started for [main] can be moved between, or null when it is to have that one alone.
+  _LivePool? _poolFor(ProxyConfig main, ProviderRouting? routing) {
+    final spares = _spareServers(main, routing);
+    return spares.isEmpty
+        ? null
+        : _LivePool([main, ...spares], [for (final c in [main, ...spares]) chainPlans([c]).first], routing);
+  }
+
+  /// The tag of [pick] in [pool], or null when it is not there as it is now (its link, its chain, the rules it brings).
+  String? _tagIn(_LivePool? pool, ProxyConfig pick) {
+    if (pool == null || !switchesLive(pick, net.core) || !identical(routingFor([pick]), pool.routing)) return null;
+    final i = pool.servers.indexWhere((c) => identical(c, pick) || c.link == pick.link);
+    if (i < 0 || chainPlans([pick]).first.signature != pool.plans[i].signature) return null;
+    return pool.tagOf(i);
+  }
+
   /// Moves the running connection to [pick] without ending it. False when the core does not have that server (as it is now).
   Future<bool> _switchLive(ProxyConfig pick) {
     final run = _liveTurn.then((_) => _switchLiveNow(pick)); // one at a time: the last one picked is the one that stays
@@ -1378,39 +1390,63 @@ class AppState extends ChangeNotifier {
   Future<bool> _switchLiveNow(ProxyConfig pick) async {
     if (!identical(selected, pick)) return true;
     final id = _startId;
-    final i = _live.indexWhere((e) => identical(e.server, pick) || e.server.link == pick.link);
+    final pool = _live;
     final core = api;
-    if (i < 0 || core == null) return false;
-    if (!switchesLive(pick, net.core) ||
-        !identical(routingFor([pick]), _liveRouting) ||
-        chainPlans([pick]).first.signature != _live[i].plan) {
-      return false;
+    final tag = _tagIn(pool, pick);
+    if (pool == null || core == null || tag == null) return false;
+    // On a computer the proxy can be kept by a core of its own beside the tunnel: it is moved too, or neither is.
+    final kept = _standbyLive;
+    final adopted = identical(pool, kept);
+    if (isDesktop && standbyUp && !adopted) {
+      final keptTag = _tagIn(kept, pick);
+      if (kept == null || keptTag == null) return false;
+      if (!await _move(kept, CoreApi(_standbyApi, _standbySecret ?? ''), keptTag, id)) return false;
+      _standbyMoved(pick);
     }
-    final tag = 'server-$i';
-    final old = _liveTag;
-    if (tag == old) return true;
-    if (!await core.put('/proxies/proxy', {'name': tag})) return false;
-    if (id != _startId || !connected) return true;
-    _liveTag = tag;
+    final same = pool.tag == tag;
+    if (!await _move(pool, core, tag, id)) return false;
+    if (adopted) _standbyMoved(pick);
+    if (same || id != _startId || !connected) return true;
     log('Switched to ${pick.name} (${pick.label}) without disconnecting', level: LogLevel.info, tag: LogTag.connection);
     liveDelay = null;
     notifyListeners();
-    unawaited(VpnChannel.serverSwitched(pick.name, switchedConfig(_liveConfig, tag)));
-    unawaited(_dropQuiet(core, old, id));
+    if (!isDesktop) {
+      final standby = pool.standbyConfig;
+      unawaited(VpnChannel.serverSwitched(pick.name, switchedConfig(pool.config, tag),
+          standbyConfig: standby == null ? null : switchedConfig(standby, tag)));
+    }
     if (measurePing) unawaited(_measureLive());
+    return true;
+  }
+
+  /// The core that keeps the proxy is on [pick] now: it is left alone (or becomes the connection) as if it had begun there.
+  void _standbyMoved(ProxyConfig pick) {
+    _standbyChosen = [pick];
+    _standbyAuto = false;
+    _standbyKey = _standbyKeyOf([pick], routingFor([pick]));
+  }
+
+  /// Tells [core] to use the server [tag] of [pool].
+  Future<bool> _move(_LivePool pool, CoreApi core, String tag, int id) async {
+    final old = pool.tag;
+    if (old == tag) return true;
+    if (!await core.put('/proxies/proxy', {'name': tag})) return false;
+    pool.tag = tag;
+    unawaited(_dropQuiet(core, pool, old, id));
     return true;
   }
 
   /// Ends the connections that stay on the server [tag], which was left, and carry nothing for some seconds: an app that waits on
   /// one of a server that died begins again at once, while a download goes on to its end.
-  Future<void> _dropQuiet(CoreApi core, String tag, int id) async {
+  Future<void> _dropQuiet(CoreApi core, _LivePool pool, String tag, int id) async {
     final before = carriedBy(await core.get('/connections'), tag);
     if (before.isEmpty) return;
     await Future<void>.delayed(const Duration(seconds: 5));
-    if (id != _startId || !connected || _liveTag == tag) return;
+    bool over() => id != _startId || !connected || pool.tag == tag;
+    if (over()) return;
     final after = carriedBy(await core.get('/connections'), tag);
     for (final e in after.entries) {
-      if (id != _startId || _liveTag == tag) return;
+      if (over()) return;
       if (before[e.key] == e.value) await core.delete('/connections/${e.key}');
     }
   }
@@ -3427,6 +3463,9 @@ class AppState extends ChangeNotifier {
   // programs that use it), and a connection can even be made of it.
   String? _standbyKey;
   List<ProxyConfig>? _standbyChosen;
+
+  /// Whether those are the servers of the automatic mode (and not one that was picked by hand).
+  bool _standbyAuto = false;
   int? _standbyXrayPort;
   int _standbyApi = 0;
   XrayAuth? _standbyXrayAuth;
@@ -3465,7 +3504,8 @@ class AppState extends ChangeNotifier {
     try {
       // In automatic mode the servers the core already runs are kept, so the order of the latest
       // pings does not restart it.
-      final chosen = selected == null ? (_standbyServers ?? _chosenServers()) : _chosenServers();
+      final auto = selected == null;
+      final chosen = (auto && _standbyAuto ? _standbyServers : null) ?? _chosenServers();
       if (chosen.any((c) => c.isOpenVpn)) {
         await VpnChannel.stopStandby();
         return;
@@ -3500,19 +3540,32 @@ class AppState extends ChangeNotifier {
       // (Or AmneziaWG servers in a group: kumo-awg takes the port and the ones after it.)
       final awgGroup = _awgGroupOf(chosen);
       final xrayPort = viaXray || awgGroup.isNotEmpty ? await _helperPort(awgGroup.length) : null;
-      final parts = _standbyParts(chosen, routing, sets, xrayPort,
-          resolved: await _resolveAhead(chosen), api: await _helperPort(0));
+      final resolved = await _resolveAhead(chosen);
+      // On a computer this core goes on beside a tunnel, or becomes the connection: it takes the other servers along too.
+      var pool = isDesktop && selected != null && chosen.length == 1 && xrayPort == null ? _poolFor(chosen.first, routing) : null;
+      var parts = _standbyParts(chosen, routing, sets, xrayPort, resolved: resolved, api: await _helperPort(0), pool: pool);
       // Something changed while this was being prepared.
       if (!net.keepProxy || !_idle || _preparing) return;
-      final ok = await VpnChannel.startStandby(parts.config,
+      Future<bool> start() => VpnChannel.startStandby(parts.config,
           xrayConfig: parts.xrayConfig,
           xrayPort: xrayPort,
           apiPort: parts.api,
           apiSecret: parts.secret,
           proxyPort: net.proxyPort);
+      var ok = await start();
+      if (!ok && pool != null) {
+        // One of the other servers may be what the core refused: once more with the chosen one alone.
+        pool = null;
+        parts = _standbyParts(chosen, routing, sets, xrayPort, resolved: resolved, api: await _helperPort(0));
+        if (!net.keepProxy || !_idle || _preparing) return;
+        ok = await start();
+        if (ok) _sparesRefused = true;
+      }
+      _standbyLive = ok ? pool : null;
       if (ok) {
         _standbyKey = key;
         _standbyChosen = chosen;
+        _standbyAuto = auto;
         // (The ports of a group of AmneziaWG servers are not a SOCKS port to send the app's own requests through.)
         _standbyXrayPort = viaXray ? xrayPort : null;
         _standbyXrayAuth = viaXray ? parts.xrayAuth : null;
@@ -3663,7 +3716,7 @@ class AppState extends ChangeNotifier {
   /// the tunnel, the kill switch and the system proxy, with the login when one is set.
   ({String config, String? xrayConfig, int api, String secret, XrayAuth? xrayAuth}) _standbyParts(List<ProxyConfig> chosen,
       ProviderRouting? routing, Map<String, String> sets, int? xrayPort,
-      {List<ProxyConfig>? resolved, int? api}) {
+      {List<ProxyConfig>? resolved, int? api, _LivePool? pool}) {
     final o = NetOptions()
       ..load(net.toJson())
       ..tun = false
@@ -3680,6 +3733,9 @@ class AppState extends ChangeNotifier {
     final secret = _randomSecret();
     final xrayAuth = viaHelper ? _newXrayAuth() : null;
     final config = buildSingBoxConfig(resolved ?? chosen,
+        spares: pool?.spares ?? const [],
+        sparePlans: pool?.sparePlans ?? const [],
+        spareMark: pool?.mark ?? '',
         xrayPort: xrayPort,
         xrayAuth: xrayAuth,
         options: o,
@@ -3773,13 +3829,14 @@ class AppState extends ChangeNotifier {
     }
     // With the proxy kept running, the connection goes on the servers that core already runs.
     final standbyServers = isDesktop && net.keepProxy ? _standbyServers : null;
-    var chosen = standbyServers != null && selected == null ? standbyServers : _chosenServers();
+    final keptGroup = selected == null && _standbyAuto ? standbyServers : null;
+    var chosen = keptGroup ?? _chosenServers();
     // Automatic mode: the group is ordered by pings that may be old, and the core dials the first server of
     // it until its own test answers. The servers are tried with a TCP connect first (at the same time as the
     // permission of the system is asked for), and the ones that answer are put first.
     final prepared = VpnChannel.prepare();
     List<ProxyConfig>? racedResolved;
-    if (selected == null && standbyServers == null && chosen.length > 1) {
+    if (selected == null && keptGroup == null && chosen.length > 1) {
       final raced = await raceGroup(chosen, await _resolveAhead(chosen));
       if (cancelled()) return;
       chosen = raced.group;
@@ -3816,10 +3873,13 @@ class AppState extends ChangeNotifier {
     _xrayPort = null;
     _xrayAuth = null;
     _activeName = null;
-    _live = const [];
+    _live = null;
     _groupNames = chosen.length > 1 ? [for (final c in chosen) if (c.canSingBox || c.viaAwgHelper) c.name] : const [];
     try {
       final routing = routingFor(chosen);
+      // The core that keeps the proxy stays beside the tunnel only while it is on the same server with the same settings. Else the
+      // tunnel's core takes the proxy over: what uses it would go on over the server that was left.
+      final keepStandby = standbyServers != null && net.tun && _standbyKeyOf(chosen, routing) == _standbyKey;
       // In the proxy mode the core that already runs the proxy becomes the connection: nothing is
       // restarted, so what goes through it is not cut. (A login cannot be used here: the system
       // proxy has none.)
@@ -3835,6 +3895,7 @@ class AppState extends ChangeNotifier {
           _xrayAuth = _standbyXrayAuth;
           apiPort = _standbyApi;
           apiSecret = _standbySecret ?? '';
+          _live = _standbyLive;
           return;
         }
       }
@@ -3972,13 +4033,13 @@ class AppState extends ChangeNotifier {
       // The names of the chosen servers are looked up first (encrypted DNS, then the system's).
       final resolved = racedResolved ?? await _resolveAhead(chosen);
       if (cancelled()) return;
-      final spares = chosen.length == 1 && !runsHelper && ovpnNode == null && plans.first.helperAt < 0
-          ? _spareServers(chosen.first, routing)
-          : const <ProxyConfig>[];
-      final sparePlans = [for (final c in spares) chainPlans([c]).first];
+      final pool = selected != null && chosen.length == 1 && !runsHelper && ovpnNode == null && plans.first.helperAt < 0
+          ? _poolFor(chosen.first, routing)
+          : null;
       String config(int? xray, {int? awg}) => buildSingBoxConfig(resolved,
-          spares: spares,
-          sparePlans: sparePlans,
+          spares: pool?.spares ?? const [],
+          sparePlans: pool?.sparePlans ?? const [],
+          spareMark: pool?.mark ?? '',
           xrayPort: xray,
           xrayAuth: xrayAuth,
           options: _netNow,
@@ -4006,7 +4067,8 @@ class AppState extends ChangeNotifier {
       // The phone keeps the proxy alone after the tunnel stops; the desktop does it from here. (Not for a chain that only a
       // connection makes.)
       final standby = !isDesktop && net.keepProxy && !_helperChain(chosen)
-          ? _standbyParts(chosen, routing, sets, viaXray ? xrayPortNew : null, resolved: resolved, api: await _helperPort(0))
+          ? _standbyParts(chosen, routing, sets, viaXray ? xrayPortNew : null,
+              resolved: resolved, api: await _helperPort(0), pool: pool)
           : null;
       if (!handOver()) return;
       if (awgPortNew != null) {
@@ -4024,7 +4086,7 @@ class AppState extends ChangeNotifier {
           apiSecret: apiSecret,
           systemProxyPort: proxyPort,
           killSwitch: net.killSwitch,
-          keepStandby: standbyServers != null && net.tun,
+          keepStandby: keepStandby,
           holdProxy: isDesktop && net.keepProxy && !net.tun,
           standbyConfig: standby?.config,
           proxyPort: net.proxyPort,
@@ -4054,7 +4116,7 @@ class AppState extends ChangeNotifier {
           apiSecret: apiSecret,
           systemProxyPort: proxyPort,
           killSwitch: net.killSwitch,
-          keepStandby: standbyServers != null && net.tun,
+          keepStandby: keepStandby,
           holdProxy: isDesktop && net.keepProxy && !net.tun,
           standbyConfig: standby?.config,
           standbyXrayConfig: standby?.xrayConfig,
@@ -4062,15 +4124,9 @@ class AppState extends ChangeNotifier {
         );
       } else {
         final text = config(null);
-        if (spares.isNotEmpty) {
-          _live = [
-            (server: chosen.first, plan: plans.first.signature),
-            for (var i = 0; i < spares.length; i++) (server: spares[i], plan: sparePlans[i].signature),
-          ];
-          _liveTag = 'server-0';
-          _liveConfig = text;
-          _liveRouting = routing;
-        }
+        _live = pool
+          ?..config = text
+          ..standbyConfig = standby?.config;
         await VpnChannel.start(text,
             leadConfigs: leadConfigs,
             leadPorts: leadPorts,
@@ -4083,7 +4139,7 @@ class AppState extends ChangeNotifier {
             apiSecret: apiSecret,
             systemProxyPort: proxyPort,
             killSwitch: net.killSwitch,
-            keepStandby: standbyServers != null && net.tun,
+            keepStandby: keepStandby,
             holdProxy: isDesktop && net.keepProxy && !net.tun,
             standbyConfig: standby?.config,
             proxyPort: net.proxyPort);
@@ -4583,4 +4639,30 @@ Future<List<ProxyConfig>> parseLinksOff(List<String> links, {bool secure = false
   } catch (_) {
     return parseLinks(links, secure: secure);
   }
+}
+
+/// The servers one core can be moved between while it runs (see core/live_switch.dart): the one it was started on first.
+class _LivePool {
+  _LivePool(this.servers, this.plans, this.routing);
+
+  final List<ProxyConfig> servers;
+
+  /// The chain each of them was given.
+  final List<ChainPlan> plans;
+  final ProviderRouting? routing;
+
+  /// Told apart from the servers of every other connection (see `spareMark` of buildSingBoxConfig).
+  final String mark = '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-';
+
+  List<ProxyConfig> get spares => servers.sublist(1);
+  List<ChainPlan> get sparePlans => plans.sublist(1);
+
+  String tagOf(int i) => 'server-$mark$i';
+
+  /// The server in use.
+  late String tag = tagOf(0);
+
+  /// What the core was started with, and what the phone starts the kept proxy with after the tunnel.
+  String config = '';
+  String? standbyConfig;
 }

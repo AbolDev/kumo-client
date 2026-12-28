@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kumo/core/live_switch.dart';
+import 'package:kumo/core/net_options.dart';
 import 'package:kumo/core/proxy_config.dart';
 import 'package:kumo/core/singbox_config.dart';
 
@@ -32,6 +33,23 @@ void main() {
     expect(group['interrupt_exist_connections'], false);
     expect(outs.firstWhere((o) => o['tag'] == 'server-0')['server'], 'a.example.com');
     expect(outs.firstWhere((o) => o['tag'] == 'server-2')['server'], 'c.example.com');
+  });
+
+  test('the tags of a connection can be marked, with fake addresses and without the tunnel', () {
+    final spares = servers.sublist(1);
+    final fake = jsonDecode(buildSingBoxConfig([servers.first],
+        spares: spares, spareMark: 'k1-', options: NetOptions()..tun = true..fakeIp = true, apiPort: 19090, apiSecret: 'x')) as Map;
+    expect(fake['experimental']['cache_file']['enabled'], isTrue);
+    final proxyOnly = buildSingBoxConfig([servers.first],
+        spares: spares, spareMark: 'k1-', options: NetOptions()..tun = false, apiPort: 19090, apiSecret: 'x', localLogin: true);
+    for (final config in [jsonEncode(fake), proxyOnly]) {
+      final group = _outs(config).first;
+      expect(group['outbounds'], ['server-k1-0', 'server-k1-1', 'server-k1-2']);
+      expect(group['default'], 'server-k1-0');
+      expect(_outs(switchedConfig(config, 'server-k1-2')).first['default'], 'server-k1-2');
+      // A tag another connection used is not one of this one.
+      expect(switchedConfig(config, 'server-2'), config);
+    }
   });
 
   test('the saved configuration starts on the server the connection was moved to', () {

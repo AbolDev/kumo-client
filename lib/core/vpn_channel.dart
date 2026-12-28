@@ -283,11 +283,11 @@ class VpnChannel {
   }
 
   /// Android: the connection that runs was moved to the server [name] (see live_switch.dart). The notification shows it, and
-  /// [config] is what the tile and the Reconnect button start from now on.
-  static Future<void> serverSwitched(String name, String config) async {
+  /// [config] is what the tile and the Reconnect button start from now on, [standbyConfig] the proxy kept up after the tunnel.
+  static Future<void> serverSwitched(String name, String config, {String? standbyConfig}) async {
     if (_win) return;
     try {
-      await _control.invokeMethod('serverSwitched', {'name': name, 'config': config});
+      await _control.invokeMethod('serverSwitched', {'name': name, 'config': config, 'standbyConfig': standbyConfig});
     } catch (_) {}
   }
 

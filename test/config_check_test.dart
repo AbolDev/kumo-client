@@ -84,6 +84,14 @@ void main() {
     final config = buildSingBoxConfig([plain.first], spares: plain.sublist(1), apiPort: 19090, apiSecret: 'x');
     accepted('spares', config);
     accepted('spares-switched', switchedConfig(config, 'server-2'));
+    accepted(
+        'spares-fakeip',
+        buildSingBoxConfig([plain.first],
+            spares: plain.sublist(1), spareMark: 'k1-', options: NetOptions()..tun = true..fakeIp = true, apiPort: 19090, apiSecret: 'x'));
+    accepted(
+        'spares-standby',
+        buildSingBoxConfig([plain.first],
+            spares: plain.sublist(1), spareMark: 'k1-', options: NetOptions()..tun = false, apiPort: 19090, apiSecret: 'x', localLogin: true));
   }, skip: skip);
 
   test('the tunnel, with and without fake addresses and strict DNS', () {

@@ -357,6 +357,9 @@ class KumoActivity : FlutterActivity() {
                     val name = call.argument<String>("name").orEmpty()
                     val config = call.argument<String>("config")
                     if (!config.isNullOrBlank()) File(filesDir, "active_config.json").writeText(config)
+                    // The proxy that is kept up starts from this file when the tunnel ends.
+                    val standby = call.argument<String>("standbyConfig")
+                    if (!standby.isNullOrBlank()) File(filesDir, "standby_config.json").writeText(standby)
                     VpnControl.readJson(this, "last_start.json")?.let {
                         it.put("names", org.json.JSONArray(listOf(name)))
                         File(filesDir, "last_start.json").writeText(it.toString())
