@@ -3272,7 +3272,7 @@ class AppState extends ChangeNotifier {
       if (real == VpnStatus.stopped || real == VpnStatus.error) {
         _showEnded(VpnState(real!));
       } else if (last && real == VpnStatus.started) {
-        log('The VPN service did not disconnect', level: LogLevel.warning, tag: LogTag.connection);
+        log('The VPN service did not disconnect', level: LogLevel.warn, tag: LogTag.connection);
         _show(VpnStatus.started);
       }
     });
