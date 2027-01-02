@@ -56,6 +56,8 @@ void main() {
     // The header of the group is the row that carries its count.
     final header = find.ancestor(of: find.textContaining('(2)'), matching: find.byType(ListTile));
     await tester.tap(find.descendant(of: header.first, matching: find.byIcon(Icons.more_vert)));
+    // The menu grows into place: a frame to start it, then the time for it to end.
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('Share all'));
     await tester.pump(const Duration(milliseconds: 500));
