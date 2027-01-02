@@ -9,7 +9,7 @@ final _rules = <_Rule>[
   // The password prompt of the tunnel (Linux: pkexec; macOS: the administrator prompt) closed or refused.
   (
     match: (String t) =>
-        _any(t, ['request dismissed', 'not authorized', 'this incident has been reported', 'error executing command as another user', 'user cancelled', '(-128)']),
+        _any(t, ['request dismissed', 'not authorized', 'this incident has been reported', 'error executing command as another user', 'textual authentication agent', 'user cancelled', '(-128)']),
     message: 'The password prompt for the tunnel was closed or refused, so the tunnel did not start. Try again and enter your password, or use the proxy-only mode.',
     userSide: true,
   ),
@@ -84,7 +84,7 @@ final _rules = <_Rule>[
     userSide: true,
   ),
   (
-    match: (String t) => t.contains('the application is not prepared or is revoked'),
+    match: (String t) => _any(t, ['the application is not prepared or is revoked', 'android: missing vpn permission']),
     message: 'Android has taken the VPN permission away from Kumo. Connect again and allow it.',
     userSide: true,
   ),
@@ -127,6 +127,18 @@ final _rules = <_Rule>[
     message: 'The link of this server has no valid Reality key (the "pbk" part is missing or wrong), so the core cannot use it. Ask the provider for a new link, or pick another server.',
     userSide: true,
   ),
+  // A key in the link that is not base64 (cut off, or with a character too many).
+  (
+    match: (String t) => t.contains('decode key:') && t.contains('base64'),
+    message: 'The link of this server has a damaged key, so the core cannot use it. Ask the provider for a new link, or pick another server.',
+    userSide: true,
+  ),
+  // OpenVPN that never got through: a server that is down, or a network that blocks it.
+  (
+    match: (String t) => t.contains('openvpn did not connect in time'),
+    message: 'The OpenVPN server did not answer in time. Try again, or pick another server.',
+    userSide: true,
+  ),
   // A server the core refuses (not the user's system: the app may be handing it a setting it should not, so these are
   // reported, but only now and then).
   (
@@ -165,7 +177,9 @@ String explainCoreFailure(String raw) {
 
 /// True when [raw] (a failure to start, or a core's last words) is the user's own system or network, a thing told to
 /// them in words and nothing the app can mend: no crash report.
-bool isUserSideCoreFailure(String raw) => _ruleFor(raw)?.userSide ?? false;
+/// (A reason that was already put into words is known by those words: its detail line alone may not say what the whole text did.)
+bool isUserSideCoreFailure(String raw) =>
+    _rules.any((r) => r.userSide && raw.contains(r.message)) || (_ruleFor(raw)?.userSide ?? false);
 
 /// True when [raw] (what a core wrote before it stopped, after it had been running) is only the noise of connections
 /// that were cut: lines of the log with no FATAL, no panic. Nothing of it says the core itself failed.

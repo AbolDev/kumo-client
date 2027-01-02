@@ -616,7 +616,7 @@ Object? _transport(String type,
       }
       return {
         'type': 'ws',
-        'path': p,
+        'path': _escapedPath(p),
         if (host != null && host.isNotEmpty) 'headers': {'Host': host},
         if (ed != null) 'max_early_data': int.parse(ed[1]!),
         if (ed != null) 'early_data_header_name': 'Sec-WebSocket-Protocol',
@@ -634,7 +634,7 @@ Object? _transport(String type,
     case 'httpupgrade':
       return {
         'type': 'httpupgrade',
-        'path': (path?.isNotEmpty ?? false) ? path : '/',
+        'path': (path?.isNotEmpty ?? false) ? _escapedPath(path!) : '/',
         if (host != null && host.isNotEmpty) 'host': host,
       };
     case 'h2':
@@ -650,6 +650,10 @@ Object? _transport(String type,
       return _unsupported;
   }
 }
+
+/// [path] with every "%" that does not begin an escape written as one: the core reads the path as a URL and refuses the
+/// whole configuration for one such sign ("invalid URL escape").
+String _escapedPath(String path) => path.replaceAll(RegExp(r'%(?![0-9A-Fa-f]{2})'), '%25');
 
 /// A server that sing-box ([outbound]) and/or Xray ([xray]) can carry. Null when neither can.
 ProxyConfig? _make(
