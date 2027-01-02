@@ -32,8 +32,20 @@ bool runsFromAppImage(String exePath, Map<String, String> env) =>
     (env['APPIMAGE'] ?? '').isNotEmpty || exePath.startsWith('/tmp/.mount_');
 
 /// Whether a core's start failed because the tunnel adapter would not take its IPv6 address ("configure tun interface:
-/// set ipv6 address: Element not found", Windows with IPv6 turned off or a broken stack).
-bool tunIpv6Failure(String text) => text.contains('set ipv6 address');
+/// set ipv6 address: Element not found", Windows with IPv6 turned off or a broken stack; "add address .../126: permission
+/// denied", Linux with IPv6 turned off: the tunnel's IPv6 address is the one of 126 bits).
+bool tunIpv6Failure(String text) =>
+    text.contains('set ipv6 address') || (text.contains('/126: permission denied') && text.contains('add address'));
+
+/// Whether this Linux has IPv6 turned off for new interfaces (or not at all): the tunnel cannot take an IPv6 address then.
+bool linuxIpv6Off({String root = ''}) {
+  try {
+    final flag = File('$root/proc/sys/net/ipv6/conf/default/disable_ipv6');
+    return !flag.existsSync() || flag.readAsStringSync().trim() == '1';
+  } catch (_) {
+    return false;
+  }
+}
 
 /// Takes the IPv6 addresses out of the tunnel inbound of a sing-box configuration (the tunnel then lives on IPv4
 /// alone). The other inbounds and every other setting stay as they are.
@@ -590,7 +602,8 @@ rm -rf "$T"
       await _settled();
       if (stale()) return;
       final cfg = jsonDecode(configJson) as Map<String, dynamic>;
-      if (noTunIpv6) dropTunIpv6(cfg);
+      // (Known before the start on Linux: a second try there would ask for the password a second time.)
+      if (noTunIpv6 || (Platform.isLinux && linuxIpv6Off())) dropTunIpv6(cfg);
       // The standby proxy holds the same port, so it gives way to a core that serves the proxy too.
       // A tunnel core serves no proxy: the standby stays, and its programs are not cut.
       final withStandby = keepStandby && _sbCore != null;
@@ -719,7 +732,7 @@ rm -rf "$T"
             // A tunnel adapter that could not be made is tried once more below (the wait for the core's API
             // sees that it ended and the catch of this method starts again): it is not reported yet.
             if (!tunRetry && Platform.isWindows && isTunAdapterFailure(text)) return;
-            if (!noTunIpv6 && Platform.isWindows && tunIpv6Failure(text)) return;
+            if (!noTunIpv6 && (Platform.isWindows || Platform.isLinux) && tunIpv6Failure(text)) return;
             _failed(gen, text.isEmpty ? 'sing-box stopped (exit code $code)' : text);
           }
         });
@@ -784,9 +797,9 @@ rm -rf "$T"
             tunRetry: true,
             noTunIpv6: noTunIpv6);
       }
-      // Windows without an IPv6 stack (turned off, or the adapter cannot take the address): once more with the
+      // A system without an IPv6 stack (turned off, or the adapter cannot take the address): once more with the
       // tunnel on IPv4 alone.
-      if (!noTunIpv6 && Platform.isWindows && tunIpv6Failure('$e')) {
+      if (!noTunIpv6 && (Platform.isWindows || Platform.isLinux) && tunIpv6Failure('$e')) {
         await Future<void>.delayed(const Duration(seconds: 2));
         if (stale()) return;
         return start(configJson,

@@ -177,7 +177,8 @@ class OvpnManagement {
     }
     final event = parseOvpnLine(line);
     if (event != null) {
-      _events.add(event);
+      // (The lines still in the buffer when the port was closed have no one to go to.)
+      if (!_events.isClosed) _events.add(event);
       return;
     }
     // An answer to a command: SUCCESS: / ERROR: / the lines of a list, then END.
