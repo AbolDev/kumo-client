@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
@@ -89,6 +91,85 @@ Future<void> showShareSheet(BuildContext context,
       ),
     ),
   );
+}
+
+/// The name of the file a whole list of servers is saved to, made of the list's own name (without what a file system refuses).
+String shareFileName(String list) {
+  var name = list.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]+'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  // (By characters, not code units: a flag in the name must not be cut in half.)
+  name = String.fromCharCodes(name.runes.take(60)).replaceAll(RegExp(r'[. ]+$'), '');
+  return '${name.isEmpty ? 'kumo-servers' : name}.txt';
+}
+
+/// Bottom sheet with the ways to share every server of a list: [links] copied together, or put in a text file (one on each line,
+/// which the app reads back). [list] is the name of the list.
+Future<void> showShareAllSheet(BuildContext context, {required List<String> links, required String list}) {
+  final t = S.of(context);
+  final text = links.join('\n');
+  final name = shareFileName(list);
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheet) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.copy_all),
+            title: Text(tr(context, 'copyAll')),
+            onTap: () async {
+              final done = await copyToClipboard(text);
+              if (!sheet.mounted) return;
+              Navigator.pop(sheet);
+              if (context.mounted) {
+                done ? toast(context, t.copied) : toast(context, tr(context, 'shareAllTooBig'), kind: ToastKind.error);
+              }
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.save_alt),
+            title: Text(tr(context, 'logsSaveFile')),
+            onTap: () {
+              Navigator.pop(sheet);
+              _saveText(context, name, text);
+            },
+          ),
+          if (Platform.isAndroid || Platform.isIOS)
+            ListTile(
+              leading: const Icon(Icons.ios_share),
+              title: Text(tr(context, 'logsShareFile')),
+              onTap: () {
+                Navigator.pop(sheet);
+                _shareText(context, name, text);
+              },
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> _saveText(BuildContext context, String name, String text) async {
+  try {
+    final bytes = Uint8List.fromList(utf8.encode(text));
+    final path = await FilePicker.platform.saveFile(fileName: name, bytes: bytes, type: FileType.any);
+    if (path == null) return;
+    // On Android the picker writes the bytes itself; on the desktop it only chooses the place.
+    if (!Platform.isAndroid) await File(path).writeAsBytes(bytes);
+    if (context.mounted) toast(context, tr(context, 'shareAllSaved'), kind: ToastKind.ok);
+  } catch (e) {
+    if (context.mounted) toast(context, S.of(context).saveFailed(e));
+  }
+}
+
+Future<void> _shareText(BuildContext context, String name, String text) async {
+  try {
+    final file = File('${Directory.systemTemp.path}/$name');
+    await file.writeAsString(text);
+    await Share.shareXFiles([XFile(file.path, mimeType: 'text/plain')]);
+  } catch (e) {
+    if (context.mounted) toast(context, S.of(context).saveFailed(e));
+  }
 }
 
 /// Renders [data] as a QR code PNG with a white border (what gets shared or saved).

@@ -1882,6 +1882,7 @@ enum _GroupAction {
   info,
   edit,
   share,
+  shareAll,
   delete,
   deleteAll,
   warpOff,
@@ -2015,6 +2016,11 @@ class _GroupHeader extends StatelessWidget {
         showShareSheet(context,
             text: group.url ?? '',
             copyLabel: S.of(context).copySubscriptionLink);
+      case _GroupAction.shareAll:
+        // (A test running or an update may have emptied the list since the menu was drawn.)
+        if (group.configs.isNotEmpty) {
+          showShareAllSheet(context, links: [for (final c in group.configs) c.link], list: _title(context, S.of(context)));
+        }
       case _GroupAction.delete:
         confirmDeletion(context, state).then((ok) {
           if (!ok) return;
@@ -2245,6 +2251,10 @@ class _GroupHeader extends StatelessWidget {
               PopupMenuItem(
                   value: _GroupAction.chain,
                   child: _MenuRow(Icons.alt_route, tr(context, 'chainMenuGroup'))),
+              if (group.configs.isNotEmpty)
+                PopupMenuItem(
+                    value: _GroupAction.shareAll,
+                    child: _MenuRow(Icons.ios_share, tr(context, 'shareAll'))),
               if (group.kind == GroupKind.vpnGate)
                 PopupMenuItem(
                     value: _GroupAction.vpnGateOff,
